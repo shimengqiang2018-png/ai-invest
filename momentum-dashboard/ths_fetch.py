@@ -13,7 +13,9 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
+from datetime import datetime
 from typing import Optional
 
 APP_NAME = "同花顺"
@@ -306,4 +308,215 @@ def fetch_snapshot(probe: dict, timeout: float = 120.0) -> dict:
         "order_rows": order_rows,
         "deal_headers": deal_headers,
         "deal_rows": deal_rows,
+    }
+
+
+_NUM_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+_PCT_RE = re.compile(r"([-+]?[0-9]+(?:\.[0-9]+)?)%")
+
+HOLDING_ALIASES = {
+    "代码": "code", "名称": "name", "持仓": "shares", "可用": "available",
+    "现价": "price", "成本": "cost", "市值": "market_value", "盈亏": "pnl",
+    "盈亏率": "pnl_pct", "当日盈亏": "daily_pnl", "占仓位": "weight_pct",
+}
+ORDER_ALIASES = {
+    "时间": "trade_time", "代码": "code", "名称": "name", "操作": "side",
+    "委托价": "price", "委托数量": "shares", "委托金额": "amount",
+    "成交价": "deal_price", "成交数量": "deal_shares", "成交金额": "deal_amount",
+    "状态": "status", "合同编号": "contract_no", "可撤": "revocable",
+}
+DEAL_ALIASES = {
+    "时间": "trade_time", "代码": "code", "名称": "name", "操作": "side",
+    "成交价": "price", "成交数量": "shares", "成交金额": "amount",
+    "费用": "fee", "合同编号": "contract_no",
+}
+ACCOUNT_ALIASES = {
+    "总资产": "total_assets", "证券市值": "securities_value",
+    "可用资金": "available_cash", "可取资金": "withdrawable",
+    "持仓盈亏": "total_pnl", "当日盈亏": "daily_pnl",
+}
+SIDE_ALIASES = {"买入": "buy", "买": "buy", "卖出": "sell", "卖": "sell"}
+
+
+def _build_col_map(headers: list[str], aliases: dict[str, str]) -> list[str]:
+    """把表头标题映射为规范字段名；未知列映射为空串（解析时跳过）。"""
+    return [aliases.get(h.strip(), "") for h in (headers or [])]
+
+
+def _parse_num(raw) -> float | None:
+    """解析金额/价格文本：去千分位、容忍 +% / -% / -- 等展示格式。"""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text or text in ("--", "-", "—"):
+        return None
+    m = _PCT_RE.search(text)
+    if m:
+        return float(m.group(1))
+    nums = _NUM_RE.findall(text.replace(",", ""))
+    if not nums:
+        return None
+    value = float(nums[0])
+    return -value if text.lstrip().startswith("-") and value > 0 else value
+
+
+def _side(raw) -> str | None:
+    if not raw:
+        return None
+    text = str(raw).strip()
+    return SIDE_ALIASES.get(text) or text.lower()
+
+
+def _row_to_obj(fields: list[str], cells: list[str]) -> dict:
+    """按 col_map 生成的字段列表把一行单元格转成 {field: raw}。"""
+    obj: dict = {}
+    for field, cell in zip(fields, cells):
+        if field:
+            obj[field] = cell
+    return obj
+
+
+def parse_snapshot(raw: dict, today: str | None = None) -> dict:
+    """把 fetch_snapshot 的原始行文本解析成 update_positions 兼容的 verified dict。"""
+    today = today or datetime.now().strftime("%Y-%m-%d")
+
+    # --- 账户汇总 ---
+    summary_issues: list[str] = []
+    summary: dict = {}
+    acct_fields = [_build_col_map([r[0] for r in raw.get("account_rows", [])], ACCOUNT_ALIASES)]
+    # account_rows 为 [label, value] 双列，先拆成 header/value 两列
+    acct_vals = [r[1] if len(r) > 1 else "" for r in raw.get("account_rows", [])]
+    acct_map = {}
+    for row in raw.get("account_rows", []):
+        if len(row) >= 2:
+            acct_map[row[0].strip()] = row[1]
+    for label, field in ACCOUNT_ALIASES.items():
+        val = _parse_num(acct_map.get(label))
+        if val is not None:
+            summary[field] = round(val, 3)
+    sec_value = summary.get("securities_value")
+    total_assets = summary.get("total_assets")
+    summary["position_ratio"] = (
+        round(sec_value / total_assets * 100, 2)
+        if sec_value is not None and total_assets
+        else None
+    )
+    summary["issues"] = summary_issues
+
+    # --- 持仓 ---
+    holding_fields = _build_col_map(raw.get("holding_headers", []), HOLDING_ALIASES)
+    holdings: list[dict] = []
+    for cells in raw.get("holding_rows", []):
+        obj = _row_to_obj(holding_fields, cells)
+        code = str(obj.get("code") or "").strip()
+        errors: list[str] = []
+        warnings: list[str] = []
+        if not re.fullmatch(r"\d{6}", code):
+            warnings.append(f"代码格式非法: {code!r}")
+        shares = int(_parse_num(obj.get("shares")) or 0)
+        if shares <= 0:
+            errors.append("持仓数量缺失或非法")
+        price = _parse_num(obj.get("price"))
+        market_value = _parse_num(obj.get("market_value"))
+        pnl = _parse_num(obj.get("pnl"))
+        pnl_pct = _parse_num(obj.get("pnl_pct"))
+        if price and shares and market_value:
+            calc_mv = round(price * shares, 2)
+            diff = abs(market_value - calc_mv) / max(market_value, 1.0)
+            if diff > 0.02:
+                warnings.append(
+                    f"市值与现价×数量偏差 {diff * 100:.1f}%"
+                    f"（市值 {market_value} vs 计算 {calc_mv}）"
+                )
+        weight = (
+            round(market_value / total_assets * 100, 2)
+            if market_value is not None and total_assets
+            else None
+        )
+        status = "error" if errors else "warn" if warnings else "ok"
+        holdings.append({
+            "code": code,
+            "name": obj.get("name"),
+            "shares": shares,
+            "available": int(_parse_num(obj.get("available")) or 0),
+            "price": price,
+            "cost": _parse_num(obj.get("cost")),
+            "market_value": market_value,
+            "pnl": pnl,
+            "pnl_pct": pnl_pct,
+            "daily_pnl": _parse_num(obj.get("daily_pnl")),
+            "weight_pct": weight,
+            "source": "同花顺",
+            "verified": True,
+            "status": status,
+            "errors": errors,
+            "warnings": warnings,
+            "issues": errors + warnings,
+        })
+
+    # --- 委托（ths_trades entrust）---
+    order_fields = _build_col_map(raw.get("order_headers", []), ORDER_ALIASES)
+    orders: list[dict] = []
+    for cells in raw.get("order_rows", []):
+        obj = _row_to_obj(order_fields, cells)
+        orders.append({
+            "kind": "entrust",
+            "trade_date": today,
+            "trade_time": obj.get("trade_time"),
+            "code": str(obj.get("code") or "").strip(),
+            "name": obj.get("name"),
+            "side": _side(obj.get("side")),
+            "price": _parse_num(obj.get("price") or obj.get("deal_price")),
+            "shares": int(_parse_num(obj.get("shares")) or 0),
+            "amount": _parse_num(obj.get("amount") or obj.get("deal_amount")),
+            "status": obj.get("status"),
+            "contract_no": obj.get("contract_no"),
+            "fee": None,
+            "revocable": 1 if str(obj.get("revocable")) not in ("", "0", "false", "False") else 0,
+            "raw_row": ",".join(cells),
+            "source": "同花顺",
+        })
+
+    # --- 成交（快照兼容 trades + ths_trades deal）---
+    deal_fields = _build_col_map(raw.get("deal_headers", []), DEAL_ALIASES)
+    trades: list[dict] = []
+    for cells in raw.get("deal_rows", []):
+        obj = _row_to_obj(deal_fields, cells)
+        action = _side(obj.get("side"))
+        trades.append({
+            "kind": "deal",
+            "trade_date": today,
+            "trade_time": obj.get("trade_time"),
+            "date": today,
+            "action": action,
+            "code": str(obj.get("code") or "").strip(),
+            "name": obj.get("name"),
+            "price": _parse_num(obj.get("price")),
+            "shares": int(_parse_num(obj.get("shares")) or 0),
+            "amount": _parse_num(obj.get("amount")),
+            "fee": _parse_num(obj.get("fee")),
+            "contract_no": obj.get("contract_no"),
+            "raw_row": ",".join(cells),
+            "source": "同花顺",
+        })
+
+    holdings_errors = sum(1 for h in holdings if h["status"] == "error")
+    holdings_warn = sum(1 for h in holdings if h["status"] == "warn")
+    status = "error" if (holdings_errors or summary_issues) else "warn" if holdings_warn else "ok"
+    return {
+        "account_summary": summary,
+        "holdings": holdings,
+        "orders": orders,
+        "trades": trades,
+        "cross_validation": [],
+        "status": status,
+        "counts": {
+            "holdings": len(holdings),
+            "orders": len(orders),
+            "trades": len(trades),
+            "holdings_ok": sum(1 for h in holdings if h["status"] == "ok"),
+            "holdings_warn": holdings_warn,
+            "holdings_error": holdings_errors,
+        },
+        "verified_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }

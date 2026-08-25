@@ -8,11 +8,15 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "momentum-dashboard"))
 
 from ths_fetch import (  # noqa: E402
+    HOLDING_ALIASES,
     ThsError,
+    _build_col_map,
+    _parse_num,
     _parse_table_output,
     _probe_login,
     fetch_snapshot,
     parse_probe_output,
+    parse_snapshot,
     probe_client,
     run_osascript,
 )
@@ -133,6 +137,72 @@ class FetchSnapshotTest(unittest.TestCase):
         with self.assertRaises(ThsError) as ctx:
             fetch_snapshot(probe)
         self.assertEqual(ctx.exception.code, "not_logged_in")
+
+
+class ColMapTest(unittest.TestCase):
+    def test_maps_known_and_skips_unknown(self):
+        fields = _build_col_map(["代码", "名称", "持仓", "现价", "市盈率"], HOLDING_ALIASES)
+        self.assertEqual(fields, ["code", "name", "shares", "price", ""])
+
+    def test_no_headers(self):
+        self.assertEqual(_build_col_map([], HOLDING_ALIASES), [])
+
+
+class ParseNumTest(unittest.TestCase):
+    def test_parse_variants(self):
+        self.assertEqual(_parse_num("4,100.000"), 4100.0)
+        self.assertEqual(_parse_num("-1,234.50"), -1234.5)
+        self.assertEqual(_parse_num("--"), None)
+        self.assertEqual(_parse_num(""), None)
+        self.assertAlmostEqual(_parse_num("+5.88%"), 5.88)
+
+
+class ParseSnapshotTest(unittest.TestCase):
+    def setUp(self):
+        self.raw = {
+            "mode": "real",
+            "account_rows": [
+                ["总资产", "123,456.78"], ["证券市值", "100,000.00"],
+                ["可用资金", "23,456.78"], ["持仓盈亏", "1,234.50"],
+                ["当日盈亏", "56.70"],
+            ],
+            "holding_headers": ["代码", "名称", "持仓", "可用", "现价", "成本", "市值", "盈亏", "盈亏率"],
+            "holding_rows": [["510300", "300ETF", "1000", "500", "4.100", "3.900", "4100.000", "200.000", "5.13"]],
+            "order_headers": ["时间", "代码", "名称", "操作", "委托价", "委托数量", "状态", "合同编号", "可撤"],
+            "order_rows": [["09:30:00", "510300", "300ETF", "买入", "4.100", "1000", "已成", "A001", "0"]],
+            "deal_headers": ["时间", "代码", "名称", "操作", "成交价", "成交数量", "成交金额", "费用", "合同编号"],
+            "deal_rows": [["09:31:00", "510300", "300ETF", "买入", "4.100", "1000", "4100.000", "5.00", "D001"]],
+        }
+
+    def test_parses_holdings_and_account(self):
+        verified = parse_snapshot(self.raw, today="2026-08-25")
+        self.assertEqual(verified["status"], "ok")
+        h = verified["holdings"][0]
+        self.assertEqual(h["code"], "510300")
+        self.assertEqual(h["shares"], 1000)
+        self.assertAlmostEqual(h["price"], 4.1)
+        self.assertEqual(h["source"], "同花顺")
+        self.assertTrue(h["verified"])
+        self.assertEqual(verified["account_summary"]["total_assets"], 123456.78)
+
+    def test_parses_orders_and_trades(self):
+        verified = parse_snapshot(self.raw, today="2026-08-25")
+        self.assertEqual(verified["orders"][0]["kind"], "entrust")
+        self.assertEqual(verified["orders"][0]["contract_no"], "A001")
+        self.assertEqual(verified["trades"][0]["kind"], "deal")
+        self.assertEqual(verified["trades"][0]["action"], "buy")
+
+    def test_empty_holdings_still_ok(self):
+        raw = {**self.raw, "holding_headers": ["代码"], "holding_rows": []}
+        verified = parse_snapshot(raw, today="2026-08-25")
+        self.assertEqual(verified["holdings"], [])
+        self.assertEqual(verified["status"], "ok")
+
+    def test_bad_holding_code_flags_warn(self):
+        raw = {**self.raw, "holding_rows": [["ABCDEF", "300ETF", "1000", "500", "4.1", "3.9", "4100", "200", "5.13"]]}
+        verified = parse_snapshot(raw, today="2026-08-25")
+        self.assertEqual(verified["status"], "warn")
+        self.assertIn("代码格式", verified["holdings"][0]["warnings"][0])
 
 
 if __name__ == "__main__":
