@@ -642,6 +642,50 @@ def api_positions(params=None):
     }
 
 
+def api_ths_fetch(params=None):
+    """同花顺直连抓取并自动直写（账户/持仓/委托/成交）。"""
+    from ths_fetch import ThsError
+    from services.position_service import ths_sync
+    _log("THS-FETCH 开始直连同花顺读取持仓", "INFO")
+    try:
+        result = ths_sync()
+    except ThsError as exc:
+        _log(f"THS-FETCH 失败 [{exc.code}]: {exc}", "ERROR")
+        raise ValueError(f"{exc.code}: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001
+        _log(f"THS-FETCH 失败: {exc}", "ERROR")
+        raise
+    verified = result.get("verified") or {}
+    snapshot = result.get("snapshot") or {}
+    holdings = len(verified.get("holdings") or [])
+    orders = len(verified.get("orders") or [])
+    trades = len(verified.get("trades") or [])
+    _log(
+        f"THS-FETCH 完成 持仓={holdings} 委托={orders} 成交={trades} "
+        f"trades_written={result.get('trades_written')}",
+        "INFO",
+    )
+    return {
+        "ok": True,
+        "cached": False,
+        "stale": False,
+        "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "data": {
+            "source": "同花顺直连",
+            "date": snapshot.get("date"),
+            "counts": verified.get("counts") or {},
+            "trades_written": result.get("trades_written"),
+            "trades_error": result.get("trades_error"),
+            "summary": {
+                "holdings": holdings,
+                "orders": orders,
+                "trades": trades,
+            },
+            "verified_status": verified.get("status"),
+        },
+    }
+
+
 def api_kline(params):
     code = params.get("code", [""])[0]
     count = min(max(int(params.get("count", ["300"])[0]), 60), 2000)
@@ -1562,6 +1606,7 @@ ROUTES = {
     "/api/audit": api_audit,
     "/api/screener": api_screener,
     "/api/positions": api_positions,
+    "/api/ths/fetch": api_ths_fetch,
     "/api/kline": api_kline,
     "/api/stoploss": api_stoploss,
     "/api/realtime": api_realtime,
