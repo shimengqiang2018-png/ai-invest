@@ -3017,9 +3017,9 @@ def main():
             def _job_with_ths():
                 signal_svc.scheduled_job()
                 try:
-                    from datetime import datetime
-                    now = datetime.now()
-                    if now.hour == 15 and now.minute >= 30:
+                    from datetime import datetime, timezone, timedelta
+                    now = datetime.now(timezone(timedelta(hours=8)))
+                    if now.hour == 15 and now.minute >= 27:  # 最后调度刻度 15:27（下午窗口 15:30 前结束，分钟个位 2/7），收盘后同步一次
                         _log("THS-AUTO 盘后直连同花顺同步持仓", "INFO")
                         ths_sync()
                 except Exception as exc:  # noqa: BLE001
