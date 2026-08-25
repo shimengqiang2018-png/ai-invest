@@ -249,5 +249,37 @@ class RunPipelineTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "not_logged_in")
 
 
+from services import position_service
+
+
+class ThsSyncTest(unittest.TestCase):
+    def test_auto_writes_and_saves_trades(self):
+        verified = {
+            "status": "ok", "account_summary": {"total_assets": 100000.0},
+            "holdings": [{"code": "510300", "status": "ok"}],
+            "orders": [{"kind": "entrust", "trade_date": "2026-08-25"}],
+            "trades": [], "cross_validation": [], "counts": {}, "verified_at": "…",
+        }
+        snapshot = {"date": "2026-08-25", "holdings": []}
+        with mock.patch("ths_fetch.run_pipeline", return_value=verified), \
+             mock.patch("positions_parser.update_positions", return_value=snapshot) as up, \
+             mock.patch("db.save_ths_trades", return_value=1) as st:
+            result = position_service.ths_sync()
+        up.assert_called_once()
+        self.assertEqual(up.call_args.args[1], "同花顺直连")
+        st.assert_called_once_with(verified["orders"], verified["trades"])
+        self.assertTrue(result["ok"])
+
+    def test_trades_write_failure_does_not_block(self):
+        verified = {"status": "ok", "orders": [], "trades": []}
+        with mock.patch("ths_fetch.run_pipeline", return_value=verified), \
+             mock.patch("positions_parser.update_positions", return_value={"date": "…"}), \
+             mock.patch("db.save_ths_trades", side_effect=RuntimeError("db down")):
+            result = position_service.ths_sync()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["trades_written"], 0)
+        self.assertIn("trades_error", result)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -57,3 +57,40 @@ def enrich_holdings_classification(holdings: list) -> list:
             "base_shares": base_shares,
         })
     return enriched
+
+
+def ths_sync() -> dict:
+    """同花顺直连自动直写：管线 → 持仓/账户/快照 → 委托/成交流水。
+
+    语义：
+      - 数据自检失败（run_pipeline 抛 ThsError）→ 向上抛，不写库，旧快照保留。
+      - update_positions 写库失败 → 抛 RuntimeError，旧快照保留。
+      - 委托/成交写 ths_trades 失败 → 记日志降级，不阻塞持仓写库（次要数据）。
+    """
+    import logging
+    log = logging.getLogger("momentum-dashboard")
+
+    from ths_fetch import ThsError, run_pipeline
+    from positions_parser import update_positions
+
+    verified = run_pipeline()
+    snapshot = update_positions(verified, "同花顺直连")
+
+    trades_written = 0
+    trades_error = None
+    try:
+        from db import save_ths_trades
+        trades_written = save_ths_trades(
+            verified.get("orders") or [], verified.get("trades") or []
+        )
+    except Exception as exc:  # noqa: BLE001
+        trades_error = str(exc)
+        log.warning("THS 委托/成交写库失败（不阻塞持仓）: %s", exc)
+
+    return {
+        "ok": True,
+        "verified": verified,
+        "snapshot": snapshot,
+        "trades_written": trades_written,
+        "trades_error": trades_error,
+    }
