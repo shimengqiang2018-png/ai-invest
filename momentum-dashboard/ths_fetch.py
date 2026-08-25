@@ -109,7 +109,11 @@ on run
       end try
       set btnText to ""
       try
+        -- 显式逗号分隔符：as text 默认用空分隔符拼接
+        set saveDelims to text item delimiters of AppleScript
+        set text item delimiters of AppleScript to ","
         set btnText to btnTitles as text
+        set text item delimiters of AppleScript to saveDelims
       end try
       set loginTag to "unknown"
       if btnText contains "游客登录" then
