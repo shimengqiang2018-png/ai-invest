@@ -383,9 +383,6 @@ def parse_snapshot(raw: dict, today: str | None = None) -> dict:
     # --- 账户汇总 ---
     summary_issues: list[str] = []
     summary: dict = {}
-    acct_fields = [_build_col_map([r[0] for r in raw.get("account_rows", [])], ACCOUNT_ALIASES)]
-    # account_rows 为 [label, value] 双列，先拆成 header/value 两列
-    acct_vals = [r[1] if len(r) > 1 else "" for r in raw.get("account_rows", [])]
     acct_map = {}
     for row in raw.get("account_rows", []):
         if len(row) >= 2:
@@ -472,7 +469,7 @@ def parse_snapshot(raw: dict, today: str | None = None) -> dict:
             "status": obj.get("status"),
             "contract_no": obj.get("contract_no"),
             "fee": None,
-            "revocable": 1 if str(obj.get("revocable")) not in ("", "0", "false", "False") else 0,
+            "revocable": 1 if str(obj.get("revocable") or "") in ("是", "1", "true", "可撤", "True") else 0,
             "raw_row": ",".join(cells),
             "source": "同花顺",
         })
