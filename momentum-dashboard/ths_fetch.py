@@ -85,3 +85,59 @@ def parse_probe_output(text: str) -> dict:
         elif key == "login":
             result["login"] = value if value else "unknown"
     return result
+
+
+PROBE_SCRIPT = f"""
+on run
+  tell application "System Events"
+    set appRunning to exists (processes whose name is "{APP_NAME}")
+    if not appRunning then
+      return "app_running=false"
+    end if
+  end tell
+  tell application "{APP_NAME}" to activate
+  delay 0.6
+  tell application "System Events"
+    tell process "{APP_NAME}"
+      set winTitle to ""
+      try
+        set winTitle to value of attribute "AXTitle" of window 1
+      end try
+      set btnTitles to ""
+      try
+        set btnTitles to value of attribute "AXTitle" of every button of window 1
+      end try
+      set btnText to ""
+      try
+        set btnText to btnTitles as text
+      end try
+      set loginTag to "unknown"
+      if btnText contains "游客登录" then
+        set loginTag to "guest"
+      else if btnText contains "退出" then
+        set loginTag to "logged_in"
+      end if
+    end tell
+  end tell
+  return "app_running=true|window=" & winTitle & "|buttons=" & btnText & "|login=" & loginTag
+end run
+"""
+
+
+def _probe_login(buttons: list[str], window: str) -> str:
+    """从按钮标题推断登录态：游客登录 → guest；含退出 → logged_in；否则 unknown。"""
+    text = " ".join(buttons or []) + " " + (window or "")
+    if "游客登录" in text:
+        return "guest"
+    if "退出" in text:
+        return "logged_in"
+    return "unknown"
+
+
+def probe_client(timeout: float = 90.0) -> dict:
+    """探测同花顺客户端：进程是否存在、登录态、主窗口按钮集合、实盘/模拟模式。"""
+    text = run_osascript(PROBE_SCRIPT, timeout=timeout)
+    info = parse_probe_output(text)
+    info["login"] = _probe_login(info.get("buttons"), info.get("window"))
+    info["mode"] = "sim" if "模拟" in (info.get("buttons") or []) else "real"
+    return info

@@ -7,7 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "momentum-dashboard"))
 
-from ths_fetch import ThsError, parse_probe_output, run_osascript  # noqa: E402
+from ths_fetch import ThsError, _probe_login, parse_probe_output, probe_client, run_osascript  # noqa: E402
 
 
 class RunOsascriptTest(unittest.TestCase):
@@ -58,6 +58,35 @@ class ParseProbeOutputTest(unittest.TestCase):
     def test_unknown_fields_ignored(self):
         out = parse_probe_output("app_running=true|foo=1|bar=2")
         self.assertNotIn("foo", out)
+
+
+class ProbeLoginTest(unittest.TestCase):
+    def test_guest_detected(self):
+        self.assertEqual(_probe_login(["游客登录", "登录"], "同花顺"), "guest")
+
+    def test_logged_in_detected(self):
+        self.assertEqual(_probe_login(["A股", "退出"], "同花顺"), "logged_in")
+
+    def test_unknown_when_no_signal(self):
+        self.assertEqual(_probe_login(["行情", "自选"], "同花顺"), "unknown")
+
+
+class ProbeClientTest(unittest.TestCase):
+    def test_returns_parsed_probe_with_mode(self):
+        raw = ("app_running=true|window=同花顺|"
+               "buttons=交易,行情,自选,A股,模拟,游客登录|login=guest")
+        with mock.patch("ths_fetch.run_osascript", return_value=raw) as m:
+            info = probe_client()
+        self.assertEqual(info["login"], "guest")
+        self.assertEqual(info["mode"], "sim")  # 按钮含「模拟」
+        self.assertTrue(m.called)
+
+    def test_mode_real_when_no_sim_button(self):
+        raw = "app_running=true|buttons=交易,A股,退出|login=logged_in"
+        with mock.patch("ths_fetch.run_osascript", return_value=raw):
+            info = probe_client()
+        self.assertEqual(info["mode"], "real")
+        self.assertEqual(info["login"], "logged_in")
 
 
 if __name__ == "__main__":
