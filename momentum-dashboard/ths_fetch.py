@@ -412,7 +412,7 @@ def parse_snapshot(raw: dict, today: str | None = None) -> dict:
         errors: list[str] = []
         warnings: list[str] = []
         if not re.fullmatch(r"\d{6}", code):
-            warnings.append(f"代码格式非法: {code!r}")
+            errors.append(f"代码格式非法: {code!r}")
         shares = int(_parse_num(obj.get("shares")) or 0)
         if shares <= 0:
             errors.append("持仓数量缺失或非法")

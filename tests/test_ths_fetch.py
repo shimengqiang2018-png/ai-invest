@@ -198,11 +198,11 @@ class ParseSnapshotTest(unittest.TestCase):
         self.assertEqual(verified["holdings"], [])
         self.assertEqual(verified["status"], "ok")
 
-    def test_bad_holding_code_flags_warn(self):
+    def test_bad_holding_code_flags_error(self):
         raw = {**self.raw, "holding_rows": [["ABCDEF", "300ETF", "1000", "500", "4.1", "3.9", "4100", "200", "5.13"]]}
         verified = parse_snapshot(raw, today="2026-08-25")
-        self.assertEqual(verified["status"], "warn")
-        self.assertIn("代码格式", verified["holdings"][0]["warnings"][0])
+        self.assertEqual(verified["status"], "error")
+        self.assertIn("代码格式", verified["holdings"][0]["errors"][0])
 
 
 if __name__ == "__main__":
