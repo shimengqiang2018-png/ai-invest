@@ -539,7 +539,36 @@ function renderPositionChips(targetId, limit, showAll = false) {
     .join("");
 }
 
+/* 同花顺直连刷新 */
+function bindThsFetch() {
+  const btn = $("#ths-fetch-btn");
+  if (!btn) return;
+  btn.addEventListener("click", async () => {
+    const status = $("#ths-fetch-status");
+    btn.disabled = true;
+    status.textContent = "正在直连同花顺读取…";
+    try {
+      const body = await api("/api/ths/fetch", { refresh: 1, timeoutMs: 180000 });
+      const d = body.data || {};
+      status.textContent =
+        `已更新（${d.date ? String(d.date).slice(0, 19) : "—"}）持仓 ${(d.counts || {}).holdings ?? "—"} 只 · ` +
+        `委托 ${(d.summary || {}).orders ?? "—"} · 成交 ${(d.summary || {}).trades ?? "—"}` +
+        (d.trades_error ? `（流水写库降级: ${d.trades_error}）` : "");
+      await renderPositions();
+      toast("同花顺直连更新成功");
+    } catch (err) {
+      status.textContent = "";
+      toast(`同花顺直连失败: ${(err && err.message) || err}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+window.addEventListener("load", bindThsFetch);
+
 export {
+  bindThsFetch,
   confirmPositionsUpdate,
   discardParseResult,
   loadModelProviders,
