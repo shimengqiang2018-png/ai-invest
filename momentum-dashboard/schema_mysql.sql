@@ -198,3 +198,88 @@ CREATE TABLE IF NOT EXISTS scheduler_runs (
   PRIMARY KEY (id),
   KEY idx_runs_started (started_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='定时任务执行历史';
+
+CREATE TABLE IF NOT EXISTS signal_default_config (
+  id            TINYINT      PRIMARY KEY DEFAULT 1  COMMENT '恒为1，单行',
+  pool_key      VARCHAR(64)  NOT NULL DEFAULT 'best4' COMMENT '信号池预设 key',
+  momentum      INT          NOT NULL DEFAULT 25     COMMENT '动量周期',
+  switch_buffer DECIMAL(4,2) NOT NULL DEFAULT 1.50   COMMENT '换仓迟滞',
+  holding       VARCHAR(16)  DEFAULT NULL            COMMENT '当前持仓代码(空=不做持仓迟滞)',
+  source        VARCHAR(32)  DEFAULT 'manual'        COMMENT '来源: manual=页面改/backtest=回测选定',
+  momentum_type VARCHAR(32)  NOT NULL DEFAULT 'slope' COMMENT '动量版本: legacy/simple/slope/weighted_slope/weighted_slope_v2/rsrs',
+  params_key    VARCHAR(255) DEFAULT NULL            COMMENT '关联 backtest_results.params_key(可追溯)',
+  updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+                             ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='实盘信号默认配置(多出口共用)';
+
+-- ============================================================================
+-- etf_intraday_prices — ETF 分钟级价格存档
+-- ============================================================================
+-- 用途：
+--   1. 分时版动量（14:30/14:50 分时价序列）：历史日期用本表存档的分时价，
+--      最后一天用实时价，对齐次方量化「分时版」口径；
+--   2. 盘中信号（14:30 预测）：动量窗口的 14:30 点从本表读取，缺失回退日收盘。
+--
+-- 数据来源与写入：
+--   source = eastmoney：当日 1 分钟分时（push2.eastmoney trends2，约 241 点/日）
+--   source = sina     ：近两周 5 分钟 K（quotes.sina.cn，回填用）
+--   source = tencent  ：当日 1 分钟分时兜底
+--   写入入口：momentum-dashboard/intraday_archive.py（调度器每天 15:05 后自动执行，
+--   也可手动运行）；(code, trade_date, trade_time) 唯一，重复写入自动覆盖（幂等）。
+--
+-- 读取入口：
+--   db.get_intraday_price_map(code, start, end, '14:30:00') → {trade_date: price}
+--   db.get_latest_intraday_date(code, '14:30:00')           → 最新已归档日期
+--
+-- 注意：
+--   * 新浪 5 分钟 bar 的 14:30 收盘价与东财精确 tick 有 ~0.002 差异，
+--     做平台逐位对拍时请用平台 fund_tick 接口（tools/momentum_calcs.py）。
+--   * 本表只存分钟价，不复权；分时版动量使用前需保证口径与日线一致。
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS etf_intraday_prices (
+  id          BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+  code        VARCHAR(8)    NOT NULL COMMENT 'ETF代码',
+  trade_date  DATE          NOT NULL COMMENT '交易日期',
+  trade_time  TIME          NOT NULL COMMENT '分钟时间点(如 14:30:00)',
+  price       DECIMAL(12,4) NOT NULL COMMENT '成交价',
+  volume      BIGINT        DEFAULT NULL COMMENT '累计成交量(当日分时)',
+  amount      DECIMAL(20,4) DEFAULT NULL COMMENT '累计成交额(当日分时)',
+  source      VARCHAR(16)   NOT NULL DEFAULT 'eastmoney' COMMENT '来源: eastmoney/sina/tencent',
+  created_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '首次写入时间',
+  updated_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
+                             ON UPDATE CURRENT_TIMESTAMP COMMENT '最后更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_code_time (code, trade_date, trade_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='ETF分钟级价格存档(分时版动量/盘中信号共用; (code,trade_date,trade_time)幂等)';
+
+-- ============================================================================
+-- ths_trades：同花顺直连委托/成交流水
+--   写入入口：db.save_ths_trades(orders, deals)（先按 (kind, trade_date) 删当日，
+--     再插入，替换式幂等；kind=entrust 委托 / deal 成交）。
+--   读取入口：db.load_ths_trades(kind=None, trade_date=None, limit=200)。
+--   注意：代码不自动建表，本表由 schema_mysql.sql 手工维护。
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS ths_trades (
+  id           BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+  kind         VARCHAR(16)   NOT NULL                COMMENT 'entrust=委托 / deal=成交',
+  trade_date   DATE          NOT NULL                COMMENT '交易日期',
+  trade_time   VARCHAR(16)   DEFAULT NULL            COMMENT '时间(HH:MM:SS)',
+  code         VARCHAR(16)   NOT NULL                COMMENT '代码',
+  name         VARCHAR(64)   DEFAULT NULL            COMMENT '名称',
+  side         VARCHAR(8)    DEFAULT NULL            COMMENT '方向: buy/sell',
+  price        DECIMAL(12,3) DEFAULT NULL            COMMENT '价格(元)',
+  shares       INT           DEFAULT NULL            COMMENT '数量(股)',
+  amount       DECIMAL(16,3) DEFAULT NULL            COMMENT '金额(元)',
+  status       VARCHAR(16)   DEFAULT NULL            COMMENT '委托状态: 已成/部成/未成/已撤(entrust)',
+  contract_no  VARCHAR(32)   DEFAULT NULL            COMMENT '合同编号',
+  fee          DECIMAL(12,3) DEFAULT NULL            COMMENT '费用(deal)',
+  revocable    TINYINT(1)    DEFAULT NULL            COMMENT '是否可撤(entrust)',
+  raw_row      TEXT          DEFAULT NULL            COMMENT '原始行文本(留底)',
+  source       VARCHAR(16)   NOT NULL DEFAULT '同花顺' COMMENT '来源',
+  created_at   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  KEY idx_kind_date (kind, trade_date),
+  KEY idx_code (code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='同花顺直连委托/成交流水';

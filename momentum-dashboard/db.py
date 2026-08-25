@@ -135,6 +135,7 @@ ALLOWED_TABLES = (
     "momentum_pools",
     "backtest_results",
     "scheduler_runs",
+    "signal_default_config",
 )
 
 
@@ -171,7 +172,11 @@ def db_info() -> dict:
 
 
 def _make_engine():
-    """创建 MySQL SQLAlchemy 引擎。"""
+    """创建 MySQL SQLAlchemy 引擎。
+
+    connect/read/write_timeout 防止 MySQL 卡住（锁表/连接悬挂）时查询无限阻塞，
+    否则会拖死调度线程与日志写入（历史教训：strategy_monitor 卡 6 小时）。
+    """
     url = (
         f"mysql+pymysql://{_MYSQL_USER}:{quote_plus(_MYSQL_PASSWORD)}"
         f"@{_MYSQL_HOST}:{_MYSQL_PORT}/{_MYSQL_DB}?charset=utf8mb4"
@@ -181,6 +186,11 @@ def _make_engine():
         pool_pre_ping=True,
         pool_recycle=3600,
         future=True,
+        connect_args={
+            "connect_timeout": 5,
+            "read_timeout": 10,
+            "write_timeout": 10,
+        },
     )
 
 
@@ -1156,3 +1166,265 @@ def stats() -> dict:
         "tables": counts,
         "latest_snapshot": latest and latest.get("date"),
     }
+
+
+# ── 实盘信号默认配置（signal_default_config 单行，多出口共用） ──
+
+_SIGNAL_CONFIG_DEFAULT = {
+    "pool_key": "best4",
+    "momentum": 25,
+    "switch_buffer": 1.5,
+    "holding": None,
+    "source": "manual",
+    "params_key": None,
+    "momentum_type": "slope",
+}
+
+_MIGRATED_COLUMNS: set = set()
+
+
+def _ensure_intraday_prices_table():
+    """Best-effort 建表（新表，幂等；老库无需手工执行 DDL）。"""
+    if "etf_intraday_prices" in _MIGRATED_COLUMNS:
+        return
+    try:
+        _exec(
+            "CREATE TABLE IF NOT EXISTS etf_intraday_prices ("
+            "  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',"
+            "  code VARCHAR(8) NOT NULL,"
+            "  trade_date DATE NOT NULL,"
+            "  trade_time TIME NOT NULL,"
+            "  price DECIMAL(12,4) NOT NULL,"
+            "  volume BIGINT DEFAULT NULL,"
+            "  amount DECIMAL(20,4) DEFAULT NULL,"
+            "  source VARCHAR(16) NOT NULL DEFAULT 'eastmoney',"
+            "  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '首次写入时间',"
+            "  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP "
+            "    ON UPDATE CURRENT_TIMESTAMP COMMENT '最后更新时间',"
+            "  PRIMARY KEY (id),"
+            "  UNIQUE KEY uk_code_time (code, trade_date, trade_time)"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        )
+    except Exception:  # noqa: BLE001 - 权限不足/驱动缺失等，由调用方处理
+        pass
+    finally:
+        _MIGRATED_COLUMNS.add("etf_intraday_prices")
+
+
+def _ensure_signal_config_momentum_type_column():
+    """Best-effort 迁移：老库补 momentum_type 列（幂等，失败不影响主流程）。"""
+    if "signal_config_momentum_type" in _MIGRATED_COLUMNS:
+        return
+    try:
+        _exec(
+            "ALTER TABLE signal_default_config "
+            "ADD COLUMN momentum_type VARCHAR(32) NOT NULL DEFAULT 'slope' "
+            "COMMENT '动量版本' AFTER source"
+        )
+    except Exception:  # noqa: BLE001 - 已存在或权限不足等，忽略
+        pass
+    finally:
+        _MIGRATED_COLUMNS.add("signal_config_momentum_type")
+
+
+def _read_signal_config_row():
+    """内部直读配置行（不存在返回 None）。"""
+    _ensure_signal_config_momentum_type_column()
+    return _exec(
+        "SELECT pool_key, momentum, switch_buffer, holding, source, "
+        "momentum_type, params_key, updated_at FROM signal_default_config WHERE id = 1",
+        (),
+    ).fetchone()
+
+
+def get_signal_default_config() -> dict:
+    """读取实盘信号默认配置；表为空时返回内存默认值（不写库，建表/种子由 schema_mysql.sql 维护）。"""
+    row = _read_signal_config_row()
+    if row:
+        cfg = _row_to_json(row)
+    else:
+        cfg = dict(_SIGNAL_CONFIG_DEFAULT)
+    cfg.setdefault("momentum_type", _SIGNAL_CONFIG_DEFAULT["momentum_type"])
+    if not cfg.get("momentum_type"):
+        # 老数据兼容：列缺失/为空时回退 params_key JSON
+        params = cfg.get("params_key")
+        if isinstance(params, str) and params:
+            try:
+                extra = json.loads(params)
+                if isinstance(extra, dict) and extra.get("momentum_type"):
+                    cfg["momentum_type"] = str(extra["momentum_type"]).strip()
+            except (ValueError, TypeError):
+                pass  # params_key 非 JSON 时保持默认，不影响配置读取
+    return cfg
+
+
+def set_signal_default_config(cfg: dict) -> dict:
+    """upsert 实盘信号默认配置（id 恒为 1），返回落库后的完整配置。"""
+    existing_row = _read_signal_config_row()
+    existing = _row_to_json(existing_row) if existing_row else {}
+    merged = {
+        k: existing.get(k, _SIGNAL_CONFIG_DEFAULT[k]) for k in _SIGNAL_CONFIG_DEFAULT
+    }
+    for key in _SIGNAL_CONFIG_DEFAULT:
+        if key in cfg:
+            value = cfg[key]
+            # null/空按"未提供"处理，保持现值；holding 的 null/空表示清空持仓
+            if key in ("pool_key", "momentum", "switch_buffer", "source", "momentum_type") and value in (None, ""):
+                continue
+            merged[key] = value
+    _exec(
+        "INSERT INTO signal_default_config "
+        "(id, pool_key, momentum, switch_buffer, holding, source, momentum_type, params_key) "
+        "VALUES (1, %s, %s, %s, %s, %s, %s, %s) "
+        "ON DUPLICATE KEY UPDATE "
+        "pool_key = VALUES(pool_key), momentum = VALUES(momentum), "
+        "switch_buffer = VALUES(switch_buffer), holding = VALUES(holding), "
+        "source = VALUES(source), momentum_type = VALUES(momentum_type), "
+        "params_key = VALUES(params_key)",
+        (
+            merged["pool_key"],
+            merged["momentum"],
+            merged["switch_buffer"],
+            merged["holding"],
+            merged["source"],
+            merged.get("momentum_type") or _SIGNAL_CONFIG_DEFAULT["momentum_type"],
+            merged["params_key"],
+        ),
+    )
+    return get_signal_default_config()
+
+
+# ── 分钟级价格存档（etf_intraday_prices，分时版动量/盘中信号共用） ──
+
+
+def upsert_intraday_prices(code: str, rows: list[dict]) -> int:
+    """批量写入分钟价格，按 (code, trade_date, trade_time) 幂等更新。"""
+    if not rows:
+        return 0
+    _ensure_intraday_prices_table()
+    params = [
+        (
+            code,
+            row["trade_date"],
+            row["trade_time"],
+            float(row["price"]),
+            row.get("volume"),
+            row.get("amount"),
+            row.get("source") or "eastmoney",
+        )
+        for row in rows
+    ]
+    cursor = _exec(
+        "INSERT INTO etf_intraday_prices "
+        "(code, trade_date, trade_time, price, volume, amount, source) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) "
+        "ON DUPLICATE KEY UPDATE price = VALUES(price), "
+        "volume = VALUES(volume), amount = VALUES(amount), "
+        "source = VALUES(source), updated_at = NOW()",
+        params,
+    )
+    return int(cursor.rowcount or len(params))
+
+
+def get_intraday_price_map(
+    code: str,
+    start_date: str,
+    end_date: str,
+    trade_time: str = "14:30:00",
+) -> dict:
+    """返回 {trade_date: price} 映射，供分时版动量序列使用。"""
+    _ensure_intraday_prices_table()
+    rows = _exec(
+        "SELECT trade_date, price FROM etf_intraday_prices "
+        "WHERE code = ? AND trade_date BETWEEN ? AND ? AND trade_time = ?",
+        (code, start_date, end_date, trade_time),
+    ).fetchall()
+    return {str(row["trade_date"]): float(row["price"]) for row in rows}
+
+
+def get_latest_intraday_date(code: str, trade_time: str = "14:30:00") -> str | None:
+    """返回该标的最新已存档日期（判断当天是否已归档，避免重复抓取）。"""
+    _ensure_intraday_prices_table()
+    row = _exec(
+        "SELECT MAX(trade_date) AS d FROM etf_intraday_prices "
+        "WHERE code = ? AND trade_time = ?",
+        (code, trade_time),
+    ).fetchone()
+    d = (row or {}).get("d")
+    return str(d) if d else None
+
+
+# ---------------------------------------------------------------------------
+# ths_trades（同花顺直连委托/成交流水）
+# ---------------------------------------------------------------------------
+
+def save_ths_trades(orders: list[dict], deals: list[dict]) -> int:
+    """写入同花顺直连委托/成交流水（先删当日该 kind 再插入，替换式幂等）。
+
+    orders 每项: kind=entrust/trade_date/trade_time/code/name/side/price/shares/
+        amount/status/contract_no/fee/revocable/raw_row/source
+    deals 每项: kind=deal/... 同上（status/fee 用对应列）。
+    """
+    cols = (
+        "kind", "trade_date", "trade_time", "code", "name", "side", "price",
+        "shares", "amount", "status", "contract_no", "fee", "revocable",
+        "raw_row", "source",
+    )
+    placeholders = ", ".join("?" for _ in cols)
+    inserted = 0
+    for rows, kind in ((orders, "entrust"), (deals, "deal")):
+        if not rows:
+            continue
+        _exec(
+            "DELETE FROM ths_trades WHERE kind = ? AND trade_date = ?",
+            [kind, str(rows[0].get("trade_date"))],
+        )
+        data = [
+            tuple([
+                r.get("kind") or kind,
+                r.get("trade_date"),
+                r.get("trade_time"),
+                r.get("code"),
+                r.get("name"),
+                r.get("side"),
+                r.get("price"),
+                r.get("shares"),
+                r.get("amount"),
+                r.get("status"),
+                r.get("contract_no"),
+                r.get("fee"),
+                1 if r.get("revocable") else 0 if "revocable" in r else None,
+                r.get("raw_row"),
+                r.get("source") or "同花顺",
+            ])
+            for r in rows
+        ]
+        _exec(
+            "INSERT INTO ths_trades "
+            f"({', '.join(cols)}, updated_at) VALUES ({placeholders}, NOW())",
+            data,
+        )
+        inserted += len(data)
+    return inserted
+
+
+def load_ths_trades(kind: str | None = None, trade_date: str | None = None, limit: int = 200) -> list[dict]:
+    """查询 ths_trades 流水（kind/trade_date 可选过滤，按时间倒序）。"""
+    where, params = [], []
+    if kind:
+        where.append("kind = ?")
+        params.append(kind)
+    if trade_date:
+        where.append("trade_date = ?")
+        params.append(trade_date)
+    sql = (
+        "SELECT id, kind, trade_date, trade_time, code, name, side, price, shares, "
+        "amount, status, contract_no, fee, revocable, raw_row, source, created_at "
+        "FROM ths_trades"
+    )
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY trade_date DESC, trade_time DESC LIMIT ?"
+    params.append(int(limit))
+    rows = _exec(sql, params).fetchall()
+    return [_row_to_json(dict(row)) for row in rows]
