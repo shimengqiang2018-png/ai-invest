@@ -3011,6 +3011,21 @@ def main():
     if scheduler_enabled:
         from scheduler import Scheduler
         _SCHEDULER = Scheduler(job=signal_svc.scheduled_job, log=_log, name="sched")
+        if os.environ.get("THS_AUTO_SYNC", "0") == "1":
+            from services.position_service import ths_sync
+
+            def _job_with_ths():
+                signal_svc.scheduled_job()
+                try:
+                    from datetime import datetime
+                    now = datetime.now()
+                    if now.hour == 15 and now.minute >= 30:
+                        _log("THS-AUTO 盘后直连同花顺同步持仓", "INFO")
+                        ths_sync()
+                except Exception as exc:  # noqa: BLE001
+                    _log(f"THS-AUTO 直连同步失败: {exc}", "ERROR")
+
+            _SCHEDULER = Scheduler(job=_job_with_ths, log=_log, name="sched")
         _SCHEDULER.start()
         _log("定时任务: 已启用（交易日 09:07-11:57 / 13:07-15:27 每 10 分钟）")
     else:
