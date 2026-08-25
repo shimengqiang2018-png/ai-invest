@@ -7,7 +7,15 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "momentum-dashboard"))
 
-from ths_fetch import ThsError, _probe_login, parse_probe_output, probe_client, run_osascript  # noqa: E402
+from ths_fetch import (  # noqa: E402
+    ThsError,
+    _parse_table_output,
+    _probe_login,
+    fetch_snapshot,
+    parse_probe_output,
+    probe_client,
+    run_osascript,
+)
 
 
 class RunOsascriptTest(unittest.TestCase):
@@ -87,6 +95,44 @@ class ProbeClientTest(unittest.TestCase):
             info = probe_client()
         self.assertEqual(info["mode"], "real")
         self.assertEqual(info["login"], "logged_in")
+
+
+class ParseTableOutputTest(unittest.TestCase):
+    def test_headers_and_rows(self):
+        headers, rows = _parse_table_output(
+            "代码,名称,持仓|ROWS|510300,300ETF,1000|159915,创业板,200"
+        )
+        self.assertEqual(headers, ["代码", "名称", "持仓"])
+        self.assertEqual(rows, [["510300", "300ETF", "1000"], ["159915", "创业板", "200"]])
+
+    def test_no_rows(self):
+        headers, rows = _parse_table_output("代码,名称|ROWS|")
+        self.assertEqual(headers, ["代码", "名称"])
+        self.assertEqual(rows, [])
+
+
+class FetchSnapshotTest(unittest.TestCase):
+    def test_reads_four_pages(self):
+        probe = {"app_running": True, "login": "logged_in", "mode": "real",
+                 "buttons": ["交易", "A股", "股票", "持仓", "委托", "成交"]}
+        fake_outputs = [
+            "|ROWS|总资产,123456.78|可用资金,5000.00",       # account (scroll area 1)
+            "代码,名称,持仓|ROWS|510300,300ETF,1000",      # holdings
+            "时间,代码,操作,状态|ROWS|09:30,510300,买入,已成",  # orders
+            "时间,代码,成交价|ROWS|09:31,510300,4.10",       # deals
+        ]
+        with mock.patch("ths_fetch.run_osascript", side_effect=fake_outputs) as m:
+            raw = fetch_snapshot(probe)
+        self.assertEqual(len(m.call_args_list), 4)
+        self.assertEqual(raw["holding_rows"], [["510300", "300ETF", "1000"]])
+        self.assertEqual(raw["order_rows"], [["09:30", "510300", "买入", "已成"]])
+        self.assertEqual(raw["account_rows"], [["总资产", "123456.78"], ["可用资金", "5000.00"]])
+
+    def test_guest_raises(self):
+        probe = {"app_running": True, "login": "guest", "mode": "real", "buttons": []}
+        with self.assertRaises(ThsError) as ctx:
+            fetch_snapshot(probe)
+        self.assertEqual(ctx.exception.code, "not_logged_in")
 
 
 if __name__ == "__main__":

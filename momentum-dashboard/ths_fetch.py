@@ -145,3 +145,143 @@ def probe_client(timeout: float = 90.0) -> dict:
     info["login"] = _probe_login(info.get("buttons"), info.get("window"))
     info["mode"] = "sim" if "模拟" in (info.get("buttons") or []) else "real"
     return info
+
+
+def _parse_table_output(text: str) -> tuple[list[str], list[list[str]]]:
+    """解析读表 AppleScript 输出：`headers|ROWS|row1|row2...`。
+
+    返回 (表头列表, 行列表)；空行/空表头容错。
+    """
+    if "|ROWS|" not in text:
+        return [], []
+    head_part, _, rows_part = text.partition("|ROWS|")
+    headers = [h.strip() for h in head_part.split(",") if h.strip()]
+    rows = []
+    for line in rows_part.split("|"):
+        cells = [c.strip() for c in line.split(",")]
+        if cells and not (len(cells) == 1 and cells[0] == ""):
+            rows.append(cells)
+    return headers, rows
+
+
+def _nav_click(applescript_parts: list[str]) -> str:
+    """把 [按钮标题] 序列展开成『逐个 try-click』的 AppleScript 片段。"""
+    clicks = []
+    for title in applescript_parts:
+        clicks.append(
+            f'      try\n'
+            f'        click button "{title}" of window 1\n'
+            f'      end try'
+        )
+    return "\n".join(clicks)
+
+
+READ_SCRIPT_TEMPLATE = """
+on run
+  tell application "{app}" to activate
+  delay 0.4
+  tell application "System Events"
+    tell process "{app}"
+{nav}
+      delay 0.3
+      set headers to ""
+      set rows to ""
+      repeat with areaIdx from 1 to 6
+        try
+          set candHeaders to value of attribute "AXTitle" of button of group 1 of table 1 of scroll area areaIdx of window 1
+          set candRows to value of every static text of every row of table 1 of scroll area areaIdx of window 1
+          if (count of candRows) > 0 then
+            set headers to candHeaders
+            set rows to candRows
+            exit repeat
+          end if
+        end try
+      end repeat
+      set headText to ""
+      try
+        set headText to headers as text
+      end try
+      set rowText to ""
+      try
+        set rowText to rows as text
+      end try
+    end tell
+  end tell
+  return headText & "|ROWS|" & rowText
+end run
+"""
+
+
+def _account_script(app: str) -> str:
+    """账户卡片读取：scroll area 1 直接读，不导航到子 tab。"""
+    return f"""
+on run
+  tell application "{app}" to activate
+  delay 0.4
+  tell application "System Events"
+    tell process "{app}"
+      set rows to ""
+      try
+        set rows to value of every static text of every UI element of every row of table 1 of scroll area 1 of window 1
+      end try
+      set rowText to ""
+      try
+        set rowText to rows as text
+      end try
+    end tell
+  end tell
+  return "|ROWS|" & rowText
+end run
+"""
+
+
+def fetch_snapshot(probe: dict, timeout: float = 120.0) -> dict:
+    """按 probe 结果导航读取账户/持仓/委托/成交四块原始行文本。
+
+    probe.buttons 是主窗口按钮集合，本函数只点击其中已存在的标题（自校准），
+    不依赖硬编码索引。scroll area 索引由脚本内 1..6 自校准。
+    """
+    if not probe.get("app_running"):
+        raise ThsError("app_not_running", "同花顺客户端未运行，请先启动并登录")
+    if probe.get("login") == "guest":
+        raise ThsError("not_logged_in", "同花顺当前为游客登录，请先登录账号")
+
+    buttons = probe.get("buttons") or []
+    mode = probe.get("mode", "real")
+    # 导航序列：交易入口 → 板块页(A股/模拟) → 资产页(股票/科创板盘后/创业板盘后)
+    trade_entry = next((b for b in buttons if b in ("交易", "交易中心")), None)
+    board = "模拟" if mode == "sim" else "A股"
+    asset = next((b for b in buttons if b in ("股票", "科创板盘后", "创业板盘后")), "股票")
+
+    nav_account = [t for t in (trade_entry, board, asset) if t]
+    nav_hold = [t for t in (trade_entry, board, asset, "持仓") if t]
+    nav_order = [t for t in (trade_entry, board, asset, "委托") if t]
+    nav_deal = [t for t in (trade_entry, board, asset, "成交") if t]
+
+    account_rows = []
+    try:
+        acct_text = run_osascript(_account_script(APP_NAME), timeout=timeout)
+        _, account_rows = _parse_table_output(acct_text)
+    except ThsError:
+        account_rows = []
+
+    def _read_page(nav: list[str]) -> tuple[list[str], list[list[str]]]:
+        script = READ_SCRIPT_TEMPLATE.format(
+            app=APP_NAME, nav=_nav_click(nav)
+        )
+        text = run_osascript(script, timeout=timeout)
+        return _parse_table_output(text)
+
+    holding_headers, holding_rows = _read_page(nav_hold)
+    order_headers, order_rows = _read_page(nav_order)
+    deal_headers, deal_rows = _read_page(nav_deal)
+    return {
+        "mode": mode,
+        "account_rows": account_rows,
+        "holding_headers": holding_headers,
+        "holding_rows": holding_rows,
+        "order_headers": order_headers,
+        "order_rows": order_rows,
+        "deal_headers": deal_headers,
+        "deal_rows": deal_rows,
+    }
