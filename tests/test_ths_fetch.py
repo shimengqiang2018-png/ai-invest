@@ -205,5 +205,49 @@ class ParseSnapshotTest(unittest.TestCase):
         self.assertIn("代码格式", verified["holdings"][0]["errors"][0])
 
 
+from ths_fetch import ThsError, run_pipeline
+
+
+class RunPipelineTest(unittest.TestCase):
+    def test_ok_path_returns_verified(self):
+        probe = {"app_running": True, "login": "logged_in", "mode": "real",
+                 "buttons": ["交易", "A股", "股票", "持仓", "委托", "成交"]}
+        raw = {
+            "mode": "real",
+            "account_rows": [["总资产", "100000.00"], ["证券市值", "80000.00"]],
+            "holding_headers": ["代码", "名称", "持仓", "现价", "市值"],
+            "holding_rows": [["510300", "300ETF", "1000", "4.100", "4100.000"]],
+            "order_headers": [], "order_rows": [],
+            "deal_headers": [], "deal_rows": [],
+        }
+        verified = run_pipeline(
+            probe=lambda: probe, fetch=lambda p: raw, parse=parse_snapshot,
+            today="2026-08-25",
+        )
+        self.assertEqual(verified["status"], "ok")
+        self.assertEqual(verified["holdings"][0]["code"], "510300")
+
+    def test_verify_error_raises(self):
+        probe = {"app_running": True, "login": "logged_in", "mode": "real", "buttons": []}
+        raw = {
+            "mode": "real",
+            "account_rows": [],
+            "holding_headers": ["代码", "名称", "持仓"],
+            "holding_rows": [["ABC", "坏代码", "0"]],  # 代码非法 + 数量0 → error
+            "order_headers": [], "order_rows": [],
+            "deal_headers": [], "deal_rows": [],
+        }
+        with self.assertRaises(ThsError) as ctx:
+            run_pipeline(probe=lambda: probe, fetch=lambda p: raw, parse=parse_snapshot,
+                         today="2026-08-25")
+        self.assertEqual(ctx.exception.code, "verify_failed")
+
+    def test_guest_probe_raises_before_fetch(self):
+        probe = {"app_running": True, "login": "guest", "mode": "real", "buttons": []}
+        with self.assertRaises(ThsError) as ctx:
+            run_pipeline(probe=lambda: probe)
+        self.assertEqual(ctx.exception.code, "not_logged_in")
+
+
 if __name__ == "__main__":
     unittest.main()

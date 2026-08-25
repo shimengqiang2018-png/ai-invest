@@ -517,3 +517,36 @@ def parse_snapshot(raw: dict, today: str | None = None) -> dict:
         },
         "verified_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+
+
+def run_pipeline(probe=None, fetch=None, parse=None, today: str | None = None) -> dict:
+    """直连管线：probe → fetch → parse → 自检 → verified dict。
+
+    probe/fetch/parse 可注入（默认用本模块实现），便于单测。
+    status=="error" 时抛 ThsError("verify_failed")，阻断自动直写。
+    """
+    probe = probe or probe_client
+    fetch = fetch or fetch_snapshot
+    parse = parse or parse_snapshot
+
+    info = probe()
+    if not info.get("app_running"):
+        raise ThsError("app_not_running", "同花顺客户端未运行，请先启动并登录")
+    if info.get("login") == "guest":
+        raise ThsError("not_logged_in", "同花顺当前为游客登录，请先登录账号")
+
+    raw = fetch(info)
+    verified = parse(raw, today=today)
+    if verified["status"] == "error":
+        issues = [
+            " / ".join(h.get("issues") or [])
+            for h in verified.get("holdings") or []
+            if h.get("status") == "error"
+        ]
+        raise ThsError(
+            "verify_failed",
+            "同花顺数据自检未通过，已取消写入：" + ("；".join(issues) or "存在非法持仓"),
+            status=verified["status"],
+            counts=verified.get("counts"),
+        )
+    return verified
