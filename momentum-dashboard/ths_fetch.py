@@ -199,11 +199,24 @@ on run
       end repeat
       set headText to ""
       try
+        -- 显式逗号/竖线分隔：as text 默认空分隔符且嵌套列表会拍平
+        set saveDelims to text item delimiters of AppleScript
+        set text item delimiters of AppleScript to ","
         set headText to headers as text
+        set text item delimiters of AppleScript to saveDelims
       end try
       set rowText to ""
       try
-        set rowText to rows as text
+        -- 显式逗号/竖线分隔：as text 默认空分隔符且嵌套列表会拍平
+        repeat with rowIdx from 1 to count of rows
+          set theRow to item rowIdx of rows
+          set saveDelims2 to text item delimiters of AppleScript
+          set text item delimiters of AppleScript to ","
+          set rowStr to theRow as text
+          set text item delimiters of AppleScript to saveDelims2
+          if rowIdx > 1 then set rowText to rowText & "|"
+          set rowText to rowText & rowStr
+        end repeat
       end try
     end tell
   end tell
@@ -226,7 +239,16 @@ on run
       end try
       set rowText to ""
       try
-        set rowText to rows as text
+        -- 显式逗号/竖线分隔：as text 默认空分隔符且嵌套列表会拍平
+        repeat with rowIdx from 1 to count of rows
+          set theRow to item rowIdx of rows
+          set saveDelims2 to text item delimiters of AppleScript
+          set text item delimiters of AppleScript to ","
+          set rowStr to theRow as text
+          set text item delimiters of AppleScript to saveDelims2
+          if rowIdx > 1 then set rowText to rowText & "|"
+          set rowText to rowText & rowStr
+        end repeat
       end try
     end tell
   end tell
