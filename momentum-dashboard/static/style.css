@@ -327,7 +327,8 @@ tr.sel td { background: var(--accent-soft); }
 }
 .tag.strong { background: rgba(46, 189, 133, 0.14); color: var(--ok); }
 .tag.medium { background: rgba(240, 185, 11, 0.14); color: var(--warn); }
-.tag.none, .tag.no_signal { background: rgba(95, 108, 125, 0.16); color: var(--muted); }
+.tag.none, .tag.no_signal, .tag.neutral { background: rgba(95, 108, 125, 0.16); color: var(--muted); }
+.tag.weak { background: rgba(246, 70, 93, 0.14); color: var(--up); }
 .tag.ok { background: rgba(46, 189, 133, 0.14); color: var(--ok); }
 .tag.provisional { background: rgba(240, 185, 11, 0.14); color: var(--warn); }
 .tag.unknown { background: rgba(246, 70, 93, 0.14); color: var(--up); }

@@ -4,7 +4,7 @@
 
 SERVER_DIR="/Users/shimengqiang/IdeaProjects/public/ai-invest"
 PYTHON="/Users/shimengqiang/opt/miniconda3/bin/python3.13"
-SERVER_SCRIPT="momentum-dashboard/server.py"
+SERVER_SCRIPT="momentum-dashboard/server.py --online"
 
 # Prevent display/idle/disk sleep in background
 caffeinate -d -i -m &

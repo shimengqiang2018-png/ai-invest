@@ -81,6 +81,7 @@ cache_set_logger(_log)
 STATIC_DIR = ROOT / "static"
 TOOLS_DIR = PROJECT_DIR / "tools"
 DATA_DIR = PROJECT_DIR / "data"
+INTRADAY_PRICES_FILE = DATA_DIR / "cache" / "intraday_prices.json"
 
 CODE_RE = re.compile(r"^\d{6}(,\d{6})*$")
 
@@ -162,13 +163,79 @@ def api_pools(params=None):
     }
 
 
+def api_signal_config(params=None):
+    """返回实盘信号默认配置（signal_default_config 单行，多出口共用）。"""
+    cfg = db.get_signal_default_config()
+    return {
+        "ok": True,
+        "cached": False,
+        "stale": False,
+        "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "data": cfg,
+    }
+
+
+def api_signal_config_update(body=None):
+    """更新实盘信号默认配置（页面/回测「设为默认」写同一份）。"""
+    signal_svc._reload_momentum_pools_from_db()
+    body = body or {}
+    cfg = dict(body)
+    pool_key = str(cfg.get("pool_key") or "").strip()
+    if pool_key and pool_key not in signal_svc.SIGNAL_POOLS and not CODE_RE.match(pool_key):
+        raise ValueError(f"未知信号池: {pool_key}")
+    if "momentum" in cfg and cfg["momentum"] not in (None, ""):
+        momentum = int(cfg["momentum"])
+        if not 5 <= momentum <= 120:
+            raise ValueError("动量周期需在 5-120 之间")
+    if "switch_buffer" in cfg and cfg["switch_buffer"] not in (None, ""):
+        switch_buffer = float(cfg["switch_buffer"])
+        if switch_buffer < 1.0:
+            raise ValueError("switch_buffer 需 >= 1.0")
+    if "holding" in cfg and cfg.get("holding"):
+        holding = str(cfg["holding"]).strip().upper()
+        if not CODE_RE.match(holding):
+            raise ValueError("holding 需为 6 位代码或空")
+        cfg["holding"] = holding
+    if "momentum_type" in cfg and cfg["momentum_type"] not in (None, ""):
+        try:
+            from tools.momentum_versions import parse_momentum_type
+        except ImportError:  # 兼容直接执行
+            from momentum_versions import parse_momentum_type
+        cfg["momentum_type"] = parse_momentum_type(cfg["momentum_type"])
+    updated = db.set_signal_default_config(cfg)
+    _biz(
+        "SIGNAL-CONFIG",
+        f"更新实盘信号默认配置: pool={updated.get('pool_key')} "
+        f"momentum={updated.get('momentum')} sb={updated.get('switch_buffer')} "
+        f"momentum_type={updated.get('momentum_type')} "
+        f"holding={updated.get('holding') or '-'} source={updated.get('source')}",
+    )
+    return {
+        "ok": True,
+        "cached": False,
+        "stale": False,
+        "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "data": updated,
+    }
+
+
 def api_signals(params):
     signal_svc._reload_momentum_pools_from_db()
-    pool = params.get("pool", ["best4"])[0]
+    cfg = db.get_signal_default_config()
+    pool = (params.get("pool", [cfg.get("pool_key") or "best4"])[0] or "").strip()
     refresh = params.get("refresh", ["0"])[0] == "1"
-    momentum = int(params.get("momentum", ["25"])[0])
-    holding = (params.get("holding", [None])[0] or "").strip().upper() or None
-    switch_buffer = float((params.get("switch_buffer", ["1.5"])[0] or "1.5").strip())
+    momentum = int(params.get("momentum", [str(cfg.get("momentum") or 25)])[0])
+    momentum_type = (params.get("momentum_type", [cfg.get("momentum_type") or "slope"])[0] or "slope").strip()
+    holding = (
+        (params.get("holding", [cfg.get("holding") or None])[0] or "")
+        .strip()
+        .upper()
+        or None
+    )
+    switch_buffer = float(
+        (params.get("switch_buffer", [str(cfg.get("switch_buffer") or 1.5)])[0]
+         or str(cfg.get("switch_buffer") or 1.5)).strip()
+    )
     if not 5 <= momentum <= 120:
         raise ValueError("动量周期需在 5-120 之间")
     if pool in signal_svc.SIGNAL_POOLS:
@@ -180,10 +247,12 @@ def api_signals(params):
     else:
         raise ValueError(f"未知信号池: {pool}")
 
-    key = f"signals-v3|{momentum}|{codes}|h={holding or ''}|sb={switch_buffer}"
+    key = f"signals-v3|{momentum_type}|{momentum}|{codes}|h={holding or ''}|sb={switch_buffer}"
 
     def producer():
         cli = ["momentum_signal.py", "--pool", codes, "--momentum", str(momentum),
+               "--momentum-type", momentum_type,
+               "--intraday-prices", str(INTRADAY_PRICES_FILE),
                "--switch-buffer", str(switch_buffer)]
         if holding:
             cli.extend(["--holding", holding])
@@ -196,6 +265,7 @@ def api_signals(params):
         data = parse_json_output(stdout)
         data["pool_label"] = pool_label
         data["momentum_period"] = momentum
+        data["momentum_type"] = momentum_type
         return data
 
     payload, _, _ = cached(key, 600, refresh, producer)
@@ -208,7 +278,8 @@ def api_signals(params):
         "SIGNAL",
         f"pool={pool_label} momentum={momentum}日 status={data.get('status')} "
         f"as_of={data.get('as_of')} items={len(items)} "
-        f"holding={holding or '-'} buffer={switch_buffer}",
+        f"holding={holding or '-'} buffer={switch_buffer} "
+        f"仓位={data.get('position_advice') or '—'}",
     )
     for item in items:
         _biz(
@@ -239,9 +310,24 @@ def api_signals(params):
 
 def api_overview(params):
     signal_svc._reload_momentum_pools_from_db()
+    cfg = db.get_signal_default_config()
     refresh = params.get("refresh", ["0"])[0] == "1"
-    pool = (params.get("pool", [""])[0] or "").strip()
-    switch_buffer = float((params.get("switch_buffer", ["1.0"])[0] or "1.0").strip())
+    pool = (
+        (params.get("pool", [""])[0] or "").strip()
+        or (cfg.get("pool_key") or "best4")
+    )
+    momentum = int(params.get("momentum", [str(cfg.get("momentum") or 25)])[0])
+    momentum_type = (params.get("momentum_type", [cfg.get("momentum_type") or "slope"])[0] or "slope").strip()
+    switch_buffer = float(
+        (params.get("switch_buffer", [str(cfg.get("switch_buffer") or 1.5)])[0]
+         or str(cfg.get("switch_buffer") or 1.5)).strip()
+    )
+    holding = (
+        (params.get("holding", [cfg.get("holding") or None])[0] or "")
+        .strip()
+        .upper()
+        or None
+    )
     pool_codes = ""
     pool_label = ""
     if pool in signal_svc.SIGNAL_POOLS:
@@ -250,56 +336,39 @@ def api_overview(params):
     elif CODE_RE.match(pool):
         pool_codes = pool
         pool_label = f"自定义池 {pool}"
+    elif "," in pool:
+        # 配置里直接存了逗号分隔代码（自定义池）
+        pool_codes = pool
+        pool_label = f"自定义池 {pool}"
     if not pool_label:
         pool_label = signal_svc.SIGNAL_POOLS.get("best4", {}).get("desc", "")
-    key = f"overview-v3|{pool_codes or 'full'}|sb={switch_buffer}"
+    key = (
+        f"overview-v3|{momentum_type}|{pool_codes or 'full'}|m={momentum}"
+        f"|sb={switch_buffer}|h={holding or ''}"
+    )
 
     def producer():
-        cli = ["strategy_monitor.py", "--json"]
+        cli = [
+            "strategy_monitor.py",
+            "--json",
+            "--momentum", str(momentum),
+            "--momentum-type", momentum_type,
+            "--intraday-prices", str(INTRADAY_PRICES_FILE),
+            "--switch-buffer", str(switch_buffer),
+        ]
+        if pool_codes:
+            cli += ["--pool", pool_codes, "--pool-label", pool_label]
+        if holding:
+            cli += ["--holding", holding]
         stdout = run_script(
             cli,
             timeout=600,
             offline=not (refresh or ALLOW_ONLINE),
         )
         report = parse_json_output(stdout)
-        if pool_codes:
-            # 组合池：动量段用所选池重扫（含迟滞），网格/审计沿用监测报告
-            mom_cli = [
-                "momentum_signal.py",
-                "--pool", pool_codes,
-                "--switch-buffer", str(switch_buffer),
-                "--json",
-            ]
-            mom = parse_json_output(
-                run_script(
-                    mom_cli,
-                    timeout=420,
-                    offline=not (refresh or ALLOW_ONLINE),
-                )
-            )
-            report["momentum"] = {
-                "status": mom.get("status"),
-                "as_of": mom.get("as_of"),
-                "items": mom.get("items") or [],
-                "errors": mom.get("errors") or [],
-                "selected": mom.get("selected"),
-                "pool_complete": mom.get("pool_complete"),
-                "confidence": None,
-            }
-            status = report["momentum"].get("status")
-            selected = report["momentum"].get("selected")
-            advice = report.get("advice") or {}
-            if status == "ok" and selected:
-                advice["momentum_action"] = (
-                    f"按信号换仓至 {selected.get('code')} {selected.get('name', '')}"
-                ).strip()
-            elif status == "no_signal":
-                advice["momentum_action"] = "持币或切换至 511880 银华日利"
-            else:
-                advice["momentum_action"] = None
-            report["advice"] = advice
         report["pool_label"] = pool_label
         report["pool"] = pool
+        report["momentum_type"] = momentum_type
         return report
 
     payload, _, _ = cached(key, 900, refresh, producer)
@@ -310,7 +379,8 @@ def api_overview(params):
         "OVERVIEW",
         f"动量 pool={pool_label} status={momentum.get('status')} as_of={momentum.get('as_of')} "
         f"selected={selected and selected.get('code')} "
-        f"pool_complete={momentum.get('pool_complete')}",
+        f"pool_complete={momentum.get('pool_complete')} "
+        f"仓位={momentum.get('position_advice') or '—'}",
     )
     groups = data.get("grid_groups") or {}
     _biz(
@@ -344,12 +414,30 @@ def api_backtest(params):
     if not preset:
         preset = "best4"
     momentum = int(params.get("momentum", ["25"])[0])
+    momentum_type = (params.get("momentum_type", ["legacy"])[0] or "legacy").strip()
     freq = params.get("freq", ["biweekly"])[0]
     start_raw = (params.get("start", [""])[0] or "").strip() or "full"
     commission = float(params.get("commission", ["0.00025"])[0])
     min_commission = float(params.get("min_commission", ["0"])[0])
     refresh = params.get("refresh", ["0"])[0] == "1"
     switch_buffer = float((params.get("switch_buffer", ["1.0"])[0] or "1.0").strip())
+    trials = _job_int_param(params, "trials", 120, 1, 100000, "多重试验次数 N")
+    max_holding_days = _job_int_param(
+        params, "max_holding_days", 0, 0, 3650, "最长持有天数（时间障碍，0=关闭）"
+    )
+    position_mode = (params.get("position_mode", ["full"])[0] or "full").strip()
+    if position_mode not in {"full", "rule"}:
+        raise ValueError("position_mode 需为 full/rule")
+    position_fractions = (params.get("position_fractions", ["1.0,0.7,0.5"])[0] or "1.0,0.7,0.5").strip()
+    try:
+        _fracs = [float(x) for x in position_fractions.split(",") if x.strip()]
+    except ValueError as exc:
+        raise ValueError("position_fractions 需为 3 个数字（strong, medium高领先, medium低领先）") from exc
+    if len(_fracs) != 3 or not all(0 <= v <= 1 for v in _fracs):
+        raise ValueError("position_fractions 需为 3 个 0-1 之间的数字")
+    slippage_rate = float((params.get("slippage_rate", ["0.0005"])[0] or "0.0005").strip())
+    if not 0 <= slippage_rate <= 0.01:
+        raise ValueError("滑点费率需在 0-0.01 之间")
     if not 5 <= momentum <= 120:
         raise ValueError("动量周期需在 5-120 之间")
     if freq not in {"daily", "weekly", "biweekly", "monthly"}:
@@ -383,8 +471,9 @@ def api_backtest(params):
 
     pool_spec = pool_codes or preset
     key = (
-        f"backtest-v3|{pool_spec}|{momentum}|{freq}|{start_raw}"
-        f"|{commission}|{min_commission}|sb={switch_buffer}"
+        f"backtest-v3|{momentum_type}|{pool_spec}|{momentum}|{freq}|{start_raw}"
+        f"|{commission}|{min_commission}|sb={switch_buffer}|hold={max_holding_days}"
+        f"|slip={slippage_rate}|pos={position_mode}|pf={position_fractions}"
     )
 
     def producer():
@@ -395,13 +484,19 @@ def api_backtest(params):
             args += ["--preset", preset]
         args += [
             "--momentum", str(momentum),
+            "--momentum-type", momentum_type,
             "--freq", freq,
             "--start", resolved_start,
             "--commission-rate", str(commission),
             "--min-commission", str(min_commission),
             "--switch-buffer", str(switch_buffer),
+            "--slippage-rate", str(slippage_rate),
+            "--position-mode", position_mode,
+            "--position-fractions", position_fractions,
             "--json",
         ]
+        if max_holding_days > 0:
+            args += ["--max-holding-days", str(max_holding_days)]
         stdout = run_script(args, timeout=900, offline=not (refresh or ALLOW_ONLINE))
         data = parse_json_output(stdout)
         # market_data 是冻结的行情对象，序列化后体积过大，前端不需要
@@ -419,11 +514,16 @@ def api_backtest(params):
         data["preset"] = preset
         data["pool_label"] = pool_label
         data["momentum"] = momentum
+        data["momentum_type"] = momentum_type
         data["freq"] = freq
         data["start_raw"] = start_raw
         data["commission"] = commission
         data["min_commission"] = min_commission
         data["switch_buffer"] = switch_buffer
+        data["max_holding_days"] = max_holding_days
+        data["slippage_rate"] = slippage_rate
+        data["position_mode"] = position_mode
+        data["position_fractions"] = position_fractions
         return data
 
     payload, from_cache, _ = cached(key, 7200, refresh, producer)
@@ -434,6 +534,8 @@ def api_backtest(params):
         "BACKTEST",
         f"pool={data.get('pool_label') or preset} momentum={momentum}日 freq={freq} "
         f"start={start_raw}({resolved_start}) 佣金={commission}(最低{min_commission}元) "
+        f"仓位={position_mode}{f'({position_fractions})' if position_mode == 'rule' else ''} "
+        f"障碍={max_holding_days}天 滑点={slippage_rate} "
         f"区间={period.get('start')}~{period.get('end')} ({period.get('years')}年)",
     )
     _biz(
@@ -458,11 +560,16 @@ def api_backtest(params):
                     "preset": preset,
                     "pool": pool_spec,
                     "momentum": momentum,
+                    "momentum_type": momentum_type,
                     "freq": freq,
                     "start": start_raw,
                     "commission": commission,
                     "min_commission": min_commission,
                     "switch_buffer": switch_buffer,
+                    "max_holding_days": max_holding_days,
+                    "slippage_rate": slippage_rate,
+                    "position_mode": position_mode,
+                    "position_fractions": position_fractions,
                 },
                 {
                     "total_return_pct": perf.get("total_return_pct"),
@@ -483,7 +590,233 @@ def api_backtest(params):
             )
         except Exception as exc:  # noqa: BLE001 - 落库失败不影响主流程
             _log(f"DB 回测结果写入失败: {exc}", "WARN")
+    try:
+        from tools.multiple_testing import strategy_dsr
+        data["dsr"] = strategy_dsr(data.get("daily_nav") or [], trials)
+        data["dsr"]["trials"] = trials
+    except Exception as exc:  # noqa: BLE001 - DSR 是提示性指标
+        _log(f"BACKTEST DSR 计算失败: {exc}", "WARN")
+    try:
+        data["tail_metrics"] = _tail_metrics(data.get("trades") or [])
+    except Exception as exc:  # noqa: BLE001 - 尾部指标是提示性指标
+        _log(f"BACKTEST 尾部指标计算失败: {exc}", "WARN")
+    tail = data.get("tail_metrics") or {}
+    if tail.get("worst_streak"):
+        _biz(
+            "BACKTEST",
+            f"尾部 最长连亏={tail['worst_streak']}笔 合计-¥{abs(tail['worst_streak_loss'])} "
+            f"({tail.get('worst_streak_start') or '—'}~{tail.get('worst_streak_end') or '—'}) "
+            f"最大单笔亏损-¥{abs(tail.get('max_single_loss') or 0)}",
+        )
+    data["params_key"] = key
     return payload
+
+
+def _split_verdict(train: dict, test: dict) -> dict:
+    """走前验证结论：验证段相对训练段是否崩塌。"""
+    tr_ann = train.get("annual_return_pct")
+    te_ann = test.get("annual_return_pct")
+    tr_sr = train.get("sharpe")
+    te_sr = test.get("sharpe")
+    if tr_ann is None or te_ann is None or tr_sr is None or te_sr is None:
+        return {"level": "unknown", "label": "数据不足", "notes": ["某段回测无有效绩效"]}
+    notes = []
+    if te_sr < 0 and tr_sr > 0.3:
+        notes.append(f"验证段 Sharpe {te_sr:.2f} 为负")
+    if tr_ann > 5 and te_ann < tr_ann * 0.4:
+        notes.append(f"验证段年化 {te_ann:.1f}% 不足训练段 {tr_ann:.1f}% 的 40%")
+    if notes:
+        return {"level": "overfit", "label": "疑似过拟合", "notes": notes}
+    if te_ann < tr_ann * 0.7 or (tr_sr > 0.5 and te_sr < tr_sr * 0.7):
+        return {"level": "decay", "label": "明显衰减", "notes": ["验证段弱于训练段，但未崩塌"]}
+    return {"level": "robust", "label": "稳健", "notes": ["验证段与训练段基本一致，过拟合风险较低"]}
+
+
+def _tail_metrics(trades: list[dict]) -> dict:
+    """单标的全仓轮动的尾部风险：最差连续亏损序列（笔数/金额/区间）。"""
+    sells = [
+        t
+        for t in trades or []
+        if t.get("pnl") is not None and "卖出" in str(t.get("action", ""))
+    ]
+    sells.sort(key=lambda t: str(t.get("date", "")))
+    best = {"count": 0, "total_loss": 0.0, "loss_pct": 0.0, "start": None, "end": None}
+    cur = {"count": 0, "total_loss": 0.0, "loss_pct": 0.0, "start": None, "end": None}
+    for t in sells:
+        pnl = float(t.get("pnl") or 0)
+        if pnl < 0:
+            if cur["count"] == 0:
+                cur["start"] = t.get("date")
+            cur["count"] += 1
+            cur["total_loss"] += pnl
+            cur["loss_pct"] += float(t.get("pnl_pct") or 0)
+            cur["end"] = t.get("date")
+            if cur["count"] > best["count"] or (
+                cur["count"] == best["count"] and cur["total_loss"] < best["total_loss"]
+            ):
+                best = dict(cur)
+        else:
+            cur = {"count": 0, "total_loss": 0.0, "loss_pct": 0.0, "start": None, "end": None}
+    return {
+        "sell_count": len(sells),
+        "worst_streak": best["count"],
+        "worst_streak_loss": round(best["total_loss"], 2),
+        "worst_streak_loss_pct": round(best["loss_pct"], 2),
+        "worst_streak_start": best["start"],
+        "worst_streak_end": best["end"],
+        "max_single_loss": round(
+            min([float(t.get("pnl") or 0) for t in sells], default=0.0), 2
+        ),
+    }
+
+
+def api_backtest_split(params=None):
+    """走前验证：同一组合在训练段/验证段各跑一次，对比是否过拟合。"""
+    signal_svc._reload_momentum_pools_from_db()
+    params = params or {}
+    from tools.multiple_testing import strategy_dsr
+
+    preset = (params.get("preset", [""])[0] or "").strip()
+    pool_param = (params.get("pool", [""])[0] or "").strip()
+    if pool_param and not preset:
+        preset = pool_param
+    if not preset:
+        preset = "best4"
+    momentum = int(params.get("momentum", ["25"])[0])
+    freq = params.get("freq", ["monthly"])[0]
+    commission = float(params.get("commission", ["0.00025"])[0])
+    min_commission = float(params.get("min_commission", ["0"])[0])
+    switch_buffer = float((params.get("switch_buffer", ["1.0"])[0] or "1.0").strip())
+    refresh = params.get("refresh", ["0"])[0] == "1"
+    trials = _job_int_param(params, "trials", 118, 1, 100000, "多重试验次数 N")
+    max_holding_days = _job_int_param(
+        params, "max_holding_days", 0, 0, 3650, "最长持有天数（时间障碍，0=关闭）"
+    )
+    position_mode = (params.get("position_mode", ["full"])[0] or "full").strip()
+    if position_mode not in {"full", "rule"}:
+        raise ValueError("position_mode 需为 full/rule")
+    position_fractions = (
+        params.get("position_fractions", ["1.0,0.7,0.5"])[0] or "1.0,0.7,0.5"
+    ).strip()
+    try:
+        _fracs = [float(x) for x in position_fractions.split(",") if x.strip()]
+    except ValueError as exc:
+        raise ValueError(
+            "position_fractions 需为 3 个数字（strong, medium高领先, medium低领先）"
+        ) from exc
+    if len(_fracs) != 3 or not all(0 <= v <= 1 for v in _fracs):
+        raise ValueError("position_fractions 需为 3 个 0-1 之间的数字")
+    slippage_rate = float(
+        (params.get("slippage_rate", ["0.0005"])[0] or "0.0005").strip()
+    )
+    if not 0 <= slippage_rate <= 0.01:
+        raise ValueError("滑点费率需在 0-0.01 之间")
+    train_start = (params.get("train-start", ["2013-01-01"])[0] or "2013-01-01").strip()
+    train_end = (params.get("train-end", ["2019-12-31"])[0] or "2019-12-31").strip()
+    test_start = (params.get("test-start", ["2020-01-01"])[0] or "2020-01-01").strip()
+    test_end = (params.get("test-end", [""])[0] or "").strip()
+    if not 5 <= momentum <= 120:
+        raise ValueError("动量周期需在 5-120 之间")
+    if freq not in {"daily", "weekly", "biweekly", "monthly"}:
+        raise ValueError("freq 需为 daily/weekly/biweekly/monthly")
+    if switch_buffer < 1.0:
+        raise ValueError("switch_buffer 需 >= 1.0")
+    if not 0 <= commission <= 0.01:
+        raise ValueError("佣金费率需在 0-0.01 之间")
+    if not 0 <= min_commission <= 100:
+        raise ValueError("最低佣金需在 0-100 元之间")
+
+    pool_codes = None
+    if preset in signal_svc.BACKTEST_PRESETS:
+        pool_label = signal_svc.BACKTEST_PRESETS[preset][1]
+    elif preset in signal_svc.SIGNAL_POOLS:
+        pool_codes = ",".join(signal_svc.SIGNAL_POOLS[preset]["codes"])
+        pool_label = signal_svc.SIGNAL_POOLS[preset]["desc"]
+    elif CODE_RE.match(preset):
+        pool_codes = preset
+        pool_label = f"自定义池 {preset}"
+    else:
+        raise ValueError(f"未知回测池: {preset}")
+
+    def _segment(start, end, label):
+        args = ["momentum_etf_backtest.py"]
+        if pool_codes:
+            args += ["--pool", pool_codes]
+        else:
+            args += ["--preset", preset]
+        args += [
+            "--momentum", str(momentum),
+            "--freq", freq,
+            "--start", start,
+            "--commission-rate", str(commission),
+            "--min-commission", str(min_commission),
+            "--switch-buffer", str(switch_buffer),
+            "--slippage-rate", str(slippage_rate),
+            "--json",
+        ]
+        if max_holding_days > 0:
+            args += ["--max-holding-days", str(max_holding_days)]
+        args += ["--position-mode", position_mode, "--position-fractions", position_fractions]
+        if end:
+            args += ["--end", end]
+        stdout = run_script(args, timeout=900, offline=not (refresh or ALLOW_ONLINE))
+        data = parse_json_output(stdout)
+        data.pop("market_data", None)
+        data.pop("data_manifest", None)
+        perf = data.get("performance") or {}
+        period = data.get("period") or {}
+        dsr = strategy_dsr(data.get("daily_nav") or [], trials)
+        dsr["trials"] = trials
+        return {
+            "label": label,
+            "start": period.get("start"),
+            "end": period.get("end"),
+            "years": period.get("years"),
+            "total_return_pct": perf.get("total_return_pct"),
+            "annual_return_pct": perf.get("annual_return_pct"),
+            "max_dd_pct": perf.get("max_dd_pct"),
+            "sharpe": perf.get("sharpe"),
+            "sortino": perf.get("sortino"),
+            "num_trades": perf.get("num_trades"),
+            "win_rate_pct": perf.get("trade_win_rate_pct"),
+            "dsr": dsr,
+            "tail_metrics": _tail_metrics(data.get("trades") or []),
+        }
+
+    train = _segment(train_start, train_end, "训练段")
+    test = _segment(test_start, test_end, "验证段")
+    verdict = _split_verdict(train, test)
+    _biz(
+        "BACKTEST-SPLIT",
+        f"pool={pool_label} m={momentum} {freq} "
+        f"pos={position_mode} hold={max_holding_days} "
+        f"train={train_start}~{train_end or '今'} "
+        f"test={test_start}~{test_end or '今'} → {verdict['level']}",
+    )
+    return {
+        "ok": True,
+        "cached": False,
+        "stale": False,
+        "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "data": {
+            "combo": {
+                "preset": preset,
+                "momentum": momentum,
+                "freq": freq,
+                "commission": commission,
+                "min_commission": min_commission,
+                "switch_buffer": switch_buffer,
+                "max_holding_days": max_holding_days,
+                "position_mode": position_mode,
+                "position_fractions": position_fractions,
+                "slippage_rate": slippage_rate,
+                "trials": trials,
+            },
+            "train": train,
+            "test": test,
+            "verdict": verdict,
+        },
+    }
 
 
 def api_backtest_history(params=None):
@@ -492,6 +825,12 @@ def api_backtest_history(params=None):
     limit = int((params.get("limit") or ["10"])[0] or 10)
     offset = int((params.get("offset") or ["0"])[0] or 0)
     items, total = db.list_backtest_results("backtest", limit=limit, offset=offset)
+    for item in items:
+        item_params = item.get("params") or {}
+        if not item_params.get("momentum_type"):
+            item_params["momentum_type"] = _momentum_type_from_key(
+                item.get("params_key") or ""
+            )
     return {
         "ok": True,
         "cached": False,
@@ -499,6 +838,20 @@ def api_backtest_history(params=None):
         "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
         "data": {"items": items, "total": total, "limit": limit, "offset": offset},
     }
+
+
+def _momentum_type_from_key(key: str) -> str:
+    """从 params_key 解析动量版本（老数据兼容；backtest-v3|<type>|pool|...）。"""
+    parts = str(key).split("|")
+    if len(parts) >= 2 and parts[0] == "backtest-v3":
+        candidate = parts[1]
+        if candidate in {
+            "legacy", "simple", "slope", "weighted_slope", "weighted_slope_v2",
+            "rsrs", "simple_close", "slope_close",
+            "weighted_slope_close", "weighted_slope_close_v2",
+        }:
+            return candidate
+    return "legacy"
 
 
 def api_audit(params):
@@ -1191,7 +1544,6 @@ def api_walk_forward(params=None):
     metric = (params.get("metric", ["sharpe"])[0] or "sharpe").strip()
     if metric not in {"sharpe", "annual_return_pct", "sortino", "calmar"}:
         raise ValueError("metric 需为 sharpe/annual_return_pct/sortino/calmar")
-
     existing = _running_job_id("walk_forward")
     if existing:
         return {
@@ -1333,6 +1685,495 @@ def api_walk_forward_latest(params=None):
     if data is None or not data.get("candidates"):
         db_row = db.latest_backtest_result("walk_forward")
         if db_row and (db_row.get("payload") or {}).get("candidates"):
+            data = db_row["payload"]
+    return {
+        "ok": True,
+        "cached": False,
+        "stale": False,
+        "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "data": data,
+    }
+
+
+def api_walk_forward_fixed(params=None):
+    """触发固定池滚动参数优化（best4 × 参数网格 walk-forward，后台任务）。"""
+    params = params or {}
+    codes = (params.get("codes", [""])[0] or "518880,513100,159915,510300").strip()
+    code_list = [c.strip() for c in codes.split(",") if c.strip()]
+    if not code_list or not all(CODE_RE.match(c) for c in code_list):
+        raise ValueError("codes 需为逗号分隔的 6 位 ETF 代码")
+    try:
+        momentum_grid = [
+            int(x) for x in (params.get("momentum", ["25,40,60"])[0] or "25,40,60").split(",") if x.strip()
+        ]
+        freq_grid = [
+            x.strip()
+            for x in (params.get("freq", ["weekly,biweekly,monthly"])[0] or "weekly,biweekly,monthly").split(",")
+            if x.strip()
+        ]
+        switch_grid = [
+            float(x)
+            for x in (params.get("switch", ["1.0,1.5"])[0] or "1.0,1.5").split(",")
+            if x.strip()
+        ]
+    except ValueError as exc:
+        raise ValueError(f"参数网格解析失败: {exc}") from exc
+    if not momentum_grid or not freq_grid or not switch_grid:
+        raise ValueError("momentum/freq/switch 网格不能为空")
+    if not all(f in {"daily", "weekly", "biweekly", "monthly"} for f in freq_grid):
+        raise ValueError("freq 需为 daily/weekly/biweekly/monthly")
+    if not all(5 <= m <= 120 for m in momentum_grid):
+        raise ValueError("动量周期需在 5-120 之间")
+    if not all(1.0 <= s <= 5.0 for s in switch_grid):
+        raise ValueError("switch_buffer 需在 1.0-5.0 之间")
+    train_months = _job_int_param(params, "train-months", 24, 3, 60, "训练段月数")
+    test_months = _job_int_param(params, "test-months", 12, 3, 36, "测试段月数")
+    step_months = _job_int_param(params, "step-months", 12, 1, 36, "滚动步长月数")
+    metric = (params.get("metric", ["sharpe"])[0] or "sharpe").strip()
+    if metric not in {"sharpe", "annual_return_pct", "sortino", "calmar"}:
+        raise ValueError("metric 需为 sharpe/annual_return_pct/sortino/calmar")
+    switch_threshold = float((params.get("switch-threshold", ["0.2"])[0] or "0.2").strip())
+    if not 0 <= switch_threshold <= 5:
+        raise ValueError("switch-threshold 需在 0-5 之间")
+
+    existing = _running_job_id("walk_forward_fixed")
+    if existing:
+        return {
+            "ok": True,
+            "cached": False,
+            "stale": False,
+            "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "data": {
+                "job_id": existing,
+                "status": "running",
+                "reused": True,
+                "note": "已有固定池滚动优化任务运行中，复用该任务",
+            },
+        }
+
+    n_cand = len(momentum_grid) * len(freq_grid) * len(switch_grid)
+
+    def job(job_id):
+        from walkforward_fixed import run_fixed_pool_walkforward
+
+        def progress(message):
+            _job_update(job_id, message=str(message))
+
+        progress(f"固定池滚动优化：{len(code_list)} 只 × {n_cand} 组参数")
+        _log(
+            f"WF-FIXED 开始: codes={codes} 网格={len(momentum_grid)}m×"
+            f"{len(freq_grid)}f×{len(switch_grid)}sb "
+            f"train={train_months}月 test={test_months}月 step={step_months}月 "
+            f"metric={metric}"
+        )
+        wf_started = time.time()
+        out = run_fixed_pool_walkforward(
+            code_list,
+            momentum_grid=momentum_grid,
+            freq_grid=freq_grid,
+            switch_grid=switch_grid,
+            train_months=train_months,
+            test_months=test_months,
+            step_months=step_months,
+            select_metric=metric,
+            switch_threshold=switch_threshold,
+            progress=progress,
+        )
+        if out.get("error"):
+            raise ValueError(out["error"])
+        out["grid"] = {
+            "codes": codes,
+            "momentum": momentum_grid,
+            "freq": freq_grid,
+            "switch_buffer": switch_grid,
+            "metric": metric,
+            "switch_threshold": switch_threshold,
+        }
+        out["windows"] = out.get("auto_shrunk_windows") or {
+            "train_months": train_months,
+            "test_months": test_months,
+            "step_months": step_months,
+        }
+        live_path = DATA_DIR / "cache" / "walk_forward_fixed_latest.json"
+        try:
+            live_path.write_text(
+                json.dumps(
+                    {
+                        "generated_at": datetime.now()
+                        .astimezone()
+                        .isoformat(timespec="seconds"),
+                        **out,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            _log(f"固定池滚动优化结果写入缓存失败: {exc}", "WARN")
+        try:
+            follow = out.get("follow_strategy") or {}
+            db.upsert_backtest_result(
+                "walk_forward_fixed",
+                "latest",
+                {
+                    "generated_at": datetime.now()
+                    .astimezone()
+                    .isoformat(timespec="seconds"),
+                    "grid": out.get("grid"),
+                    "windows": out.get("windows"),
+                },
+                {
+                    "n_folds": out.get("n_folds"),
+                    "oos_total_pct": follow.get("oos_total_pct"),
+                    "benchmark_total_pct": follow.get("benchmark_total_pct"),
+                    "excess_pct": follow.get("excess_pct"),
+                    "oos_sharpe": follow.get("oos_sharpe"),
+                },
+                out,
+            )
+        except Exception as exc:  # noqa: BLE001
+            _log(f"DB 固定池滚动优化结果写入失败: {exc}", "WARN")
+        follow = out.get("follow_strategy") or {}
+        _log(
+            f"WF-FIXED 完成: {out.get('n_folds')} 折 跟随样本外 "
+            f"{follow.get('oos_total_pct')}% vs 基准 "
+            f"{follow.get('benchmark_total_pct')}% "
+            f"超额 {follow.get('excess_pct')}% 耗时 {time.time() - wf_started:.0f}s"
+        )
+        return out
+
+    job_id = _start_job("walk_forward_fixed", job)
+    return {
+        "ok": True,
+        "cached": False,
+        "stale": False,
+        "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "data": {"job_id": job_id, "status": "running", "n_candidates": n_cand},
+    }
+
+
+def api_walk_forward_fixed_latest(params=None):
+    """返回最近一次固定池滚动优化结果（未运行过则为 null）。"""
+    data = _read_json_file(DATA_DIR / "cache" / "walk_forward_fixed_latest.json", None)
+    if data is None or not data.get("candidates"):
+        db_row = db.latest_backtest_result("walk_forward_fixed")
+        if db_row and (db_row.get("payload") or {}).get("candidates"):
+            data = db_row["payload"]
+    return {
+        "ok": True,
+        "cached": False,
+        "stale": False,
+        "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "data": data,
+    }
+
+
+def api_meta_label(params=None):
+    """触发元标签训练（后台任务）：重放历史信号 → 逻辑回归裁判。"""
+    params = params or {}
+    codes = (params.get("codes", [""])[0] or "518880,513100,159915,510300").strip()
+    code_list = [c.strip() for c in codes.split(",") if c.strip()]
+    if not code_list or not all(CODE_RE.match(c) for c in code_list):
+        raise ValueError("codes 需为逗号分隔的 6 位 ETF 代码")
+    freq = (params.get("freq", ["monthly"])[0] or "monthly").strip()
+    if freq not in {"daily", "weekly", "biweekly", "monthly"}:
+        raise ValueError("freq 需为 daily/weekly/biweekly/monthly")
+    switch_buffer = float((params.get("switch_buffer", ["1.5"])[0] or "1.5").strip())
+    if switch_buffer < 1.0:
+        raise ValueError("switch_buffer 需 >= 1.0")
+    momentum = _job_int_param(params, "momentum", 25, 5, 120, "动量周期")
+    k_folds = _job_int_param(params, "k-folds", 5, 2, 10, "交叉验证折数")
+    embargo_days = _job_int_param(params, "embargo-days", 15, 0, 90, "净化隔离天数")
+
+    existing = _running_job_id("meta_label")
+    if existing:
+        return {
+            "ok": True,
+            "cached": False,
+            "stale": False,
+            "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "data": {
+                "job_id": existing,
+                "status": "running",
+                "reused": True,
+                "note": "已有元标签任务运行中，复用该任务",
+            },
+        }
+
+    def job(job_id):
+        from meta_label import run_meta_label
+
+        def progress(message):
+            _job_update(job_id, message=str(message))
+
+        progress(f"元标签：{len(code_list)} 只 × {freq} 重放中…")
+        _log(
+            f"META-LABEL 开始: codes={codes} freq={freq} "
+            f"switch_buffer={switch_buffer} momentum={momentum} "
+            f"k_folds={k_folds} embargo={embargo_days}天"
+        )
+        started = time.time()
+        out = run_meta_label(
+            pool_codes=code_list,
+            freq=freq,
+            switch_buffer=switch_buffer,
+            momentum=momentum,
+            k_folds=k_folds,
+            embargo_days=embargo_days,
+            progress=progress,
+        )
+        if out.get("error"):
+            raise ValueError(out["error"])
+        live_path = DATA_DIR / "cache" / "meta_label_latest.json"
+        try:
+            live_path.write_text(
+                json.dumps(
+                    {
+                        "generated_at": datetime.now()
+                        .astimezone()
+                        .isoformat(timespec="seconds"),
+                        **out,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            _log(f"元标签结果写入缓存失败: {exc}", "WARN")
+        try:
+            cv = out.get("cv") or {}
+            db.upsert_backtest_result(
+                "meta_label",
+                "latest",
+                {
+                    "generated_at": datetime.now()
+                    .astimezone()
+                    .isoformat(timespec="seconds"),
+                    "freq": freq,
+                    "switch_buffer": switch_buffer,
+                    "momentum": momentum,
+                },
+                {
+                    "n_samples": out.get("n_samples"),
+                    "base_win_rate": out.get("base_win_rate"),
+                    "auc": cv.get("auc"),
+                    "accuracy": cv.get("accuracy"),
+                },
+                out,
+            )
+        except Exception as exc:  # noqa: BLE001
+            _log(f"DB 元标签结果写入失败: {exc}", "WARN")
+        _log(
+            f"META-LABEL 完成: 样本 {out.get('n_samples')} "
+            f"基础胜率 {out.get('base_win_rate')} "
+            f"AUC {cv.get('auc')} 耗时 {time.time() - started:.0f}s"
+        )
+        return out
+
+    job_id = _start_job("meta_label", job)
+    return {
+        "ok": True,
+        "cached": False,
+        "stale": False,
+        "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "data": {"job_id": job_id, "status": "running"},
+    }
+
+
+def api_meta_label_latest(params=None):
+    """返回最近一次元标签结果（未运行过则为 null）。"""
+    data = _read_json_file(DATA_DIR / "cache" / "meta_label_latest.json", None)
+    if data is None or not data.get("cv"):
+        db_row = db.latest_backtest_result("meta_label")
+        if db_row and (db_row.get("payload") or {}).get("cv"):
+            data = db_row["payload"]
+    return {
+        "ok": True,
+        "cached": False,
+        "stale": False,
+        "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "data": data,
+    }
+
+
+def api_backtest_sensitivity(params=None):
+    """费率/滑点敏感性（后台任务）：同一组合在佣金×滑点网格上的表现。"""
+    signal_svc._reload_momentum_pools_from_db()
+    params = params or {}
+    preset = (params.get("preset", [""])[0] or "").strip() or "best4"
+    momentum = int(params.get("momentum", ["25"])[0])
+    freq = params.get("freq", ["biweekly"])[0]
+    start_raw = (params.get("start", [""])[0] or "").strip() or "full"
+    min_commission = float(params.get("min_commission", ["0"])[0])
+    switch_buffer = float((params.get("switch_buffer", ["1.5"])[0] or "1.5").strip())
+    max_holding_days = _job_int_param(
+        params, "max_holding_days", 0, 0, 3650, "最长持有天数（时间障碍，0=关闭）"
+    )
+    position_mode = (params.get("position_mode", ["full"])[0] or "full").strip()
+    if position_mode not in {"full", "rule"}:
+        raise ValueError("position_mode 需为 full/rule")
+    commission_grid = [
+        float(x)
+        for x in (params.get("commission_grid", ["0.00025,0.0001,0"])[0] or "0.00025,0.0001,0").split(",")
+        if x.strip()
+    ]
+    slippage_grid = [
+        float(x)
+        for x in (params.get("slippage_grid", ["0,0.0005"])[0] or "0,0.0005").split(",")
+        if x.strip()
+    ]
+    if not commission_grid or not slippage_grid:
+        raise ValueError("commission_grid / slippage_grid 不能为空")
+    if freq not in {"daily", "weekly", "biweekly", "monthly"}:
+        raise ValueError("freq 需为 daily/weekly/biweekly/monthly")
+    if not 5 <= momentum <= 120:
+        raise ValueError("动量周期需在 5-120 之间")
+    if switch_buffer < 1.0:
+        raise ValueError("switch_buffer 需 >= 1.0")
+
+    existing = _running_job_id("backtest_sensitivity")
+    if existing:
+        return {
+            "ok": True,
+            "cached": False,
+            "stale": False,
+            "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "data": {
+                "job_id": existing,
+                "status": "running",
+                "reused": True,
+                "note": "已有敏感性任务运行中，复用该任务",
+            },
+        }
+
+    resolved_start = _resolve_backtest_start(start_raw)
+    pool_codes = None
+    if preset in signal_svc.BACKTEST_PRESETS:
+        pool_label = signal_svc.BACKTEST_PRESETS[preset][1]
+    elif preset in signal_svc.SIGNAL_POOLS:
+        pool_codes = ",".join(signal_svc.SIGNAL_POOLS[preset]["codes"])
+        pool_label = signal_svc.SIGNAL_POOLS[preset]["desc"]
+    elif CODE_RE.match(preset):
+        pool_codes = preset
+        pool_label = f"自定义池 {preset}"
+    else:
+        raise ValueError(f"未知回测池: {preset}")
+    n_cells = len(commission_grid) * len(slippage_grid)
+
+    def job(job_id):
+        rows = []
+        for ci, commission in enumerate(commission_grid):
+            for si, slippage in enumerate(slippage_grid):
+                _job_update(
+                    job_id,
+                    message=f"敏感性 {ci * len(slippage_grid) + si + 1}/{n_cells}："
+                    f"佣金{commission} × 滑点{slippage}…",
+                )
+                args = ["momentum_etf_backtest.py"]
+                if pool_codes:
+                    args += ["--pool", pool_codes]
+                else:
+                    args += ["--preset", preset]
+                args += [
+                    "--momentum", str(momentum),
+                    "--freq", freq,
+                    "--start", resolved_start,
+                    "--commission-rate", str(commission),
+                    "--min-commission", str(min_commission),
+                    "--switch-buffer", str(switch_buffer),
+                    "--slippage-rate", str(slippage),
+                    "--json",
+                ]
+                if max_holding_days > 0:
+                    args += ["--max-holding-days", str(max_holding_days)]
+                args += ["--position-mode", position_mode]
+                stdout = run_script(args, timeout=900, offline=True)
+                data = parse_json_output(stdout)
+                perf = data.get("performance") or {}
+                period = data.get("period") or {}
+                rows.append(
+                    {
+                        "commission": round(commission, 6),
+                        "slippage": round(slippage, 6),
+                        "annual_return_pct": perf.get("annual_return_pct"),
+                        "sharpe": perf.get("sharpe"),
+                        "max_dd_pct": perf.get("max_dd_pct"),
+                        "num_trades": perf.get("num_trades"),
+                        "final_nav": perf.get("final_nav"),
+                        "period_years": period.get("years"),
+                    }
+                )
+        out = {
+            "combo": {
+                "preset": preset,
+                "pool_label": pool_label,
+                "momentum": momentum,
+                "freq": freq,
+                "start": start_raw,
+                "min_commission": min_commission,
+                "switch_buffer": switch_buffer,
+                "max_holding_days": max_holding_days,
+                "position_mode": position_mode,
+                "commission_grid": commission_grid,
+                "slippage_grid": slippage_grid,
+            },
+            "rows": rows,
+            "n_cells": n_cells,
+        }
+        live_path = DATA_DIR / "cache" / "backtest_sensitivity_latest.json"
+        try:
+            live_path.write_text(
+                json.dumps(
+                    {
+                        "generated_at": datetime.now()
+                        .astimezone()
+                        .isoformat(timespec="seconds"),
+                        **out,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            _log(f"敏感性结果写入缓存失败: {exc}", "WARN")
+        try:
+            db.upsert_backtest_result(
+                "backtest_sensitivity",
+                "latest",
+                {
+                    "generated_at": datetime.now()
+                    .astimezone()
+                    .isoformat(timespec="seconds"),
+                    **out["combo"],
+                },
+                {"n_cells": n_cells},
+                out,
+            )
+        except Exception as exc:  # noqa: BLE001
+            _log(f"DB 敏感性结果写入失败: {exc}", "WARN")
+        _log(
+            f"SENSITIVITY 完成: pool={pool_label} {n_cells} 组 "
+            f"年化区间 [{min(r.get('annual_return_pct') or 0 for r in rows):.1f}%, "
+            f"{max(r.get('annual_return_pct') or 0 for r in rows):.1f}%]"
+        )
+        return out
+
+    job_id = _start_job("backtest_sensitivity", job)
+    return {
+        "ok": True,
+        "cached": False,
+        "stale": False,
+        "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "data": {"job_id": job_id, "status": "running", "n_cells": n_cells},
+    }
+
+
+def api_backtest_sensitivity_latest(params=None):
+    """返回最近一次费率/滑点敏感性结果（未运行过则为 null）。"""
+    data = _read_json_file(DATA_DIR / "cache" / "backtest_sensitivity_latest.json", None)
+    if data is None or not data.get("rows"):
+        db_row = db.latest_backtest_result("backtest_sensitivity")
+        if db_row and (db_row.get("payload") or {}).get("rows"):
             data = db_row["payload"]
     return {
         "ok": True,
@@ -1603,11 +2444,13 @@ ROUTES = {
     "/api/overview": api_overview,
     "/api/backtest": api_backtest,
     "/api/backtest/history": api_backtest_history,
+    "/api/backtest/split": api_backtest_split,
     "/api/audit": api_audit,
     "/api/screener": api_screener,
     "/api/positions": api_positions,
     "/api/ths/fetch": api_ths_fetch,
     "/api/kline": api_kline,
+    # 调试/运维用（前端未接入，保留供 curl / 排查）：
     "/api/stoploss": api_stoploss,
     "/api/realtime": api_realtime,
     "/api/enum": api_enum,
@@ -1616,14 +2459,23 @@ ROUTES = {
     "/api/enum/recalc": api_enum_recalc,
     "/api/walk-forward": api_walk_forward,
     "/api/walk-forward/latest": api_walk_forward_latest,
+    "/api/walk-forward/fixed": api_walk_forward_fixed,
+    "/api/walk-forward/fixed/latest": api_walk_forward_fixed_latest,
+    "/api/meta-label": api_meta_label,
+    "/api/meta-label/latest": api_meta_label_latest,
+    "/api/backtest/sensitivity": api_backtest_sensitivity,
+    "/api/backtest/sensitivity/latest": api_backtest_sensitivity_latest,
     "/api/etf-scan/recalc": api_etf_scan_recalc,
     "/api/preset-pool": api_preset_pool,
     "/api/preset-pool/build": api_preset_pool_build,
     "/api/models": lambda params: _api_models(),
+    "/api/signal-config": api_signal_config,
+    # 调试/运维用（前端未接入，保留供 curl / 排查）：
     "/api/db/stats": lambda params: _api_db_stats(params),
     "/api/db/tables": lambda params: _api_db_tables(params),
     "/api/db/table": lambda params: _api_db_table(params),
     "/api/logs": lambda params: _api_logs(params),
+    # 调试/运维用（前端未接入）：
     "/api/scheduler": lambda params: _api_scheduler(params),
     "/api/grid": lambda params: api_grid(params),
     "/api/grid/optimize": lambda params: api_grid_optimize(params),
@@ -2462,131 +3314,6 @@ def api_grid_screener(params=None):
     }
 
 
-def _grid_screener_legacy(params=None):
-    """全市场 ETF/LOF 网格选品池：按网格适配度评分。
-
-    四维评分（各 0-5）：
-      波动率甜区（年化 15-35% 最优）、流动性（基金规模）、
-      均值回归（|20日趋势| 小 → 震荡适合网格）、回撤可控。
-    """
-    meta = _read_json_file(DATA_DIR / "etf_meta.json", {})
-    etfs = meta.get("etfs") or []
-    codes = {str(e.get("code")) for e in etfs if e.get("code")}
-    tech = _grid_screener_technicals(codes)
-
-    category = (params.get("category", [""])[0] or "").strip()
-    want_lof = params.get("lof", ["0"])[0] == "1"
-    want_t0 = params.get("t0", [""])[0]
-    min_size = _num((params.get("min_size", [""])[0] or "")) or 0
-    min_score = _num((params.get("min_score", [""])[0] or "")) or 0
-    min_vol = _num((params.get("min_vol", [""])[0] or ""))
-    max_vol = _num((params.get("max_vol", [""])[0] or ""))
-    min_amount = _num((params.get("min_amount", [""])[0] or "")) or 0
-    max_trend = _num((params.get("max_trend", [""])[0] or ""))
-    sort_key = (params.get("sort", ["score"])[0] or "score").strip()
-
-    rows = []
-    for etf in etfs:
-        code = str(etf.get("code") or "").strip()
-        if not CODE_RE.match(code):
-            continue
-        if category and str(etf.get("category")) != category:
-            continue
-        is_lof = _is_lof(code)
-        if want_lof and not is_lof:
-            continue
-        is_t0 = _is_t0(str(etf.get("category")))
-        if want_t0 == "1" and not is_t0:
-            continue
-        if want_t0 == "0" and is_t0:
-            continue
-        fund_size = float(etf.get("fund_size") or 0)
-        if min_size and fund_size / 1e8 < min_size:
-            continue
-        t = tech.get(code, {})
-        vol = t.get("vol20")
-        mdd = float(t.get("max_drawdown") or 0)
-        trend20 = tech.get(code, {}).get("trend20")
-        amount_wan = tech.get(code, {}).get("avg_amount_wan")
-        if min_amount and (amount_wan or 0) < min_amount:
-            continue
-        if max_trend is not None and trend20 is not None and abs(trend20) > max_trend:
-            continue
-        if min_vol is not None and vol is not None and vol < min_vol:
-            continue
-        if max_vol is not None and vol is not None and vol > max_vol:
-            continue
-
-        score = 0.0
-        if vol is not None:
-            score += (
-                5 if 15 <= vol <= 35 else
-                3.5 if 10 <= vol < 15 or 35 < vol <= 45 else
-                2 if 8 <= vol < 10 or 45 < vol <= 60 else
-                0.5
-            )
-        size_b = fund_size / 1e8
-        score += (
-            5 if size_b >= 50 else 4 if size_b >= 10 else
-            3 if size_b >= 3 else 2 if size_b >= 1 else 1
-        )
-        if trend20 is not None:
-            t = abs(trend20)
-            score += 5 if t < 5 else 4 if t < 8 else 2.5 if t < 12 else 1 if t < 18 else 0
-        else:
-            score += 2.5  # 无缓存时给中性分
-        if mdd:
-            m = mdd * 100
-            score += 5 if m < 25 else 3.5 if m < 35 else 2 if m < 45 else 0.5
-        if is_t0:
-            score += 1  # T+0 加分：日内可进出，网格灵活性更高
-        score = round(score, 1)
-        if min_score and score < min_score:
-            continue
-        rows.append({
-            "code": code,
-            "name": name if (name := etf.get("name")) else code,
-            "category": etf.get("category"),
-            "subcategory": etf.get("subcategory"),
-            "type": "LOF" if is_lof else "ETF",
-            "t0": is_t0,
-            "fund_size_yi": round(size_b, 2),
-            "close": tech.get(code, {}).get("close"),
-            "vol_pct": vol,
-            "trend20_pct": trend20,
-            "bb_width": tech.get(code, {}).get("bb_width"),
-            "rsi": tech.get(code, {}).get("rsi"),
-            "avg_amount_wan": amount_wan,
-            "max_dd_pct": round(mdd * 100, 1) if mdd else None,
-            "grid_score": score,
-        })
-
-    sort_key_map = {
-        "score": lambda r: (-r["grid_score"], r["code"]),
-        "vol": lambda r: (r["vol_pct"] or 0, r["code"]),
-        "size": lambda r: (-r["fund_size_yi"], r["code"]),
-        "amount": lambda r: (-(r["avg_amount_wan"] or 0), r["code"]),
-        "trend": lambda r: (abs(r["trend20_pct"] or 0), r["code"]),
-    }
-    rows.sort(key=sort_key_map.get(sort_key, sort_key_map["score"]))
-    _biz(
-        "GRID-SCREENER",
-        f"全市场筛选 {len(rows)} 只（category={category or '全部'} "
-        f"lof={want_lof} min_size={min_size}亿 评分≥{min_score}）",
-    )
-    return {
-        "ok": True,
-        "cached": False,
-        "stale": False,
-        "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "data": {
-            "total": len(rows),
-            "rows": rows[:300],
-            "categories": sorted(
-                {str(e.get("category")) for e in etfs if e.get("category")}
-            ),
-        },
-    }
 
 
 def _api_models():
@@ -3516,9 +4243,12 @@ def _api_grid_config_advise(body):
 
 
 POST_ROUTES = {
+    # 调试/运维用（前端未接入，保留供 curl / 排查）：
     "/api/model/chat": _api_model_chat,
+    "/api/signal-config": api_signal_config_update,
     "/api/positions/parse": _api_positions_parse,
     "/api/positions/update": _api_positions_update,
+    # 调试/运维用（前端未接入）：
     "/api/scheduler/run": _api_scheduler_run,
     "/api/preset-pool/apply": _api_preset_pool_apply,
     "/api/grid/triggers": _api_grid_trigger_add,

@@ -62,10 +62,62 @@ ETF_DATA_OFFLINE=1 python3 tools/momentum_signal.py --pool 518880,513100,159915,
 | 总览 | 动量状态、RSRS 目标、风险指标、网格分组、操作建议、信号 Top4、组合速览 | `tools/strategy_monitor.py --json` + `data/positions_*.json` |
 | 信号扫描 | 五条件明细（RSRS/MA20/波动/量能/RSI）、信号强度、轮动决策、点击行查看 K 线（MA20/MA60） | `tools/momentum_signal.py --json` |
 | 网格 | 网格标的趋势分析（评分/BB/MA/判断）、买卖触发价 vs 实时价、触发记录、网格参数自动寻优 | `tools/grid_trading.py` + MySQL `grid_triggers` 表 |
-| 回测分析 | 收益/风险卡片、净值曲线、枚举组合 Top10（v3.0 25日/MA20 口径）、最近交易 | `tools/momentum_etf_backtest.py --json` + `data/enum_backtest_veteran_c3_25d.json` |
+| 回测分析 | 收益/风险卡片、净值曲线、枚举组合 Top10（v3.0 25日/MA20 口径）、最近交易；支持选择动量版本 | `tools/momentum_etf_backtest.py --json` + `data/enum_backtest_veteran_c3_25d.json` |
 | 选品池 | 全市场动量适配评分（可筛选排序）、四维选品推荐、组合相关性矩阵 | `data/etf_backtest_results.json` + `tools/etf_screener.py --json` |
 | 持仓 | 账户汇总、持仓明细、策略归属分组 | MySQL `holdings_current` / `account_summary_current` 表 |
 | 风险审计 | 日频风险指标、RSRS 因子 IC/IR、压力测试情景、VaR 解读 | `tools/strategy_audit.py --json` |
+
+## 多版本动量
+
+信号扫描与回测页都支持切换动量版本（默认「原版 RSRS」，即项目原有的
+年化斜率×R² 口径）：
+
+| 版本 | 说明 |
+|---|---|
+| 原版 RSRS | 项目原有口径：年化斜率 × R² |
+| 区间涨幅 | `(P_t − P_{t−N}) / P_{t−N}` |
+| RSRS（Z-Score） | High~Low 回归斜率 × R²，历史标准化（次方量化口径） |
+| 斜率 | 等权 OLS on ln(P)，momentum = 年化收益率 × R² |
+| 加权斜率 | 权重 linspace(1,2)（V1：R² 用 w，不夹紧） |
+| 加权斜率-V2 | 同回归，R² 用 w² 并夹紧到 [0,1]（推荐，逻辑最正确） |
+
+切换只替换排名动量，其余过滤条件（MA20 / 波动率 / 量能 / RSI）和
+迟滞换仓、仓位分档、止损规则保持不变。底层计算复用
+`tools/momentum_calcs.py`（与次方量化平台逐位对齐），CLI 也可直接用：
+
+动量版本作为 `signal_default_config.momentum_type` 列持久化（老库启动时
+自动补列），调度器 / 总览 / 信号扫描 / 回测「设为默认」都从这张表读取，
+一处设置、全局生效。
+
+```bash
+python3 tools/momentum_signal.py --pool 518880,513100,159915,510300 \
+  --momentum-type weighted_slope_v2 --json
+python3 tools/momentum_etf_backtest.py --pool 518880,513100,159915,510300 \
+  --momentum-type slope --start 2018-01-01 --json
+```
+
+## 分钟级数据存档（分时版动量）
+
+盘中信号（14:30 预测）与分时版动量需要分钟价。系统每天收盘后自动归档：
+
+1. **当日 1 分钟分时**（东财 trends2，约 241 点）写入 MySQL `etf_intraday_prices`；
+2. **近两周 5 分钟 K**（新浪）回填，补足动量窗口；
+3. 盘中预测时，动量序列的历史日期优先用存档的 14:30 分时价（缺失回退日收盘），
+   最后一天用实时价——即平台「分时版」口径。
+
+手动补历史 / 立即归档：
+
+```bash
+python3 momentum-dashboard/intraday_archive.py --codes 518880,513100,159915,510300
+python3 momentum-dashboard/intraday_archive.py --codes 518880 --backfill-days 20 --no-today
+```
+
+表结构见 `schema_mysql.sql`（`etf_intraday_prices`，(code, trade_date, trade_time) 幂等）。
+调度器自动执行（无需手动干预）：
+
+- **盘前 08:40**：补近期 5 分钟数据（仅当有标的缺昨日 14:30 点时执行，
+  幂等不重复抓），确保 14:30 盘中预测有分时价可用；
+- **收盘后 15:05**：归档当日 1 分钟分时 + 近期 5 分钟，当天已归档则跳过。
 
 ## 多厂商模型交互
 
@@ -92,7 +144,8 @@ export ANTHROPIC_API_KEY=sk-ant-xxx  # Claude
 - **调度规则**：每个交易日（周一至周五）09:07-11:57、13:07-14:27 每 10 分钟一次；
   14:30-15:27 每 5 分钟一次（用当天实时价做盘中信号预测）；
 - **任务内容**：刷新信号（联网运行 `strategy_monitor.py` 并更新信号页缓存）
-  + 发送监测邮件（复用 `tools/monitor_alert.py` 的 HTML 模板与 QQ SMTP）；
+  + 发送企业微信通知（`tools/wecom_notify.py`，webhook 或自建应用，配置见该文件）；
+  + 收盘后归档分钟价、盘前 08:40 补近期 5 分钟数据（`etf_intraday_prices` 表）；
 - **默认启用**，可用 `--no-scheduler` 或环境变量 `MOMENTUM_SCHEDULER=0` 关闭；
 - **接口**：`GET /api/scheduler` 查看状态与下次调度时间；
   `POST /api/scheduler/run` 手动立即执行一次。
@@ -215,14 +268,21 @@ deepseek 已设 `"thinking": "disabled"`（结构化提取更快更省）；如�
 | `/api/pools` | — | 无 |
 | `/api/signals` | `pool=recommended\|full\|回测预设(best4 等)\|自定义代码`，`momentum=25`（RSRS 周期 5-120），`refresh=1` | 10 分钟 |
 | `/api/overview` | `pool=best4\|recommended\|6位代码`（动量组合，默认 best4）、`switch_buffer=1.5`、`refresh=1` | 15 分钟 |
-| `/api/backtest` | `preset=best4`（或 `pool=信号池名/自定义代码`），`momentum=25`，`freq=biweekly`，`start=full\|1y\|3y\|5y\|日期`，`commission=0.00025`（费率），`min_commission=0\|5`（0=免5）；无效参数返回 400 | 2 小时 |
+| `/api/backtest` | `preset=best4`（或 `pool=信号池名/自定义代码`），`momentum=25`，`freq=biweekly`，`start=full\|1y\|3y\|5y\|日期`，`commission=0.00025`（费率），`min_commission=0\|5`（0=免5），`max_holding_days=0\|60`（时间障碍，0=关闭），`position_mode=full\|rule`、`position_fractions=1.0,0.7,0.5`（规则化仓位：strong / medium 领先≥0.5 / 其余，可调），`slippage_rate=0.0005`（滑点），`trials=120`（DSR 试验次数）；响应含 `dsr` 与 `tail_metrics`；无效参数返回 400 | 2 小时 |
 | `/api/backtest/history` | `limit=10`（每页条数，默认 10）、`offset=0`；返回 `items/total/limit/offset`（参数+摘要+时间，不含完整 payload） | 无 |
+| `/api/backtest/split` | 走前验证：同一组合在训练段/验证段各跑一次，返回两段绩效 + DSR + 尾部指标 + 过拟合结论；`train-start=2013-01-01`、`train-end=2019-12-31`、`test-start=2020-01-01`、`test-end`（默认至今）、`max_holding_days`、`position_mode`、`trials=118` | 无 |
 | `/api/audit` | `refresh=1` | 2 小时 |
 | `/api/screener` | `refresh=1` | 24 小时 |
 | `/api/positions` | — | 无 |
 | `/api/kline` | `code=518880`，`count=300`；无数据代码返回 400 | 1 小时 |
 | `/api/stoploss` | `code=159920`，`entry=1.502` | 5 分钟 |
 | `/api/enum` | — | 无 |
+| `/api/walk-forward/fixed` | 固定池滚动参数优化（best4 × 参数网格，后台任务）：`codes`、`momentum=25,40,60`、`freq=weekly,biweekly,monthly`、`switch=1.0,1.5`、`train-months=24`、`test-months=12`、`step-months=12`、`metric=sharpe`、`switch-threshold=0.2`（切换门槛） | 无 |
+| `/api/walk-forward/fixed/latest` | 最近一次固定池滚动优化结果（逐折选参 + 参数漂移 + 无门槛/带门槛跟随策略 + DSR） | 无 |
+| `/api/meta-label` | 元标签训练（后台任务）：历史信号重放 → Purged K-Fold + Embargo 逻辑回归裁判；`codes`、`freq=monthly`、`switch_buffer=1.5`、`momentum=25`、`k-folds=5`、`embargo-days=15` | 无 |
+| `/api/meta-label/latest` | 最近一次元标签结果（样本/基础胜率/CV AUC/特征权重/阈值分析） | 无 |
+| `/api/backtest/sensitivity` | 费率/滑点敏感性（后台任务）：`preset`、`momentum`、`freq`、`commission_grid=0.00025,0.0001,0`、`slippage_grid=0,0.0005`、`switch_buffer`、`max_holding_days`、`position_mode` | 无 |
+| `/api/backtest/sensitivity/latest` | 最近一次敏感性结果（佣金×滑点网格的年化/Sharpe/回撤/交易数） | 无 |
 | `/api/etf-scan` | `top=100`，`category=跨境ETF` | 无 |
 | `/api/models` | 厂商列表（GET） | 无 |
 | `/api/model/chat` | `{provider, messages}`（POST） | 无 |
@@ -279,4 +339,41 @@ momentum-dashboard/
 - 服务只监听 `127.0.0.1`，不对外暴露；无任何写操作接口。
 - 页面展示的数据全部来自仓库内既有脚本的结构化输出，未重写策略逻辑。
 - 首次点「刷新数据」会联网更新 K 线，耗时 1-3 分钟属正常，页面会显示进度。
+
+## 全链路架构
+
+研究（验证参数）→ 决策（人机确认）→ 实盘（信号+仓位）→ 再研究（到期重优化），
+完整流程图见 `architecture.svg`；等价 mermaid 版：
+
+```mermaid
+flowchart TB
+  subgraph D[数据层]
+    K[ETF K线 · 四源交叉校验] --> C[(MySQL · cache / backtest_results / signal_history)]
+  end
+  subgraph R[研究验证层 · 回测分析页]
+    E[回测引擎 momentum_etf_backtest.py]
+    S[分段验证 2013-19 → 20-今 · DSR]
+    W[滚动优化 walkforward_fixed.py · 门槛0.2 · DSR · PBO]
+    M[元标签 meta_label.py · 无区分度 → 不用]
+    A[参数体检 · 时间障碍A/B · 费率敏感性 · 仓位A/B]
+    F[决策输出：B档 strong100 / medium70·50]
+    E --> S & W & M & A
+    S & W --> F
+  end
+  subgraph P[决策层]
+    B1[「设为当前组合」] --> B2[默认组合 localStorage]
+  end
+  subgraph L[实盘信号层]
+    SCH[scheduler 定时任务] --> SCAN[momentum_signal.scan → 仓位建议]
+    SCAN --> OV[首页 /api/overview]
+    SCAN --> SG[信号扫描 /api/signals]
+    SCAN --> MA[企业微信通知 wecom_notify]
+    SCAN --> SH[(signal_history)]
+  end
+  K --> E
+  K --> SCH
+  F --> B1
+  B2 --> SCAN
+  L -. 窗口到期提醒 .-> W
+```
 - 本项目用于学习与研究，不构成投资建议。

@@ -12,9 +12,19 @@ import {
   pctCls,
   statusMeta,
   trace,
+  trendTagClass,
 } from "./utils.js";
 import { api, applyEnvelope, state } from "./core.js";
 import { renderPositionChips } from "./positions.js";
+
+const MOM_TYPE_LABEL = {
+  legacy: "RSRS",
+  simple: "区间涨幅",
+  slope: "斜率",
+  weighted_slope: "加权斜率",
+  weighted_slope_v2: "加权斜率-V2",
+  rsrs: "RSRS(Z)",
+};
 
 // 动量推荐置信度徽章：DSR 显著性 → 绿/黄/红/灰 tag
 function dsrConfidenceTag(conf) {
@@ -54,6 +64,7 @@ async function renderOverview(force = false) {
       : "";
   }
   const mom = ov.momentum || {};
+  const momTypeLabel = MOM_TYPE_LABEL[mom.momentum_type] || MOM_TYPE_LABEL.legacy;
   const risk = ov.risk || {};
   const gridGroups = ov.grid_groups || {};
 
@@ -75,10 +86,10 @@ async function renderOverview(force = false) {
       cls: momCls === "ok" ? "" : momCls === "unknown" ? "warn" : "",
     },
     {
-      k: "RSRS 目标",
+      k: `${momTypeLabel} 目标`,
       v: momSelected ? `${momSelected.code}` : "—",
       d: momSelected
-        ? `${momSelected.name} · ${momSelected.signal_strength || "none"}${momConf.significance_label ? ` · 显著性 ${momConf.significance_label}` : ""}`
+        ? `${momSelected.name} · 趋势 ${momSelected.trend_strength || "中性"} · ${momSelected.signal_strength || "none"}${mom.position_advice ? ` · ${mom.position_advice}` : ""}${momConf.significance_label ? ` · 显著性 ${momConf.significance_label}` : ""}`
         : "—",
       cls: momSelected ? "up" : "",
     },
@@ -139,8 +150,8 @@ async function renderOverview(force = false) {
     ? `
     <table>
       <thead><tr>
-        <th>代码</th><th>名称</th><th data-metric="rsrs">RSRS ⓘ</th><th data-metric="slope">年化斜率 ⓘ</th>
-        <th>R²</th><th>信号</th><th>通过</th>
+        <th>代码</th><th>名称</th><th data-metric="rsrs">动量分 ⓘ</th><th data-metric="slope">年化斜率 ⓘ</th>
+        <th>R²</th><th>趋势</th><th>信号</th><th>通过</th>
       </tr></thead>
       <tbody>
         ${items
@@ -150,9 +161,10 @@ async function renderOverview(force = false) {
             <tr class="${isSel ? "sel" : ""}">
               <td>${esc(it.code)}</td>
               <td>${esc(it.name)}</td>
-              <td class="num">${fmtNum(it.rsrs_score, 3)}</td>
+              <td class="num">${fmtNum(it.rsrs_score, 4)}</td>
               <td class="num ${pctCls(it.slope_annual_pct)}">${fmtPct(it.slope_annual_pct, 1, true)}</td>
               <td class="num">${fmtNum(it.r_squared, 2)}</td>
+              <td><span class="tag ${trendTagClass(it.trend_strength)}">${esc(it.trend_strength || "中性")}</span></td>
               <td><span class="tag ${esc(it.signal_strength || "none")}">${esc(it.signal_strength || "none")}</span></td>
               <td>${it.pass ? '<span class="pass-yes">✓</span>' : '<span class="pass-no">✗</span>'}</td>
             </tr>`;

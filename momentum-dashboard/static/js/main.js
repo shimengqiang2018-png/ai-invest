@@ -14,7 +14,7 @@ import {
 } from "./core.js";
 import { redrawCurrent } from "./charts.js";
 import { renderOverview } from "./overview.js";
-import { renderSignals, sortSignals } from "./signals.js";
+import { renderSignals, sortSignals, syncSignalConfigFromForm } from "./signals.js";
 import {
   addGridTrigger,
   bindMetricHints,
@@ -32,9 +32,16 @@ import {
   currentBacktestCombo,
   ensurePools,
   recalcEnum,
+  recalcMetaLabel,
   recalcScan,
+  recalcSensitivity,
+  recalcSizingAB,
+  recalcSplitValidation,
+  recalcTimeBarrierAB,
   recalcWalkForward,
+  recalcWalkForwardFixed,
   renderBacktest,
+  saveLiveSignalConfig,
   renderScreener,
   syncBacktestMomentum,
   syncBacktestPreset,
@@ -99,7 +106,12 @@ function bindEvents() {
       $("#bt-run").disabled = true;
       $("#bt-note").textContent = "回测运行中，首次可能需要 1-3 分钟…";
       saveDefaultCombo(currentBacktestCombo());
-      await renderBacktest(true);
+      const body = await renderBacktest(true);
+      const combo = currentBacktestCombo();
+      combo.params_key =
+        body && body.data && body.data.params_key ? body.data.params_key : null;
+      saveDefaultCombo(combo);
+      saveLiveSignalConfig(combo, "backtest", combo.params_key);
       toast("回测完成，已设为默认组合");
     } catch (err) {
       toast("回测失败: " + err.message, true);
@@ -110,6 +122,12 @@ function bindEvents() {
 
   $("#enum-recalc").addEventListener("click", recalcEnum);
   $("#walk-forward").addEventListener("click", recalcWalkForward);
+  $("#wf-fixed-run").addEventListener("click", recalcWalkForwardFixed);
+  $("#bt-split-run").addEventListener("click", recalcSplitValidation);
+  $("#ml-run").addEventListener("click", recalcMetaLabel);
+  $("#bt-ab-run").addEventListener("click", recalcTimeBarrierAB);
+  $("#bt-sens-run").addEventListener("click", recalcSensitivity);
+  $("#bt-sizing-run").addEventListener("click", recalcSizingAB);
   $("#sc-recalc").addEventListener("click", recalcScan);
   $("#pp-build").addEventListener("click", buildPresetPool);
 
@@ -150,10 +168,14 @@ function bindEvents() {
   $("#sig-pool").addEventListener("change", () => {
     state.lastSignalsPool = $("#sig-pool").value;
     syncBacktestPreset(state.lastSignalsPool);
+    syncSignalConfigFromForm();
   });
   $("#sig-momentum").addEventListener("change", () => {
     syncBacktestMomentum($("#sig-momentum").value);
+    syncSignalConfigFromForm();
   });
+  $("#sig-holding").addEventListener("change", syncSignalConfigFromForm);
+  $("#sig-switch-buffer").addEventListener("change", syncSignalConfigFromForm);
   $("#bt-momentum").addEventListener("change", () => {
     syncSignalMomentum($("#bt-momentum").value);
   });

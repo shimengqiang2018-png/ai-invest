@@ -48,6 +48,10 @@ function pctCls(v) {
   return Number(v) > 0 ? "up" : Number(v) < 0 ? "down" : "";
 }
 
+function trendTagClass(v) {
+  return { "强势": "strong", "弱势": "weak", "中性": "neutral" }[v] || "none";
+}
+
 function shortName(name, code) {
   if (!name || name === code) return code;
   return name.length > 8 ? name.slice(0, 8) : name;
@@ -154,4 +158,5 @@ export {
   strColor,
   strategyLabel,
   trace,
+  trendTagClass,
 };

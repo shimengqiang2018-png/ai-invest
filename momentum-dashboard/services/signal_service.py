@@ -4,13 +4,19 @@
 from __future__ import annotations
 
 import os
+import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
+from pathlib import Path
 
 import db  # noqa: E402
 from bizlog import _biz, _log, parse_json_output, run_script  # noqa: E402
 from cache import set as cache_set  # noqa: E402
 from market_tools import _etf_display_name, _num, fetch_realtime_quotes  # noqa: E402
+from scheduler import PRE_MARKET  # noqa: E402 - 盘前补数窗口
+
+
+INTRADAY_TIME = "14:30:00"  # 分时版动量取数时间点（与盘中预测一致）
 
 
 # ---------------------------------------------------------------------------
@@ -31,6 +37,11 @@ _DEFAULT_SIGNAL_POOLS = {
         ],
     },
 }
+
+_INTRADAY_PRICES_FILE = (
+    Path(__file__).resolve().parent.parent.parent
+    / "data" / "cache" / "intraday_prices.json"
+)
 
 _DEFAULT_BACKTEST_PRESETS = {
     "default": ("518880,513100,159915", "黄金+纳指+创业板 (推荐3-ETF)"),
@@ -101,10 +112,29 @@ def _reload_momentum_pools_from_db(force: bool = False) -> bool:
         return False
 
 
-def cache_signals_from_monitor(momentum: dict) -> None:
+def cache_signals_from_monitor(
+    momentum: dict,
+    pool_key: str = "best4",
+    momentum_period: int = 25,
+    momentum_type: str = "slope",
+    holding: str | None = None,
+    switch_buffer: float = 1.5,
+) -> None:
     """把策略监测里的动量信号写入信号页缓存，页面立即展示最新数据。"""
-    codes = ",".join(SIGNAL_POOLS["best4"]["codes"])
-    key = f"signals-v3|25|{codes}"
+    # 盘中 envelope 里的 rotation.target / errors 是 dataclass，先转成纯 JSON，
+    # 否则 cache_set 序列化必然失败（与 CLI --json 的 strict_json_dumps 同口径）。
+    try:
+        from tools.strategy_models import strict_json_dumps
+        momentum = json.loads(strict_json_dumps(momentum))
+    except Exception:  # noqa: BLE001 - 序列化失败时退回原对象，由 cache_set 告警
+        pass
+    if pool_key in SIGNAL_POOLS:
+        codes = ",".join(SIGNAL_POOLS[pool_key]["codes"])
+        pool_label = SIGNAL_POOLS[pool_key]["desc"]
+    else:
+        codes = pool_key
+        pool_label = pool_key
+    key = f"signals-v3|{momentum_type}|{momentum_period}|{codes}|h={holding or ''}|sb={switch_buffer}"
     data = {
         "status": momentum.get("status"),
         "as_of": momentum.get("as_of"),
@@ -112,9 +142,12 @@ def cache_signals_from_monitor(momentum: dict) -> None:
         "errors": momentum.get("errors", []),
         "selected": momentum.get("selected"),
         "rotation": momentum.get("rotation"),
+        "position_fraction": momentum.get("position_fraction"),
+        "position_advice": momentum.get("position_advice"),
+        "position_rule": momentum.get("position_rule"),
         "pool_complete": momentum.get("pool_complete"),
-        "pool_label": SIGNAL_POOLS["best4"]["desc"],
-        "momentum_period": 25,
+        "pool_label": pool_label,
+        "momentum_period": momentum_period,
     }
     if momentum.get("intraday_prediction"):
         data["intraday_prediction"] = True
@@ -127,7 +160,10 @@ def cache_signals_from_monitor(momentum: dict) -> None:
     }
     try:
         cache_set(key, payload)
-        _log(f"SCHED 信号缓存已更新 [{key}] as_of={momentum.get('as_of')}")
+        _log(
+            f"SCHED 信号缓存已更新 [{key}] as_of={momentum.get('as_of')} "
+            f"仓位={momentum.get('position_advice') or '—'}"
+        )
     except Exception as exc:
         _log(f"SCHED 信号缓存写入失败: {exc}", "WARN")
 
@@ -152,6 +188,65 @@ def record_signal_history(pool: str, momentum: int, data: dict) -> None:
         _log(f"DB 信号历史写入失败: {exc}", "WARN")
 
 
+def _archive_intraday_prices(pool_key: str, archive_today: bool = True) -> None:
+    """把池子标的分钟价写入 MySQL（幂等）。
+
+    archive_today=True  （收盘后 15:05）：抓当日 1 分钟分时 + 近期 5 分钟；
+                         当天已归档则跳过。
+    archive_today=False （盘前 08:40）  ：只补近期 5 分钟；仅当有标的缺昨日
+                         14:30 点时执行（避免每天重复抓取）。
+    """
+    try:
+        from intraday_archive import archive_pool
+    except ImportError:
+        return
+    if pool_key in SIGNAL_POOLS:
+        codes = list(SIGNAL_POOLS[pool_key]["codes"])
+    else:
+        codes = [c.strip() for c in str(pool_key).split(",") if c.strip()]
+    if not codes:
+        return
+    today = datetime.now().astimezone().strftime("%Y-%m-%d")
+    if archive_today:
+        try:
+            already = all(
+                (db.get_latest_intraday_date(code, INTRADAY_TIME) or "") == today
+                for code in codes
+            )
+        except Exception:  # noqa: BLE001 - 表不可用时直接尝试归档
+            already = False
+        if already:
+            return
+    else:
+        # 盘前：只补"缺昨日 14:30 点"的标的
+        yesterday = (
+            datetime.now().astimezone().date() - timedelta(days=1)
+        ).isoformat()
+        try:
+            missing = [
+                code for code in codes
+                if (db.get_latest_intraday_date(code, INTRADAY_TIME) or "") < yesterday
+            ]
+        except Exception:  # noqa: BLE001 - 表不可用时全部视为缺失
+            missing = codes
+        if not missing:
+            return
+        codes = missing
+    try:
+        report = archive_pool(
+            codes,
+            trade_time=INTRADAY_TIME,
+            backfill_days=30,
+            archive_today=archive_today,
+        )
+        _log(
+            "SCHED 分钟价归档完成" + ("(盘前补数)" if not archive_today else "")
+            + ": " + json.dumps(report, ensure_ascii=False)[:400]
+        )
+    except Exception as exc:  # noqa: BLE001 - 归档失败不影响信号主流程
+        _log(f"SCHED 分钟价归档失败: {exc}", "WARN")
+
+
 def run_intraday_prediction() -> dict:
     """每日 14:30 盘中信号预测：用当天实时价合成当日 bar 跑动量扫描。
 
@@ -172,7 +267,18 @@ def run_intraday_prediction() -> dict:
     now_cn = datetime.now(ZoneInfo("Asia/Shanghai"))
     if now_cn.weekday() >= 5:
         raise ValueError("非交易日（周末），跳过盘中预测")
-    codes = list(SIGNAL_POOLS["best4"]["codes"])
+    cfg = db.get_signal_default_config()
+    pool_key = cfg.get("pool_key") or "best4"
+    momentum_period = int(cfg.get("momentum") or 25)
+    momentum_type = (cfg.get("momentum_type") or "slope").strip()
+    switch_buffer = float(cfg.get("switch_buffer") or 1.5)
+    holding = (cfg.get("holding") or "").strip().upper() or None
+    if pool_key in SIGNAL_POOLS:
+        codes = list(SIGNAL_POOLS[pool_key]["codes"])
+    else:
+        codes = [c.strip() for c in str(pool_key).split(",") if c.strip()]
+    if not codes:
+        raise ValueError(f"信号配置中的信号池无效: {pool_key}")
     pool = {code: _etf_display_name(code) for code in codes}
     today = now_cn.date().isoformat()
     quotes = fetch_realtime_quotes(codes)
@@ -223,36 +329,146 @@ def run_intraday_prediction() -> dict:
             errors.append(f"{code}: {exc}")
     if not fresh_codes:
         raise ValueError("实时行情整体获取失败，无法生成盘中预测")
+    # 分时版动量：历史日期用 MySQL 存档的 14:30 分时价，缺失回退日收盘；
+    # 最后一天（今天）用合成 bar 的实时价（或已存档的当日 14:30 价）。
+    momentum_prices_by_code: dict[str, dict] = {}
+    start_lookback = (now_cn.date() - timedelta(days=momentum_period + 15)).isoformat()
+    for code, series in series_by_code.items():
+        try:
+            archived = db.get_intraday_price_map(code, start_lookback, today, INTRADAY_TIME)
+        except Exception:  # noqa: BLE001 - 存档表不可用时回退日线
+            archived = {}
+        momentum_prices_by_code[code] = {
+            bar["date"]: archived.get(bar["date"], bar["close"])
+            for bar in series.bars
+        }
     envelope = scan(
         pool,
-        25,
+        momentum_period,
+        momentum_type=momentum_type,
         series_by_code=series_by_code,
+        momentum_prices_by_code=momentum_prices_by_code,
         market_closed=(now_cn.hour * 60 + now_cn.minute) >= 15 * 60,
         now=now_cn,
+        switch_buffer=switch_buffer,
+        holding=holding,
     )
     envelope["intraday_prediction"] = True
     envelope["as_of"] = today
+    envelope["momentum_type"] = momentum_type
     envelope["intraday_complete"] = len(fresh_codes) == len(codes) and not errors
     if errors:
         envelope.setdefault("errors", []).extend(errors)
     return envelope
 
 
+def _wecom_notify(text: str) -> bool:
+    """发送企业微信通知（失败只记日志，不影响主流程）。"""
+    try:
+        from tools import wecom_notify as wn
+
+        wn.send_markdown(text)
+        return True
+    except Exception as exc:  # noqa: BLE001 - 通知失败不影响调度主流程
+        _log(f"SCHED 企业微信通知发送失败: {exc}", "WARN")
+        return False
+
+
+def _signal_markdown(data: dict, momentum_type: str, intraday: bool = False) -> str:
+    """把一次信号结果转成企业微信 markdown 摘要（webhook 兼容：标题/加粗/列表）。
+
+    内容包含：时间、动量版本、状态、决策（目标/仓位/轮动理由）、
+    候选标的评分明细（本地实现：斜率动量按 momentum_calcs 口径计算，
+    分时版用归档的 14:30 分时价，缺失回退日收盘）。
+    """
+    try:
+        from tools.momentum_versions import version_label
+    except ImportError:
+        version_label = lambda t: t  # noqa: E731 - 兼容直接执行
+    status = data.get("status") or "unknown"
+    selected = data.get("selected") or {}
+    rotation = data.get("rotation") or {}
+    items = data.get("items") or []
+    period = data.get("momentum_period") or 25
+    lines = [
+        "## 📈 策略信号",
+        f"**时间**：{data.get('as_of') or '-'}"
+        + ("（14:30 盘中预测）" if intraday else ""),
+        f"**动量版本**：{version_label(momentum_type)}（{period}日 · 本地实现）"
+        f" · **状态**：{status}",
+        "",
+        "**决策**：",
+    ]
+    if selected:
+        lines.append(
+            f"- 目标：**{selected.get('code')} {selected.get('name')}**"
+            f" · 信号 {selected.get('signal_strength') or 'none'}"
+        )
+    elif status == "no_signal":
+        lines.append("- 目标：**持币等待**（无通过标的）")
+    else:
+        lines.append("- 目标：—")
+    if data.get("position_advice"):
+        lines.append(f"- 仓位：{data.get('position_advice')}")
+    if rotation:
+        lines.append(f"- 轮动：{rotation.get('action')} — {rotation.get('reason') or ''}")
+    lines.append("")
+    lines.append(f"**候选评分**（{len(items)} 只）：")
+    if items:
+        for index, item in enumerate(items[:5], 1):
+            code = item.get("code")
+            score = item.get("rsrs_score")
+            slope = item.get("slope_annual_pct")
+            r2 = item.get("r_squared")
+            rsi = item.get("rsi")
+            passed = "✅" if item.get("pass") else "❌"
+            score_s = f"{score:.4f}" if isinstance(score, (int, float)) else "—"
+            slope_s = f"{slope:.1f}%" if isinstance(slope, (int, float)) else "—"
+            r2_s = f"{r2:.2f}" if isinstance(r2, (int, float)) else "—"
+            rsi_s = f"{rsi:.0f}" if isinstance(rsi, (int, float)) else "—"
+            lines.append(
+                f"{index}. **{item.get('name') or code}**({code}) "
+                f"动量分 {score_s} · 斜率 {slope_s} · R² {r2_s}"
+                f" · RSI {rsi_s} {passed}"
+            )
+    else:
+        lines.append("- 无候选数据")
+    return "\n".join(lines)
+
+
 def scheduled_job() -> None:
-    """定时任务：14:30 后用当天实时价做盘中信号预测 + 网格趋势 + 发送邮件；
-    其余时段跑 strategy_monitor 全量报告 + 发送邮件。"""
-    from tools import monitor_alert as ma
+    """定时任务：14:30 后用当天实时价做盘中信号预测 + 企业微信通知；
+    其余时段跑 strategy_monitor 全量报告 + 企业微信通知。"""
     from zoneinfo import ZoneInfo
 
     started = time.time()
     started_at = datetime.now().astimezone().isoformat(timespec="seconds")
-    _log("SCHED 定时任务开始：刷新信号 + 发送邮件")
+    _log("SCHED 定时任务开始：刷新信号 + 企业微信通知")
     result = "error"
     detail = {}
-    email_sent = False
+    wecom_sent = False
+    cfg_pool = "best4"  # 兜底默认：失败告警需要，可能因 DB 读取失败而未赋值
+    cfg_momentum = 25
     try:
         now_cn = datetime.now(ZoneInfo("Asia/Shanghai"))
         hour_minute = now_cn.hour * 60 + now_cn.minute
+        _reload_momentum_pools_from_db()
+        cfg = db.get_signal_default_config()
+        cfg_pool = cfg.get("pool_key") or "best4"
+        cfg_momentum = int(cfg.get("momentum") or 25)
+        cfg_momentum_type = (cfg.get("momentum_type") or "slope").strip()
+        cfg_sb = float(cfg.get("switch_buffer") or 1.5)
+        cfg_holding = (cfg.get("holding") or "").strip().upper() or None
+        # ── 盘前（08:30~09:02）：补近期分钟数据，确保 14:30 盘中预测有分时价 ──
+        if PRE_MARKET[0] <= hour_minute < PRE_MARKET[1]:
+            _archive_intraday_prices(cfg_pool, archive_today=False)
+            _log(f"SCHED 盘前分钟价补数完成: pool={cfg_pool}")
+            result = "ok"
+            detail = {"pre_market_archive": True, "pool": cfg_pool}
+            return
+        # ── 收盘后（15:05 起）归档分钟价：当日 1 分钟 + 近期 5 分钟 ──
+        if hour_minute >= 15 * 60 + 5:
+            _archive_intraday_prices(cfg_pool)
         # ── 14:30 之后：用实时行情合成当日 bar 跑信号（不用历史 bar，当天数据可能未更新）───
         if hour_minute >= 14 * 60 + 30:
             envelope = run_intraday_prediction()
@@ -261,8 +477,15 @@ def scheduled_job() -> None:
 
             # 完整时才覆盖缓存 + 写历史；不完整时保留上一版缓存
             if is_complete:
-                cache_signals_from_monitor(envelope)
-                record_signal_history("best4", 25, envelope)
+                cache_signals_from_monitor(
+                    envelope,
+                    pool_key=cfg_pool,
+                    momentum_period=cfg_momentum,
+                    momentum_type=cfg_momentum_type,
+                    holding=cfg_holding,
+                    switch_buffer=cfg_sb,
+                )
+                record_signal_history(cfg_pool, cfg_momentum, envelope)
             else:
                 _log(
                     f"SCHED 盘中预测不完整（{len(envelope.get('errors') or [])} 个问题），"
@@ -270,58 +493,10 @@ def scheduled_job() -> None:
                     "WARN",
                 )
 
-            # 始终发送邮件（即使行情部分失败也要通知用户，标注不完整）
-            try:
-                from tools import strategy_monitor as sm
-
-                # 获取网格趋势分析（不跑 momentum/audit，避免重复计算）
-                grid_report = sm.build_monitor_report(
-                    include_momentum=False,
-                    include_grid=True,
-                    include_audit=False,
-                )
-                grid_data = grid_report.get("grid", [])
-                grid_groups = grid_report.get("grid_groups", {})
-                grid_action = sm._grid_action(grid_groups)
-
-                # 收集所有 ETF 代码（动量 + 网格）拉取实时行情
-                all_codes: set[str] = set()
-                for item in (envelope.get("items") or []):
-                    if item.get("code"):
-                        all_codes.add(item["code"])
-                for item in grid_data:
-                    code = item.get("code") or item.get("etf", "")
-                    if code and item.get("status") != "unknown":
-                        all_codes.add(code)
-                prices = fetch_realtime_quotes(list(all_codes)) if all_codes else {}
-
-                momentum_action = (
-                    "盘中信号预测（14:30 后 · provisional，未收盘，"
-                    "收盘后以正式信号为准）"
-                )
-                if not is_complete:
-                    error_count = len(envelope.get("errors") or [])
-                    momentum_action = (
-                        f"⚠️ 盘中预测不完整（{error_count} 个行情问题）· "
-                        + momentum_action
-                    )
-
-                report = {
-                    "momentum": envelope,
-                    "grid": grid_data,
-                    "grid_groups": grid_groups,
-                    "risk": None,
-                    "advice": {
-                        "momentum_action": momentum_action,
-                        "grid_action": grid_action or "",
-                    },
-                }
-                html = ma.format_email_body(report, prices)
-                smtp = ma._load_env()
-                ma.send_email(smtp, html)
-                email_sent = True
-            except Exception as exc:  # noqa: BLE001 - 邮件失败不影响调度主流程
-                _log(f"SCHED 盘中预测邮件发送失败: {exc}", "WARN")
+            # 企业微信通知（即使行情部分失败也通知，标注不完整）
+            wecom_sent = _wecom_notify(
+                _signal_markdown(envelope, cfg_momentum_type, intraday=True)
+            )
             _log(
                 f"SCHED 盘中信号预测: as_of={envelope.get('as_of')} "
                 f"selected={selected.get('code')} {selected.get('signal_strength')} "
@@ -336,26 +511,34 @@ def scheduled_job() -> None:
                 "selected": selected.get("code"),
             }
             return
-        stdout = run_script(
-            ["strategy_monitor.py", "--json"],
-            timeout=600,
-            offline=False,
-        )
+        monitor_args = [
+            "strategy_monitor.py",
+            "--json",
+            "--momentum", str(cfg_momentum),
+            "--momentum-type", cfg_momentum_type,
+            "--intraday-prices", str(_INTRADAY_PRICES_FILE),
+            "--switch-buffer", str(cfg_sb),
+        ]
+        if cfg_pool in SIGNAL_POOLS:
+            monitor_args += ["--pool", ",".join(SIGNAL_POOLS[cfg_pool]["codes"])]
+        else:
+            monitor_args += ["--pool", cfg_pool]
+        if cfg_holding:
+            monitor_args += ["--holding", cfg_holding]
+        stdout = run_script(monitor_args, timeout=600, offline=False)
         report = parse_json_output(stdout)
         momentum = report.get("momentum") or {}
         if momentum.get("items"):
-            cache_signals_from_monitor(momentum)
-            record_signal_history("best4", 25, momentum)
-        codes = [
-            item.get("code")
-            for item in (momentum.get("items") or [])
-            if item.get("code")
-        ]
-        prices = fetch_realtime_quotes(codes) if codes else {}
-        html = ma.format_email_body(report, prices)
-        smtp = ma._load_env()
-        ma.send_email(smtp, html)
-        email_sent = True
+            cache_signals_from_monitor(
+                momentum,
+                pool_key=cfg_pool,
+                momentum_period=cfg_momentum,
+                momentum_type=cfg_momentum_type,
+                holding=cfg_holding,
+                switch_buffer=cfg_sb,
+            )
+            record_signal_history(cfg_pool, cfg_momentum, momentum)
+        wecom_sent = _wecom_notify(_signal_markdown(momentum, cfg_momentum_type))
         result = "ok"
         detail = {
             "as_of": momentum.get("as_of"),
@@ -364,14 +547,17 @@ def scheduled_job() -> None:
         }
         _biz(
             "SCHED",
-            f"信号刷新 as_of={momentum.get('as_of')} 邮件已发送 "
+            f"信号刷新 as_of={momentum.get('as_of')} 企业微信已发送 "
             f"耗时 {time.time() - started:.1f}s",
         )
     except Exception as exc:  # noqa: BLE001 - 任务失败记录后不再向上抛
         detail = {"error": str(exc)}
         _log(f"SCHED 定时任务失败: {exc}", "ERROR")
+        # 主流程失败发企业微信兜底告警，避免静默无通知（如 strategy_monitor 超时）
+        wecom_sent = _wecom_notify(f"## ⚠️ 策略信号生成失败\n> {exc}")
     finally:
         try:
+            # email_sent 列兼容旧表结构，实际记录的是企业微信通知是否发出
             db.append_scheduler_run(
                 "schedule",
                 started_at,
@@ -379,7 +565,7 @@ def scheduled_job() -> None:
                 int((time.time() - started) * 1000),
                 result,
                 detail,
-                email_sent,
+                int(wecom_sent),
             )
         except Exception as exc:  # noqa: BLE001
             _log(f"DB 调度记录写入失败: {exc}", "WARN")

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import queue
 import re
 import subprocess
 import sys
@@ -122,8 +123,49 @@ def _init_logging():
 _init_logging()
 
 
+# ---------------------------------------------------------------------------
+# 异步 DB 日志：队列 + 后台线程，避免 MySQL 阻塞拖死业务线程。
+# 历史教训：_log 同步写 api_logs，MySQL 卡住时调度线程被拖死 6 小时。
+# ---------------------------------------------------------------------------
+
+_LOG_QUEUE = queue.Queue(maxsize=2000)
+_LOG_WRITER_LOCK = threading.Lock()
+_LOG_WRITER_STARTED = False
+
+
+def _db_log_writer():
+    """后台线程：从队列取日志写入 MySQL（api_logs）。DB 阻塞只影响本线程。"""
+    while True:
+        try:
+            ts, level, message = _LOG_QUEUE.get()
+            try:
+                db.append_log(ts, level, message)
+            except Exception:
+                pass  # 入库失败不影响主流程
+        except Exception:
+            pass  # 队列异常不影响主流程
+
+
+def _ensure_log_writer():
+    """确保后台日志写线程已启动（幂等）。"""
+    global _LOG_WRITER_STARTED
+    if _LOG_WRITER_STARTED:
+        return
+    with _LOG_WRITER_LOCK:
+        if _LOG_WRITER_STARTED:
+            return
+        _LOG_WRITER_STARTED = True
+        threading.Thread(
+            target=_db_log_writer, name="db-log-writer", daemon=True
+        ).start()
+
+
 def _log(message, level="INFO"):
-    """输出到终端 + server-YYYYMMDD.log（logging 框架，按天轮转保留 7 天）。"""
+    """输出到终端 + server-YYYYMMDD.log（logging 框架，按天轮转保留 7 天）。
+
+    DB 镜像（api_logs）改异步：放入队列由后台线程写入，避免 MySQL 卡住时
+    阻塞业务线程（调度/请求），队列满时静默丢弃该条 DB 镜像。
+    """
     level = (level or "INFO").upper()
     _LOGGER.log(
         {
@@ -134,13 +176,12 @@ def _log(message, level="INFO"):
         message,
     )
     try:
-        db.append_log(
-            datetime.now().astimezone().isoformat(timespec="seconds"),
-            level,
-            message,
+        _ensure_log_writer()
+        _LOG_QUEUE.put_nowait(
+            (datetime.now().astimezone().isoformat(timespec="seconds"), level, message)
         )
     except Exception:
-        pass  # 日志入库失败不影响主流程
+        pass  # 队列满或异常：丢弃该条 DB 镜像，不影响主流程
 
 
 def _biz(tag, message):

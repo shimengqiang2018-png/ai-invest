@@ -84,20 +84,20 @@ class ProbeLoginTest(unittest.TestCase):
 
 
 class ProbeClientTest(unittest.TestCase):
-    def test_returns_parsed_probe_with_mode(self):
+    def test_returns_parsed_probe_with_mode_real(self):
         raw = ("app_running=true|window=同花顺|"
                "buttons=交易,行情,自选,A股,模拟,游客登录|login=guest")
         with mock.patch("ths_fetch.run_osascript", return_value=raw) as m:
             info = probe_client()
         self.assertEqual(info["login"], "guest")
-        self.assertEqual(info["mode"], "sim")  # 按钮含「模拟」
+        self.assertEqual(info["mode"], "real")  # 窗口标题无「模拟练习」→ 实盘
         self.assertTrue(m.called)
 
-    def test_mode_real_when_no_sim_button(self):
-        raw = "app_running=true|buttons=交易,A股,退出|login=logged_in"
+    def test_mode_sim_when_window_has_sim_label(self):
+        raw = "app_running=true|window=同花顺 模拟练习|buttons=交易,A股,退出|login=logged_in"
         with mock.patch("ths_fetch.run_osascript", return_value=raw):
             info = probe_client()
-        self.assertEqual(info["mode"], "real")
+        self.assertEqual(info["mode"], "sim")
         self.assertEqual(info["login"], "logged_in")
 
 
@@ -116,32 +116,31 @@ class ParseTableOutputTest(unittest.TestCase):
 
 
 class FetchSnapshotTest(unittest.TestCase):
-    def test_reads_four_pages(self):
+    def test_reads_three_pages(self):
         probe = {"app_running": True, "login": "logged_in", "mode": "real",
-                 "buttons": ["交易", "A股", "股票", "持仓", "委托", "成交"]}
+                 "buttons": ["A股", "持仓", "委托", "成交"]}
         fake_outputs = [
-            "|ROWS|总资产,123456.78|可用资金,5000.00",       # account (scroll area 1)
-            "代码,名称,持仓|ROWS|510300,300ETF,1000",      # holdings
-            "时间,代码,操作,状态|ROWS|09:30,510300,买入,已成",  # orders
-            "时间,代码,成交价|ROWS|09:31,510300,4.10",       # deals
+            "证券代码,证券名称,实际数量|ROWS|510300,300ETF,1000",       # holdings
+            "委托时间,证券代码,操作|ROWS|09:30,510300,买入",             # orders
+            "成交时间,证券代码,成交均价|ROWS|09:31,510300,4.10",        # deals
         ]
         with mock.patch("ths_fetch.run_osascript", side_effect=fake_outputs) as m:
             raw = fetch_snapshot(probe)
-        self.assertEqual(len(m.call_args_list), 4)
+        self.assertEqual(len(m.call_args_list), 3)
         self.assertEqual(raw["holding_rows"], [["510300", "300ETF", "1000"]])
-        self.assertEqual(raw["order_rows"], [["09:30", "510300", "买入", "已成"]])
-        self.assertEqual(raw["account_rows"], [["总资产", "123456.78"], ["可用资金", "5000.00"]])
+        self.assertEqual(raw["order_rows"], [["09:30", "510300", "买入"]])
+        self.assertEqual(raw["account_rows"], [])
 
-    def test_guest_raises(self):
-        probe = {"app_running": True, "login": "guest", "mode": "real", "buttons": []}
+    def test_app_not_running_raises(self):
+        probe = {"app_running": False, "login": "unknown", "mode": "real", "buttons": []}
         with self.assertRaises(ThsError) as ctx:
             fetch_snapshot(probe)
-        self.assertEqual(ctx.exception.code, "not_logged_in")
+        self.assertEqual(ctx.exception.code, "app_not_running")
 
 
 class ColMapTest(unittest.TestCase):
     def test_maps_known_and_skips_unknown(self):
-        fields = _build_col_map(["代码", "名称", "持仓", "现价", "市盈率"], HOLDING_ALIASES)
+        fields = _build_col_map(["证券代码", "证券名称", "实际数量", "市价", "市盈率"], HOLDING_ALIASES)
         self.assertEqual(fields, ["code", "name", "shares", "price", ""])
 
     def test_no_headers(self):
@@ -159,47 +158,60 @@ class ParseNumTest(unittest.TestCase):
 
 class ParseSnapshotTest(unittest.TestCase):
     def setUp(self):
+        # 真实同花顺 Mac 客户端列名（逆向确认）
         self.raw = {
             "mode": "real",
-            "account_rows": [
-                ["总资产", "123,456.78"], ["证券市值", "100,000.00"],
-                ["可用资金", "23,456.78"], ["持仓盈亏", "1,234.50"],
-                ["当日盈亏", "56.70"],
-            ],
-            "holding_headers": ["代码", "名称", "持仓", "可用", "现价", "成本", "市值", "盈亏", "盈亏率"],
-            "holding_rows": [["510300", "300ETF", "1000", "500", "4.100", "3.900", "4100.000", "200.000", "5.13"]],
-            "order_headers": ["时间", "代码", "名称", "操作", "委托价", "委托数量", "状态", "合同编号", "可撤"],
-            "order_rows": [["09:30:00", "510300", "300ETF", "买入", "4.100", "1000", "已成", "A001", "0"]],
-            "deal_headers": ["时间", "代码", "名称", "操作", "成交价", "成交数量", "成交金额", "费用", "合同编号"],
-            "deal_rows": [["09:31:00", "510300", "300ETF", "买入", "4.100", "1000", "4100.000", "5.00", "D001"]],
+            "account_rows": [],
+            "holding_headers": ["证券代码", "证券名称", "市价", "盈亏", "当日盈亏",
+                              "浮动盈亏比(%)", "实际数量", "股票余额", "可用余额",
+                              "冻结数量", "成本价", "市值", "仓位占比(%)", "交易市场", "股东账户"],
+            "holding_rows": [["600519", "贵州茅台", "1304.000", "-6460.450", "-66.000",
+                            "-4.720", "100", "100", "100", "0", "1368.604",
+                            "130400.000", "67.376", "上海Ａ股", "A519752894"]],
+            "order_headers": ["委托日期", "委托时间", "证券代码", "证券名称", "操作",
+                            "备注", "委托数量", "撤销数量", "委托价格", "成交价格",
+                            "合同编号", "申报编号", "委托属性"],
+            "order_rows": [["2026-08-25", "09:30:00", "600519", "贵州茅台", "买入",
+                          "", "100", "0", "1304.000", "1304.000", "A001", "R001", "已成"]],
+            "deal_headers": ["成交日期", "成交时间", "证券代码", "证券名称", "操作",
+                           "成交数量", "成交均价", "成交金额", "合同编号", "成交编号",
+                           "申报编号", "成交类别"],
+            "deal_rows": [["2026-08-25", "09:31:00", "600519", "贵州茅台", "买入",
+                         "100", "1304.000", "130400.000", "D001", "X001", "R001", "普通"]],
         }
 
     def test_parses_holdings_and_account(self):
         verified = parse_snapshot(self.raw, today="2026-08-25")
         self.assertEqual(verified["status"], "ok")
         h = verified["holdings"][0]
-        self.assertEqual(h["code"], "510300")
-        self.assertEqual(h["shares"], 1000)
-        self.assertAlmostEqual(h["price"], 4.1)
+        self.assertEqual(h["code"], "600519")
+        self.assertEqual(h["shares"], 100)
+        self.assertAlmostEqual(h["price"], 1304.0)
         self.assertEqual(h["source"], "同花顺")
         self.assertTrue(h["verified"])
-        self.assertEqual(verified["account_summary"]["total_assets"], 123456.78)
+        # 账户汇总从持仓推导
+        self.assertAlmostEqual(verified["account_summary"]["securities_value"], 130400.0)
+        self.assertAlmostEqual(verified["account_summary"]["total_pnl"], -6460.45)
+        self.assertAlmostEqual(verified["account_summary"]["position_ratio"], 67.38)
 
     def test_parses_orders_and_trades(self):
         verified = parse_snapshot(self.raw, today="2026-08-25")
         self.assertEqual(verified["orders"][0]["kind"], "entrust")
         self.assertEqual(verified["orders"][0]["contract_no"], "A001")
+        self.assertEqual(verified["orders"][0]["trade_date"], "2026-08-25")
         self.assertEqual(verified["trades"][0]["kind"], "deal")
         self.assertEqual(verified["trades"][0]["action"], "buy")
 
     def test_empty_holdings_still_ok(self):
-        raw = {**self.raw, "holding_headers": ["代码"], "holding_rows": []}
+        raw = {**self.raw, "holding_headers": ["证券代码"], "holding_rows": []}
         verified = parse_snapshot(raw, today="2026-08-25")
         self.assertEqual(verified["holdings"], [])
         self.assertEqual(verified["status"], "ok")
 
     def test_bad_holding_code_flags_error(self):
-        raw = {**self.raw, "holding_rows": [["ABCDEF", "300ETF", "1000", "500", "4.1", "3.9", "4100", "200", "5.13"]]}
+        raw = {**self.raw, "holding_rows": [["ABCDEF", "坏代码", "1", "0", "0", "0",
+                                            "100", "100", "100", "0", "1", "100", "10",
+                                            "上海Ａ股", "A1"]]}
         verified = parse_snapshot(raw, today="2026-08-25")
         self.assertEqual(verified["status"], "error")
         self.assertIn("代码格式", verified["holdings"][0]["errors"][0])
@@ -214,9 +226,9 @@ class RunPipelineTest(unittest.TestCase):
                  "buttons": ["交易", "A股", "股票", "持仓", "委托", "成交"]}
         raw = {
             "mode": "real",
-            "account_rows": [["总资产", "100000.00"], ["证券市值", "80000.00"]],
-            "holding_headers": ["代码", "名称", "持仓", "现价", "市值"],
-            "holding_rows": [["510300", "300ETF", "1000", "4.100", "4100.000"]],
+            "account_rows": [],
+            "holding_headers": ["证券代码", "证券名称", "实际数量", "市价", "市值"],
+            "holding_rows": [["600519", "贵州茅台", "100", "1304.000", "130400.000"]],
             "order_headers": [], "order_rows": [],
             "deal_headers": [], "deal_rows": [],
         }
@@ -225,14 +237,14 @@ class RunPipelineTest(unittest.TestCase):
             today="2026-08-25",
         )
         self.assertEqual(verified["status"], "ok")
-        self.assertEqual(verified["holdings"][0]["code"], "510300")
+        self.assertEqual(verified["holdings"][0]["code"], "600519")
 
     def test_verify_error_raises(self):
         probe = {"app_running": True, "login": "logged_in", "mode": "real", "buttons": []}
         raw = {
             "mode": "real",
             "account_rows": [],
-            "holding_headers": ["代码", "名称", "持仓"],
+            "holding_headers": ["证券代码", "证券名称", "实际数量"],
             "holding_rows": [["ABC", "坏代码", "0"]],  # 代码非法 + 数量0 → error
             "order_headers": [], "order_rows": [],
             "deal_headers": [], "deal_rows": [],

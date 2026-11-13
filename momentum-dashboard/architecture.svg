@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1010" viewBox="0 0 1120 1010">
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#64748b"/>
+    </marker>
+    <marker id="arrowLoop" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#e11d48"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1120" height="1010" fill="#f7f8fa"/>
+
+  <!-- 标题 -->
+  <text x="40" y="38" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="24" font-weight="700" fill="#1e293b">动量轮动策略台 · 全链路架构</text>
+  <text x="42" y="60" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="13" fill="#64748b">研究（验证参数）→ 决策（人机确认）→ 实盘（信号+仓位）→ 再研究（到期重优化）—— 一条闭环</text>
+
+  <!-- ══════════ 研究验证层 ══════════ -->
+  <rect x="24" y="78" width="1072" height="302" rx="12" fill="#eef4ff" stroke="#b9cdf0" stroke-width="1.5"/>
+  <text x="42" y="104" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="16" font-weight="700" fill="#1d4ed8">① 研究 / 验证层（回测分析页 · 人在浏览器操作）</text>
+
+  <!-- 回测引擎 -->
+  <rect x="44" y="118" width="318" height="86" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="56" y="142" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#0f172a">回测引擎</text>
+  <text x="56" y="162" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">momentum_etf_backtest.py</text>
+  <text x="56" y="182" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">动量·频率·迟滞·时间障碍·滑点·仓位档位</text>
+
+  <!-- 分段验证 -->
+  <rect x="382" y="118" width="318" height="86" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="394" y="142" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#0f172a">分段验证（走前验证）</text>
+  <text x="394" y="162" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">2013-2019 训练 → 2020-今 验证（只跑一次）</text>
+  <text x="394" y="182" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">DSR 校正 · 过拟合结论（当前：稳健）</text>
+
+  <!-- 滚动优化 -->
+  <rect x="720" y="118" width="358" height="86" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="732" y="142" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#0f172a">固定池滚动优化</text>
+  <text x="732" y="162" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">walkforward_fixed.py · 参数网格 + 切换门槛 0.2</text>
+  <text x="732" y="182" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">DSR 98% · PBO 6% · 无门槛 vs 带门槛跟随</text>
+
+  <!-- 元标签 -->
+  <rect x="44" y="216" width="318" height="76" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="56" y="240" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#0f172a">元标签（信号裁判）</text>
+  <text x="56" y="260" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">meta_label.py · Purged K-Fold + Embargo</text>
+  <text x="56" y="278" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#b45309">结论：AUC&lt;0.55 无区分度 → 不用于仓位</text>
+
+  <!-- 参数体检 -->
+  <rect x="382" y="216" width="318" height="76" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="394" y="240" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#0f172a">参数体检</text>
+  <text x="394" y="260" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">时间障碍 A/B · 费率/滑点敏感性</text>
+  <text x="394" y="278" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">仓位规则 A/B（full vs rule）</text>
+
+  <!-- 仓位档位 -->
+  <rect x="720" y="216" width="358" height="76" rx="8" fill="#effaf3" stroke="#86d0a3" stroke-width="1.5"/>
+  <text x="732" y="240" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#0f172a">决策输出：仓位档位（B 档）</text>
+  <text x="732" y="260" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">strong → 100% · medium 领先≥0.5 → 70%</text>
+  <text x="732" y="278" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">medium 领先不足 → 50% · 无信号 → 持币</text>
+
+  <text x="44" y="330" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">产出：经验证的组合/参数/档位 + 统计可信度（PBO 6% · 验证段稳健 · 元标签诚实负面）</text>
+
+  <!-- 研究 → 决策 箭头 -->
+  <line x1="560" y1="380" x2="560" y2="412" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- ══════════ 决策层 ══════════ -->
+  <rect x="24" y="420" width="1072" height="110" rx="12" fill="#fff7e6" stroke="#f0d9a8" stroke-width="1.5"/>
+  <text x="42" y="448" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="16" font-weight="700" fill="#b45309">② 决策层（人机接口）</text>
+  <rect x="44" y="462" width="1034" height="54" rx="8" fill="#ffffff" stroke="#e2c98d"/>
+  <text x="58" y="486" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="13" font-weight="700" fill="#0f172a">「设为当前组合」按钮（滚动优化 / 历史回测）</text>
+  <text x="58" y="506" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="12" fill="#475569">→ 写入默认组合（localStorage：预设·动量·频率·迟滞·仓位模式）→ 首页 / 信号扫描自动跟随；窗口到期提醒 → 触发重跑</text>
+
+  <!-- 决策 → 实盘 箭头 -->
+  <line x1="560" y1="530" x2="560" y2="562" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- ══════════ 实盘信号层 ══════════ -->
+  <rect x="24" y="570" width="1072" height="258" rx="12" fill="#e9f9ef" stroke="#b7e0c8" stroke-width="1.5"/>
+  <text x="42" y="598" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="16" font-weight="700" fill="#047857">③ 实盘信号层（全自动）</text>
+
+  <rect x="44" y="614" width="310" height="92" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="56" y="638" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#0f172a">定时任务 scheduler</text>
+  <text x="56" y="658" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">交易日每 10 分钟 · 14:30 盘中预测</text>
+  <text x="56" y="678" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">signal_service.scheduled_job</text>
+
+  <line x1="354" y1="660" x2="404" y2="660" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="414" y="614" width="310" height="92" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="426" y="638" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#0f172a">momentum_signal.scan()</text>
+  <text x="426" y="658" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">信号 + 轮动决策 + 仓位建议（B 档）</text>
+  <text x="426" y="678" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">position_fraction / position_advice</text>
+
+  <line x1="724" y1="660" x2="766" y2="660" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- 出口 -->
+  <rect x="776" y="614" width="302" height="40" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="788" y="639" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="12" fill="#0f172a">首页 /api/overview（含仓位建议卡片）</text>
+  <rect x="776" y="660" width="302" height="40" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="788" y="685" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="12" fill="#0f172a">信号扫描 /api/signals（建议横幅）</text>
+  <rect x="776" y="706" width="302" height="40" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="788" y="731" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="12" fill="#0f172a">调度邮件 monitor_alert（⚖️ 仓位建议）</text>
+  <rect x="776" y="752" width="302" height="40" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="788" y="777" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="12" fill="#0f172a">signal_history（留档）</text>
+
+  <text x="44" y="808" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">同一份 scan() 输出三处消费：首页 / 信号扫描 / 邮件 —— 口径同源，无两套规则漂移</text>
+
+  <!-- 实盘 → 研究 闭环箭头 -->
+  <path d="M 1086 720 C 1125 720, 1125 280, 1088 245" fill="none" stroke="#e11d48" stroke-width="2.5" stroke-dasharray="7,5" marker-end="url(#arrowLoop)"/>
+  <text x="1058" y="500" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="12" font-weight="700" fill="#e11d48" transform="rotate(90 1074 500)">窗口到期提醒 → 重跑滚动优化（闭环）</text>
+
+  <!-- ══════════ 数据层 ══════════ -->
+  <rect x="24" y="852" width="1072" height="132" rx="12" fill="#f3effc" stroke="#d5c9f0" stroke-width="1.5"/>
+  <text x="42" y="880" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="16" font-weight="700" fill="#6d28d9">④ 数据层（公共地基）</text>
+  <rect x="44" y="894" width="318" height="72" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="56" y="918" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#0f172a">ETF K 线（四源交叉校验）</text>
+  <text x="56" y="938" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">fetch_kline / load_etf_series</text>
+  <text x="56" y="954" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">回测与实盘吃同一份数据</text>
+  <rect x="382" y="894" width="318" height="72" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="394" y="918" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#0f172a">data/cache</text>
+  <text x="394" y="938" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">K 线 · 回测 · 枚举 · 扫描缓存</text>
+  <rect x="720" y="894" width="358" height="72" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="732" y="918" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#0f172a">MySQL</text>
+  <text x="732" y="938" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">cache · backtest_results · signal_history</text>
+  <text x="732" y="954" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">positions · walk_forward · meta_label</text>
+
+  <!-- 数据 → 研究 / 数据 → 实盘 箭头 -->
+  <path d="M 160 894 C 160 400, 200 400, 200 390" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="118" y="640" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#64748b" transform="rotate(-90 132 640)">同一份数据</text>
+  <path d="M 950 894 C 950 860, 900 830, 900 815" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <text x="40" y="1000" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif" font-size="11" fill="#94a3b8">人工动作仅两处：确认档位规则（已定 B 档）· 到期后重跑并「设为当前组合」；其余自动。生成于 2026-08-22</text>
+</svg>

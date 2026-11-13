@@ -117,6 +117,16 @@
               <option value="60">60 日</option>
             </select>
           </label>
+          <label>动量版本
+            <select id="sig-momentum-type">
+              <option value="legacy">原版 RSRS（年化斜率×R²）</option>
+              <option value="simple">区间涨幅</option>
+              <option value="rsrs">RSRS（Z-Score）</option>
+              <option value="slope" selected>斜率</option>
+              <option value="weighted_slope">加权斜率</option>
+              <option value="weighted_slope_v2">加权斜率-V2</option>
+            </select>
+          </label>
           <label>自定义
             <input id="sig-custom" placeholder="如 518880,513100" size="18">
           </label>
@@ -322,6 +332,16 @@
               <option value="60">60 日</option>
             </select>
           </label>
+          <label>动量版本
+            <select id="bt-momentum-type">
+              <option value="legacy" selected>原版 RSRS（年化斜率×R²）</option>
+              <option value="simple">区间涨幅</option>
+              <option value="rsrs">RSRS（Z-Score）</option>
+              <option value="slope">斜率</option>
+              <option value="weighted_slope">加权斜率</option>
+              <option value="weighted_slope_v2">加权斜率-V2</option>
+            </select>
+          </label>
           <label>检查频率
             <select id="bt-freq">
               <option value="daily">日频（模拟实盘）</option>
@@ -364,6 +384,21 @@
               <option value="2.0">2.0（+100%）</option>
             </select>
           </label>
+          <label>最长持有
+            <select id="bt-max-hold">
+              <option value="0">关闭</option>
+              <option value="30">30 天</option>
+              <option value="60" selected>60 天</option>
+              <option value="90">90 天</option>
+              <option value="120">120 天</option>
+            </select>
+          </label>
+          <label>仓位规则
+            <select id="bt-position-mode">
+              <option value="full" selected>全仓</option>
+              <option value="rule">规则化（strong全仓/medium 70%·50%）</option>
+            </select>
+          </label>
           <button class="btn" id="bt-run">运行回测</button>
           <span class="muted" id="bt-note"></span>
         </div>
@@ -392,6 +427,56 @@
             <div class="panel-title">最近交易</div>
             <div id="bt-trades" class="table-wrap"></div>
           </div>
+        </div>
+        <div class="panel">
+          <div class="panel-title">固定池滚动参数优化（best4 样本外）
+            <span class="panel-sub">前段训练选参 → 后段样本外模拟实盘 → 滚动再优化；网格 = 动量周期 × 频率 × 换仓迟滞</span>
+          </div>
+          <div class="toolbar">
+            <button class="btn ghost" id="wf-fixed-run">运行滚动优化</button>
+            <span class="muted" id="wf-fixed-note"></span>
+          </div>
+          <div id="wf-fixed-result" hidden></div>
+        </div>
+        <div class="panel">
+          <div class="panel-title">分段验证（走前验证）
+            <span class="panel-sub">同一组合：2013-2019 训练段选参 → 2020 至今年验证段只跑一次，判断是否过拟合</span>
+          </div>
+          <div class="toolbar">
+            <button class="btn ghost" id="bt-split-run">跑分段验证</button>
+            <span class="muted" id="bt-split-note"></span>
+          </div>
+          <div id="bt-split-result" hidden></div>
+        </div>
+        <div class="panel">
+          <div class="panel-title">元标签（信号裁判）
+            <span class="panel-sub">RSRS 照旧出信号，逻辑回归判断"这次信号值不值得执行/半仓"；Purged K-Fold + Embargo 验证</span>
+          </div>
+          <div class="toolbar">
+            <button class="btn ghost" id="ml-run">运行元标签</button>
+            <span class="muted" id="ml-note"></span>
+          </div>
+          <div id="ml-result" hidden></div>
+        </div>
+        <div class="panel">
+          <div class="panel-title">参数体检（A/B 与敏感性）
+            <span class="panel-sub">时间障碍开/关对比 + 佣金/滑点敏感性，防止参数依赖低成本口径</span>
+          </div>
+          <div class="toolbar">
+            <button class="btn ghost" id="bt-ab-run">时间障碍 A/B（开/关）</button>
+            <span class="muted" id="bt-ab-note"></span>
+          </div>
+          <div id="bt-ab-result" hidden></div>
+          <div class="toolbar" style="margin-top:10px">
+            <button class="btn ghost" id="bt-sens-run">费率/滑点敏感性</button>
+            <span class="muted" id="bt-sens-note"></span>
+          </div>
+          <div id="bt-sens-result" hidden></div>
+          <div class="toolbar" style="margin-top:10px">
+            <button class="btn ghost" id="bt-sizing-run">仓位规则 A/B（full vs rule）</button>
+            <span class="muted" id="bt-sizing-note"></span>
+          </div>
+          <div id="bt-sizing-result" hidden></div>
         </div>
       </section>
 

@@ -145,7 +145,9 @@ def probe_client(timeout: float = 90.0) -> dict:
     text = run_osascript(PROBE_SCRIPT, timeout=timeout)
     info = parse_probe_output(text)
     info["login"] = _probe_login(info.get("buttons"), info.get("window"))
-    info["mode"] = "sim" if "模拟" in (info.get("buttons") or []) else "real"
+    # 实盘/模拟盘判定：不能用「模拟」按钮存在性（该 tab 恒存在）。
+    # 窗口标题含「模拟练习」才判 sim，否则默认实盘 real（主场景）。
+    info["mode"] = "sim" if "模拟练习" in (info.get("window") or "") else "real"
     return info
 
 
@@ -167,13 +169,18 @@ def _parse_table_output(text: str) -> tuple[list[str], list[list[str]]]:
 
 
 def _nav_click(applescript_parts: list[str]) -> str:
-    """把 [按钮标题] 序列展开成『逐个 try-click』的 AppleScript 片段。"""
+    """把 [按钮标题] 序列展开成『逐个 try-click』的 AppleScript 片段。
+
+    每个 click 之间加 delay，避免点完上一级后界面未刷新导致下一级点击失败
+    （真实客户端连续点击会触发 AppleEvent -10000）。
+    """
     clicks = []
     for title in applescript_parts:
         clicks.append(
             f'      try\n'
             f'        click button "{title}" of window 1\n'
-            f'      end try'
+            f'      end try\n'
+            f'      delay 0.4'
         )
     return "\n".join(clicks)
 
@@ -188,17 +195,10 @@ on run
       delay 0.3
       set headers to ""
       set rows to ""
-      repeat with areaIdx from 1 to 6
-        try
-          set candHeaders to value of attribute "AXTitle" of button of group 1 of table 1 of scroll area areaIdx of window 1
-          set candRows to value of every static text of every row of table 1 of scroll area areaIdx of window 1
-          if (count of candRows) > 0 then
-            set headers to candHeaders
-            set rows to candRows
-            exit repeat
-          end if
-        end try
-      end repeat
+      try
+        set headers to value of attribute "AXTitle" of button of group 1 of table 1 of scroll area {area} of window 1
+        set rows to value of every static text of every row of table 1 of scroll area {area} of window 1
+      end try
       set headText to ""
       try
         -- 显式逗号/竖线分隔：as text 默认空分隔符且嵌套列表会拍平
@@ -259,49 +259,35 @@ end run
 """
 
 
-def fetch_snapshot(probe: dict, timeout: float = 120.0) -> dict:
-    """按 probe 结果导航读取账户/持仓/委托/成交四块原始行文本。
+def fetch_snapshot(probe: dict, timeout: float = 120.0, board: str | None = None) -> dict:
+    """导航读取持仓/委托/成交三块原始行文本（固定 scroll area 5）。
 
-    probe.buttons 是主窗口按钮集合，本函数只点击其中已存在的标题（自校准），
-    不依赖硬编码索引。scroll area 索引由脚本内 1..6 自校准。
+    真实同花顺 Mac 客户端结构（逆向确认，勿改回自校准）：
+      - area5 是唯一业务数据区，点「持仓/委托/成交/资金明细」按钮切换内容
+      - 表头 = AXTitle of button of group 1 of table 1 of scroll area 5
+      - 数据 = every static text of every row of table 1 of scroll area 5（嵌套 list）
+      - board: A股=实盘 / 模拟=模拟盘（默认实盘；probe.mode 不可靠，可显式覆盖）
     """
     if not probe.get("app_running"):
         raise ThsError("app_not_running", "同花顺客户端未运行，请先启动并登录")
-    if probe.get("login") == "guest":
-        raise ThsError("not_logged_in", "同花顺当前为游客登录，请先登录账号")
 
-    buttons = probe.get("buttons") or []
-    mode = probe.get("mode", "real")
-    # 导航序列：交易入口 → 板块页(A股/模拟) → 资产页(股票/科创板盘后/创业板盘后)
-    trade_entry = next((b for b in buttons if b in ("交易", "交易中心")), None)
-    board = "模拟" if mode == "sim" else "A股"
-    asset = next((b for b in buttons if b in ("股票", "科创板盘后", "创业板盘后")), "股票")
+    if board is None:
+        board = "模拟" if probe.get("mode") == "sim" else "A股"
 
-    nav_account = [t for t in (trade_entry, board, asset) if t]
-    nav_hold = [t for t in (trade_entry, board, asset, "持仓") if t]
-    nav_order = [t for t in (trade_entry, board, asset, "委托") if t]
-    nav_deal = [t for t in (trade_entry, board, asset, "成交") if t]
-
-    account_rows = []
-    try:
-        acct_text = run_osascript(_account_script(APP_NAME), timeout=timeout)
-        _, account_rows = _parse_table_output(acct_text)
-    except ThsError:
-        account_rows = []
-
-    def _read_page(nav: list[str]) -> tuple[list[str], list[list[str]]]:
+    def _read_page(tab: str) -> tuple[list[str], list[list[str]]]:
+        nav = [t for t in (board, tab) if t]
         script = READ_SCRIPT_TEMPLATE.format(
-            app=APP_NAME, nav=_nav_click(nav)
+            app=APP_NAME, nav=_nav_click(nav), area=5
         )
         text = run_osascript(script, timeout=timeout)
         return _parse_table_output(text)
 
-    holding_headers, holding_rows = _read_page(nav_hold)
-    order_headers, order_rows = _read_page(nav_order)
-    deal_headers, deal_rows = _read_page(nav_deal)
+    holding_headers, holding_rows = _read_page("持仓")
+    order_headers, order_rows = _read_page("委托")
+    deal_headers, deal_rows = _read_page("成交")
     return {
-        "mode": mode,
-        "account_rows": account_rows,
+        "mode": "sim" if board == "模拟" else "real",
+        "account_rows": [],
         "holding_headers": holding_headers,
         "holding_rows": holding_rows,
         "order_headers": order_headers,
@@ -315,20 +301,24 @@ _NUM_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 _PCT_RE = re.compile(r"([-+]?[0-9]+(?:\.[0-9]+)?)%")
 
 HOLDING_ALIASES = {
-    "代码": "code", "名称": "name", "持仓": "shares", "可用": "available",
-    "现价": "price", "成本": "cost", "市值": "market_value", "盈亏": "pnl",
-    "盈亏率": "pnl_pct", "当日盈亏": "daily_pnl", "占仓位": "weight_pct",
+    "证券代码": "code", "证券名称": "name", "市价": "price", "盈亏": "pnl",
+    "当日盈亏": "daily_pnl", "浮动盈亏比(%)": "pnl_pct", "实际数量": "shares",
+    "股票余额": "balance", "可用余额": "available", "冻结数量": "frozen",
+    "成本价": "cost", "市值": "market_value", "仓位占比(%)": "weight_pct",
+    "交易市场": "market", "股东账户": "account",
 }
 ORDER_ALIASES = {
-    "时间": "trade_time", "代码": "code", "名称": "name", "操作": "side",
-    "委托价": "price", "委托数量": "shares", "委托金额": "amount",
-    "成交价": "deal_price", "成交数量": "deal_shares", "成交金额": "deal_amount",
-    "状态": "status", "合同编号": "contract_no", "可撤": "revocable",
+    "委托日期": "trade_date", "委托时间": "trade_time", "证券代码": "code",
+    "证券名称": "name", "操作": "side", "备注": "remark",
+    "委托数量": "shares", "撤销数量": "cancel_shares", "委托价格": "price",
+    "成交价格": "deal_price", "合同编号": "contract_no",
+    "申报编号": "report_no", "委托属性": "attr",
 }
 DEAL_ALIASES = {
-    "时间": "trade_time", "代码": "code", "名称": "name", "操作": "side",
-    "成交价": "price", "成交数量": "shares", "成交金额": "amount",
-    "费用": "fee", "合同编号": "contract_no",
+    "成交日期": "trade_date", "成交时间": "trade_time", "证券代码": "code",
+    "证券名称": "name", "操作": "side", "成交数量": "shares",
+    "成交均价": "price", "成交金额": "amount", "合同编号": "contract_no",
+    "成交编号": "deal_no", "申报编号": "report_no", "成交类别": "category",
 }
 ACCOUNT_ALIASES = {
     "总资产": "total_assets", "证券市值": "securities_value",
@@ -381,24 +371,10 @@ def parse_snapshot(raw: dict, today: str | None = None) -> dict:
     today = today or datetime.now().strftime("%Y-%m-%d")
 
     # --- 账户汇总 ---
+    # 真实客户端未找到账户汇总独立区域（总资产/可用资金暂缺），
+    # 证券市值/盈亏/当日盈亏/仓位占比从持仓表推导（见持仓解析之后）。
     summary_issues: list[str] = []
     summary: dict = {}
-    acct_map = {}
-    for row in raw.get("account_rows", []):
-        if len(row) >= 2:
-            acct_map[row[0].strip()] = row[1]
-    for label, field in ACCOUNT_ALIASES.items():
-        val = _parse_num(acct_map.get(label))
-        if val is not None:
-            summary[field] = round(val, 3)
-    sec_value = summary.get("securities_value")
-    total_assets = summary.get("total_assets")
-    summary["position_ratio"] = (
-        round(sec_value / total_assets * 100, 2)
-        if sec_value is not None and total_assets
-        else None
-    )
-    summary["issues"] = summary_issues
 
     # --- 持仓 ---
     holding_fields = _build_col_map(raw.get("holding_headers", []), HOLDING_ALIASES)
@@ -425,11 +401,7 @@ def parse_snapshot(raw: dict, today: str | None = None) -> dict:
                     f"市值与现价×数量偏差 {diff * 100:.1f}%"
                     f"（市值 {market_value} vs 计算 {calc_mv}）"
                 )
-        weight = (
-            round(market_value / total_assets * 100, 2)
-            if market_value is not None and total_assets
-            else None
-        )
+        weight = _parse_num(obj.get("weight_pct"))
         status = "error" if errors else "warn" if warnings else "ok"
         holdings.append({
             "code": code,
@@ -456,20 +428,22 @@ def parse_snapshot(raw: dict, today: str | None = None) -> dict:
     orders: list[dict] = []
     for cells in raw.get("order_rows", []):
         obj = _row_to_obj(order_fields, cells)
+        price = _parse_num(obj.get("price"))
+        shares = int(_parse_num(obj.get("shares")) or 0)
         orders.append({
             "kind": "entrust",
-            "trade_date": today,
+            "trade_date": obj.get("trade_date") or today,
             "trade_time": obj.get("trade_time"),
             "code": str(obj.get("code") or "").strip(),
             "name": obj.get("name"),
             "side": _side(obj.get("side")),
-            "price": _parse_num(obj.get("price") or obj.get("deal_price")),
-            "shares": int(_parse_num(obj.get("shares")) or 0),
-            "amount": _parse_num(obj.get("amount") or obj.get("deal_amount")),
-            "status": obj.get("status"),
+            "price": price,
+            "shares": shares,
+            "amount": round(price * shares, 3) if price and shares else None,
+            "status": obj.get("attr"),
             "contract_no": obj.get("contract_no"),
             "fee": None,
-            "revocable": 1 if str(obj.get("revocable") or "") in ("是", "1", "true", "可撤", "True") else 0,
+            "revocable": None,
             "raw_row": ",".join(cells),
             "source": "同花顺",
         })
@@ -482,16 +456,16 @@ def parse_snapshot(raw: dict, today: str | None = None) -> dict:
         action = _side(obj.get("side"))
         trades.append({
             "kind": "deal",
-            "trade_date": today,
+            "trade_date": obj.get("trade_date") or today,
             "trade_time": obj.get("trade_time"),
-            "date": today,
+            "date": obj.get("trade_date") or today,
             "action": action,
             "code": str(obj.get("code") or "").strip(),
             "name": obj.get("name"),
             "price": _parse_num(obj.get("price")),
             "shares": int(_parse_num(obj.get("shares")) or 0),
             "amount": _parse_num(obj.get("amount")),
-            "fee": _parse_num(obj.get("fee")),
+            "fee": None,
             "contract_no": obj.get("contract_no"),
             "raw_row": ",".join(cells),
             "source": "同花顺",
@@ -499,6 +473,20 @@ def parse_snapshot(raw: dict, today: str | None = None) -> dict:
 
     holdings_errors = sum(1 for h in holdings if h["status"] == "error")
     holdings_warn = sum(1 for h in holdings if h["status"] == "warn")
+
+    # 账户汇总从持仓表推导（真实客户端无独立汇总区，总资产/可用资金暂缺）
+    sec_value = sum(float(h.get("market_value") or 0) for h in holdings)
+    total_pnl = sum(float(h.get("pnl") or 0) for h in holdings)
+    daily_pnl = sum(float(h.get("daily_pnl") or 0) for h in holdings)
+    weight_sum = sum(float(h.get("weight_pct") or 0) for h in holdings)
+    summary = {
+        "securities_value": round(sec_value, 3) if holdings else None,
+        "total_pnl": round(total_pnl, 3) if holdings else None,
+        "daily_pnl": round(daily_pnl, 3) if holdings else None,
+        "position_ratio": round(weight_sum, 2) if holdings else None,
+        "issues": summary_issues,
+    }
+
     status = "error" if (holdings_errors or summary_issues) else "warn" if holdings_warn else "ok"
     return {
         "account_summary": summary,
