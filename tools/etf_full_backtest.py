@@ -452,7 +452,7 @@ def main():
 
     # ── 加载元信息 ──
     if not os.path.exists(META_FILE):
-        print(f"❌ 未找到 {META_FILE}，请先运行 fetch_etf_list.py")
+        print(f"❌ 未找到 {META_FILE}（ETF 静态元数据），请先恢复该数据文件")
         sys.exit(1)
 
     meta = _load_meta()

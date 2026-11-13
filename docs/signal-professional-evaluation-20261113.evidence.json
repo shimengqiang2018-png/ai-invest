@@ -1,0 +1,3021 @@
+{
+  "cutoff": "2026-11-13T14:15:07.344274+08:00",
+  "release": "/opt/ai-invest-intraday/releases/20261113-korea-advisory-v1",
+  "days": {
+    "2026-11-12": [
+      {
+        "symbol": "sz159941",
+        "name": "纳指ETF",
+        "samples": 455,
+        "first_at": "2026-11-12T09:30:16.094838+08:00",
+        "last_at": "2026-11-12T14:59:42.064777+08:00",
+        "entry_notifications": 0,
+        "all_notification_kinds": {
+          "REFERENCE_UNAVAILABLE": 9
+        },
+        "statuses": {
+          "portfolio_blocked": 115,
+          "reference_unavailable": 98,
+          "etf_bars_unavailable": 33,
+          "watching": 134,
+          "outside_entry_window": 75
+        },
+        "periods": {
+          "wm-v2-cost-quote|": {
+            "samples": 231,
+            "first_at": "2026-11-12T09:30:16.094838+08:00",
+            "last_at": "2026-11-12T11:30:53.250303+08:00",
+            "entry_enabled": true,
+            "quantity": 1000,
+            "allowed_sides": [
+              "long"
+            ],
+            "weekly_allowed": null,
+            "buy_zone": [
+              1.637,
+              1.643
+            ],
+            "sell_zone": [
+              1.675,
+              1.681
+            ],
+            "sell_floor": 1.669,
+            "stop": 1.627,
+            "target": 1.675,
+            "reverse_stop": 1.691,
+            "statuses": {
+              "portfolio_blocked": 115,
+              "reference_unavailable": 39,
+              "etf_bars_unavailable": 33,
+              "watching": 44
+            },
+            "latest_risk_reason": "实时现金、底仓与净值校验通过",
+            "latest_risk_budget": null
+          },
+          "wm-v3-asset-refs|": {
+            "samples": 224,
+            "first_at": "2026-11-12T13:00:21.250397+08:00",
+            "last_at": "2026-11-12T14:59:42.064777+08:00",
+            "entry_enabled": true,
+            "quantity": 1000,
+            "allowed_sides": [
+              "long"
+            ],
+            "weekly_allowed": null,
+            "buy_zone": [
+              1.637,
+              1.643
+            ],
+            "sell_zone": [
+              1.675,
+              1.681
+            ],
+            "sell_floor": 1.669,
+            "stop": 1.627,
+            "target": 1.675,
+            "reverse_stop": 1.691,
+            "statuses": {
+              "reference_unavailable": 59,
+              "watching": 90,
+              "outside_entry_window": 75
+            },
+            "latest_risk_reason": "实时现金、底仓与净值校验通过",
+            "latest_risk_budget": null
+          }
+        },
+        "diagnostic": {
+          "counts": {
+            "no_core_checks": 455
+          },
+          "side_pass_counts": {
+            "long": {},
+            "short": {}
+          },
+          "single_blocker_counts": {},
+          "pattern_examples": []
+        },
+        "bar_extremes": {
+          "bars": 35,
+          "low": 1.639,
+          "high": 1.675,
+          "first_close": 1.673,
+          "last_close": 1.64,
+          "latest_at": "2026-11-12T14:55:00+08:00"
+        },
+        "price_examples": [],
+        "history_records": 0
+      },
+      {
+        "symbol": "sh513290",
+        "name": "纳指生物",
+        "samples": 455,
+        "first_at": "2026-11-12T09:30:16.181135+08:00",
+        "last_at": "2026-11-12T14:59:42.196480+08:00",
+        "entry_notifications": 0,
+        "all_notification_kinds": {},
+        "statuses": {
+          "portfolio_blocked": 231,
+          "analysis_observe": 224
+        },
+        "periods": {
+          "wm-v2-cost-quote|": {
+            "samples": 231,
+            "first_at": "2026-11-12T09:30:16.181135+08:00",
+            "last_at": "2026-11-12T11:30:53.296462+08:00",
+            "entry_enabled": false,
+            "quantity": 100,
+            "allowed_sides": [],
+            "weekly_allowed": null,
+            "buy_zone": [
+              1.9,
+              1.908
+            ],
+            "sell_zone": [
+              1.948,
+              1.956
+            ],
+            "sell_floor": 1.94,
+            "stop": 1.888,
+            "target": 1.948,
+            "reverse_stop": 1.968,
+            "statuses": {
+              "portfolio_blocked": 231
+            },
+            "latest_risk_reason": "实时资金/底仓不足或已达到整体亏损上限",
+            "latest_risk_budget": null
+          },
+          "wm-v3-asset-refs|": {
+            "samples": 224,
+            "first_at": "2026-11-12T13:00:21.563317+08:00",
+            "last_at": "2026-11-12T14:59:42.196480+08:00",
+            "entry_enabled": false,
+            "quantity": 100,
+            "allowed_sides": [],
+            "weekly_allowed": null,
+            "buy_zone": [
+              1.9,
+              1.908
+            ],
+            "sell_zone": [
+              1.948,
+              1.956
+            ],
+            "sell_floor": 1.94,
+            "stop": 1.888,
+            "target": 1.948,
+            "reverse_stop": 1.968,
+            "statuses": {
+              "analysis_observe": 224
+            },
+            "latest_risk_reason": "盘前计划为观望，不新增T仓；这不是现金不足或净值越线",
+            "latest_risk_budget": null
+          }
+        },
+        "diagnostic": {
+          "counts": {
+            "no_core_checks": 455
+          },
+          "side_pass_counts": {
+            "long": {},
+            "short": {}
+          },
+          "single_blocker_counts": {},
+          "pattern_examples": []
+        },
+        "bar_extremes": {
+          "bars": 47,
+          "low": 1.917,
+          "high": 1.977,
+          "first_close": 1.931,
+          "last_close": 1.969,
+          "latest_at": "2026-11-12T14:55:00+08:00"
+        },
+        "price_examples": [],
+        "history_records": 0
+      },
+      {
+        "symbol": "sh512880",
+        "name": "证券ETF",
+        "samples": 455,
+        "first_at": "2026-11-12T09:30:16.290568+08:00",
+        "last_at": "2026-11-12T14:59:42.368135+08:00",
+        "entry_notifications": 0,
+        "all_notification_kinds": {},
+        "statuses": {
+          "portfolio_blocked": 231,
+          "analysis_observe": 224
+        },
+        "periods": {
+          "wm-v2-cost-quote|": {
+            "samples": 231,
+            "first_at": "2026-11-12T09:30:16.290568+08:00",
+            "last_at": "2026-11-12T11:30:53.462478+08:00",
+            "entry_enabled": false,
+            "quantity": 100,
+            "allowed_sides": [],
+            "weekly_allowed": null,
+            "buy_zone": [
+              0.988,
+              0.991
+            ],
+            "sell_zone": [
+              1.007,
+              1.01
+            ],
+            "sell_floor": 1.004,
+            "stop": 0.983,
+            "target": 1.007,
+            "reverse_stop": 1.015,
+            "statuses": {
+              "portfolio_blocked": 231
+            },
+            "latest_risk_reason": "实时资金/底仓不足或已达到整体亏损上限",
+            "latest_risk_budget": null
+          },
+          "wm-v3-asset-refs|": {
+            "samples": 224,
+            "first_at": "2026-11-12T13:00:21.663100+08:00",
+            "last_at": "2026-11-12T14:59:42.368135+08:00",
+            "entry_enabled": false,
+            "quantity": 100,
+            "allowed_sides": [],
+            "weekly_allowed": null,
+            "buy_zone": [
+              0.988,
+              0.991
+            ],
+            "sell_zone": [
+              1.007,
+              1.01
+            ],
+            "sell_floor": 1.004,
+            "stop": 0.983,
+            "target": 1.007,
+            "reverse_stop": 1.015,
+            "statuses": {
+              "analysis_observe": 224
+            },
+            "latest_risk_reason": "盘前计划为观望，不新增T仓；这不是现金不足或净值越线",
+            "latest_risk_budget": null
+          }
+        },
+        "diagnostic": {
+          "counts": {
+            "no_core_checks": 455
+          },
+          "side_pass_counts": {
+            "long": {},
+            "short": {}
+          },
+          "single_blocker_counts": {},
+          "pattern_examples": []
+        },
+        "bar_extremes": {
+          "bars": 47,
+          "low": 0.985,
+          "high": 0.997,
+          "first_close": 0.993,
+          "last_close": 0.985,
+          "latest_at": "2026-11-12T14:55:00+08:00"
+        },
+        "price_examples": [],
+        "history_records": 0
+      },
+      {
+        "symbol": "sh513310",
+        "name": "中韩半导体ETF",
+        "samples": 455,
+        "first_at": "2026-11-12T09:30:16.395864+08:00",
+        "last_at": "2026-11-12T14:59:42.490278+08:00",
+        "entry_notifications": 0,
+        "all_notification_kinds": {
+          "REFERENCE_UNAVAILABLE": 7,
+          "BREAKOUT_HOLD": 2
+        },
+        "statuses": {
+          "portfolio_blocked": 115,
+          "watching": 205,
+          "reference_unavailable": 60,
+          "outside_entry_window": 75
+        },
+        "periods": {
+          "wm-v2-cost-quote|": {
+            "samples": 231,
+            "first_at": "2026-11-12T09:30:16.395864+08:00",
+            "last_at": "2026-11-12T11:30:53.575581+08:00",
+            "entry_enabled": true,
+            "quantity": 900,
+            "allowed_sides": [
+              "long"
+            ],
+            "weekly_allowed": null,
+            "buy_zone": [
+              3.602,
+              3.617
+            ],
+            "sell_zone": [
+              3.692,
+              3.707
+            ],
+            "sell_floor": 3.677,
+            "stop": 3.58,
+            "target": 3.692,
+            "reverse_stop": 3.729,
+            "statuses": {
+              "portfolio_blocked": 115,
+              "watching": 100,
+              "reference_unavailable": 16
+            },
+            "latest_risk_reason": "实时现金、底仓与净值校验通过",
+            "latest_risk_budget": null
+          },
+          "wm-v4-chip-context|": {
+            "samples": 224,
+            "first_at": "2026-11-12T13:00:21.773712+08:00",
+            "last_at": "2026-11-12T14:59:42.490278+08:00",
+            "entry_enabled": true,
+            "quantity": 900,
+            "allowed_sides": [
+              "long"
+            ],
+            "weekly_allowed": null,
+            "buy_zone": [
+              3.602,
+              3.617
+            ],
+            "sell_zone": [
+              3.692,
+              3.707
+            ],
+            "sell_floor": 3.677,
+            "stop": 3.58,
+            "target": 3.692,
+            "reverse_stop": 3.729,
+            "statuses": {
+              "reference_unavailable": 44,
+              "watching": 105,
+              "outside_entry_window": 75
+            },
+            "latest_risk_reason": "实时现金、底仓与净值校验通过",
+            "latest_risk_budget": null
+          }
+        },
+        "diagnostic": {
+          "counts": {
+            "no_core_checks": 455
+          },
+          "side_pass_counts": {
+            "long": {},
+            "short": {}
+          },
+          "single_blocker_counts": {},
+          "pattern_examples": []
+        },
+        "bar_extremes": {
+          "bars": 47,
+          "low": 3.689,
+          "high": 3.897,
+          "first_close": 3.75,
+          "last_close": 3.696,
+          "latest_at": "2026-11-12T14:55:00+08:00"
+        },
+        "price_examples": [],
+        "history_records": 0
+      }
+    ],
+    "2026-11-13": [
+      {
+        "symbol": "sz159941",
+        "name": "纳指ETF",
+        "samples": 354,
+        "first_at": "2026-11-13T09:30:23.841835+08:00",
+        "last_at": "2026-11-13T14:14:51.561675+08:00",
+        "entry_notifications": 0,
+        "all_notification_kinds": {
+          "REFERENCE_UNAVAILABLE": 7,
+          "PLAN_INVALIDATED": 8
+        },
+        "statuses": {
+          "analysis_observe": 23,
+          "outside_entry_window": 5,
+          "reference_warmup": 123,
+          "reference_unavailable": 19,
+          "gap_invalidated": 184
+        },
+        "periods": {
+          "wm-v6-price-volume|": {
+            "samples": 23,
+            "first_at": "2026-11-13T09:30:23.841835+08:00",
+            "last_at": "2026-11-13T09:42:10.647880+08:00",
+            "entry_enabled": false,
+            "quantity": 100,
+            "allowed_sides": [],
+            "weekly_allowed": [
+              "short"
+            ],
+            "buy_zone": [
+              1.63,
+              1.636
+            ],
+            "sell_zone": [
+              1.669,
+              1.675
+            ],
+            "sell_floor": 1.663,
+            "stop": 1.62,
+            "target": 1.668,
+            "reverse_stop": 1.685,
+            "statuses": {
+              "analysis_observe": 23
+            },
+            "latest_risk_reason": "盘前计划为观望，不新增T仓；这不是现金不足或净值越线",
+            "latest_risk_budget": null
+          },
+          "wm-v7-risk-confirmation|2026-11-13T09:42:27.440524+08:00": {
+            "samples": 220,
+            "first_at": "2026-11-13T09:42:30.021170+08:00",
+            "last_at": "2026-11-13T13:12:13.367549+08:00",
+            "entry_enabled": true,
+            "quantity": 1000,
+            "allowed_sides": [
+              "short"
+            ],
+            "weekly_allowed": [
+              "short"
+            ],
+            "buy_zone": [
+              1.63,
+              1.636
+            ],
+            "sell_zone": [
+              1.669,
+              1.675
+            ],
+            "sell_floor": 1.663,
+            "stop": 1.62,
+            "target": 1.668,
+            "reverse_stop": 1.685,
+            "statuses": {
+              "outside_entry_window": 5,
+              "reference_warmup": 123,
+              "reference_unavailable": 12,
+              "gap_invalidated": 80
+            },
+            "latest_risk_reason": "实时现金、底仓与净值校验通过",
+            "latest_risk_budget": null
+          },
+          "wm-v10-staged-risk-exit|2026-11-13T13:12:36.169319+08:00": {
+            "samples": 111,
+            "first_at": "2026-11-13T13:12:38.941377+08:00",
+            "last_at": "2026-11-13T14:14:51.561675+08:00",
+            "entry_enabled": true,
+            "quantity": 1000,
+            "allowed_sides": [
+              "short"
+            ],
+            "weekly_allowed": [
+              "short"
+            ],
+            "buy_zone": [
+              1.63,
+              1.636
+            ],
+            "sell_zone": [
+              1.669,
+              1.675
+            ],
+            "sell_floor": 1.663,
+            "stop": 1.62,
+            "target": 1.668,
+            "reverse_stop": 1.685,
+            "statuses": {
+              "gap_invalidated": 104,
+              "reference_unavailable": 7
+            },
+            "latest_risk_reason": "实时资金、底仓及新增压力损失校验通过",
+            "latest_risk_budget": {
+              "asset_share": "95.00000",
+              "candidate_cap": "95.00000",
+              "daily_available": "380.00000",
+              "issues": [],
+              "nav_available": "8058.620",
+              "open_full_stress": "0",
+              "open_positions": [],
+              "open_remaining_stress": "0",
+              "realized_losses_today": "0",
+              "short_cash_reserved": "0",
+              "sides": {
+                "long": {
+                  "cash_required": "1641.200",
+                  "checks": {
+                    "asset_budget": true,
+                    "book_valid": true,
+                    "cash": true,
+                    "configured": false,
+                    "daily_budget": true,
+                    "holding": true,
+                    "nav_floor": true,
+                    "reservations_valid": true
+                  },
+                  "failed_checks": [
+                    "configured"
+                  ],
+                  "passed": false,
+                  "stress_loss": "22.400"
+                },
+                "short": {
+                  "cash_required": "1686.200",
+                  "checks": {
+                    "asset_budget": true,
+                    "book_valid": true,
+                    "cash": true,
+                    "configured": true,
+                    "daily_budget": true,
+                    "holding": true,
+                    "nav_floor": true,
+                    "reservations_valid": true
+                  },
+                  "failed_checks": [],
+                  "passed": true,
+                  "stress_loss": "48.400"
+                }
+              },
+              "version": "live-reservation-v1"
+            }
+          }
+        },
+        "diagnostic": {
+          "counts": {
+            "no_core_checks": 170,
+            "core_checks_available": 184
+          },
+          "side_pass_counts": {
+            "long": {
+              "primary_veto_passed": 126,
+              "score": 17
+            },
+            "short": {
+              "score": 133,
+              "primary_veto_passed": 184,
+              "weekly_direction": 184,
+              "direction_allowed": 184,
+              "own_price_volume": 83
+            }
+          },
+          "single_blocker_counts": {},
+          "pattern_examples": []
+        },
+        "bar_extremes": {
+          "bars": 26,
+          "low": 1.637,
+          "high": 1.657,
+          "first_close": 1.657,
+          "last_close": 1.639,
+          "latest_at": "2026-11-13T14:10:00+08:00"
+        },
+        "price_examples": [],
+        "history_records": 0
+      },
+      {
+        "symbol": "sh513290",
+        "name": "纳指生物",
+        "samples": 354,
+        "first_at": "2026-11-13T09:30:23.982498+08:00",
+        "last_at": "2026-11-13T14:14:51.902785+08:00",
+        "entry_notifications": 0,
+        "all_notification_kinds": {
+          "REFERENCE_UNAVAILABLE": 9,
+          "PLAN_INVALIDATED": 12
+        },
+        "statuses": {
+          "analysis_observe": 23,
+          "outside_entry_window": 5,
+          "reference_warmup": 17,
+          "reference_unavailable": 21,
+          "gap_invalidated": 288
+        },
+        "periods": {
+          "wm-v6-price-volume|": {
+            "samples": 23,
+            "first_at": "2026-11-13T09:30:23.982498+08:00",
+            "last_at": "2026-11-13T09:42:10.787253+08:00",
+            "entry_enabled": false,
+            "quantity": 100,
+            "allowed_sides": [],
+            "weekly_allowed": [
+              "long",
+              "short"
+            ],
+            "buy_zone": [
+              1.782,
+              1.79
+            ],
+            "sell_zone": [
+              1.972,
+              1.98
+            ],
+            "sell_floor": 1.964,
+            "stop": 1.77,
+            "target": 1.972,
+            "reverse_stop": 1.992,
+            "statuses": {
+              "analysis_observe": 23
+            },
+            "latest_risk_reason": "盘前计划为观望，不新增T仓；这不是现金不足或净值越线",
+            "latest_risk_budget": null
+          },
+          "wm-v7-risk-confirmation|2026-11-13T09:42:27.440524+08:00": {
+            "samples": 220,
+            "first_at": "2026-11-13T09:42:30.308207+08:00",
+            "last_at": "2026-11-13T13:12:13.680427+08:00",
+            "entry_enabled": true,
+            "quantity": 400,
+            "allowed_sides": [
+              "long",
+              "short"
+            ],
+            "weekly_allowed": [
+              "long",
+              "short"
+            ],
+            "buy_zone": [
+              1.782,
+              1.79
+            ],
+            "sell_zone": [
+              1.972,
+              1.98
+            ],
+            "sell_floor": 1.964,
+            "stop": 1.77,
+            "target": 1.972,
+            "reverse_stop": 1.992,
+            "statuses": {
+              "outside_entry_window": 5,
+              "reference_warmup": 17,
+              "reference_unavailable": 14,
+              "gap_invalidated": 184
+            },
+            "latest_risk_reason": "实时现金、底仓与净值校验通过",
+            "latest_risk_budget": null
+          },
+          "wm-v10-staged-risk-exit|2026-11-13T13:12:36.169319+08:00": {
+            "samples": 111,
+            "first_at": "2026-11-13T13:12:39.565134+08:00",
+            "last_at": "2026-11-13T14:14:51.902785+08:00",
+            "entry_enabled": true,
+            "quantity": 400,
+            "allowed_sides": [
+              "long",
+              "short"
+            ],
+            "weekly_allowed": [
+              "long",
+              "short"
+            ],
+            "buy_zone": [
+              1.782,
+              1.79
+            ],
+            "sell_zone": [
+              1.972,
+              1.98
+            ],
+            "sell_floor": 1.964,
+            "stop": 1.77,
+            "target": 1.972,
+            "reverse_stop": 1.992,
+            "statuses": {
+              "gap_invalidated": 104,
+              "reference_unavailable": 7
+            },
+            "latest_risk_reason": "实时资金、底仓及新增压力损失校验通过",
+            "latest_risk_budget": {
+              "asset_share": "95.00000",
+              "candidate_cap": "95.00000",
+              "daily_available": "380.00000",
+              "issues": [],
+              "nav_available": "8058.620",
+              "open_full_stress": "0",
+              "open_positions": [],
+              "open_remaining_stress": "0",
+              "realized_losses_today": "0",
+              "short_cash_reserved": "0",
+              "sides": {
+                "long": {
+                  "cash_required": "786.600",
+                  "checks": {
+                    "asset_budget": true,
+                    "book_valid": true,
+                    "cash": true,
+                    "configured": true,
+                    "daily_budget": true,
+                    "holding": true,
+                    "nav_floor": true,
+                    "reservations_valid": true
+                  },
+                  "failed_checks": [],
+                  "passed": true,
+                  "stress_loss": "79.200"
+                },
+                "short": {
+                  "cash_required": "797.400",
+                  "checks": {
+                    "asset_budget": true,
+                    "book_valid": true,
+                    "cash": true,
+                    "configured": true,
+                    "daily_budget": true,
+                    "holding": true,
+                    "nav_floor": true,
+                    "reservations_valid": true
+                  },
+                  "failed_checks": [],
+                  "passed": true,
+                  "stress_loss": "12.400"
+                }
+              },
+              "version": "live-reservation-v1"
+            }
+          }
+        },
+        "diagnostic": {
+          "counts": {
+            "no_core_checks": 66,
+            "core_checks_available": 288,
+            "raw_w": 25
+          },
+          "side_pass_counts": {
+            "long": {
+              "score": 45,
+              "primary_veto_passed": 215,
+              "weekly_direction": 288,
+              "direction_allowed": 288,
+              "closed_pattern": 24,
+              "own_price_volume": 139
+            },
+            "short": {
+              "primary_veto_passed": 272,
+              "weekly_direction": 288,
+              "direction_allowed": 288,
+              "score": 144,
+              "price_zone": 61,
+              "execution_quality": 156,
+              "zone_touched": 198,
+              "own_price_volume": 1
+            }
+          },
+          "single_blocker_counts": {},
+          "pattern_examples": [
+            {
+              "at": "2026-11-13T09:56:30.265326+08:00",
+              "side": "long",
+              "price": 1.947,
+              "score": 60,
+              "failed": [
+                "price_zone",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 1.947,
+                "ask": 1.948,
+                "spread": "0.001",
+                "estimated_entry": "1.949",
+                "target_net": "8.400",
+                "stress_loss": "72.400",
+                "reward_risk": "0.1160220994475138121546961326",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T09:57:36.156496+08:00",
+              "side": "long",
+              "price": 1.949,
+              "score": 60,
+              "failed": [
+                "price_zone",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 1.948,
+                "ask": 1.949,
+                "spread": "0.001",
+                "estimated_entry": "1.950",
+                "target_net": "8.000",
+                "stress_loss": "72.800",
+                "reward_risk": "0.1098901098901098901098901099",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T09:58:08.689581+08:00",
+              "side": "long",
+              "price": 1.948,
+              "score": 60,
+              "failed": [
+                "price_zone",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 1.948,
+                "ask": 1.949,
+                "spread": "0.001",
+                "estimated_entry": "1.950",
+                "target_net": "8.000",
+                "stress_loss": "72.800",
+                "reward_risk": "0.1098901098901098901098901099",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T09:58:41.170314+08:00",
+              "side": "long",
+              "price": 1.95,
+              "score": 60,
+              "failed": [
+                "price_zone",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 1.949,
+                "ask": 1.95,
+                "spread": "0.001",
+                "estimated_entry": "1.951",
+                "target_net": "7.600",
+                "stress_loss": "73.200",
+                "reward_risk": "0.1038251366120218579234972678",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T09:59:13.869828+08:00",
+              "side": "long",
+              "price": 1.948,
+              "score": 60,
+              "failed": [
+                "price_zone",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 1.948,
+                "ask": 1.949,
+                "spread": "0.001",
+                "estimated_entry": "1.950",
+                "target_net": "8.000",
+                "stress_loss": "72.800",
+                "reward_risk": "0.1098901098901098901098901099",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T09:59:46.357746+08:00",
+              "side": "long",
+              "price": 1.947,
+              "score": 60,
+              "failed": [
+                "price_zone",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 1.947,
+                "ask": 1.948,
+                "spread": "0.001",
+                "estimated_entry": "1.949",
+                "target_net": "8.400",
+                "stress_loss": "72.400",
+                "reward_risk": "0.1160220994475138121546961326",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:00:52.380876+08:00",
+              "side": "long",
+              "price": 1.949,
+              "score": 60,
+              "failed": [
+                "price_zone",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 1.948,
+                "ask": 1.949,
+                "spread": "0.001",
+                "estimated_entry": "1.950",
+                "target_net": "8.000",
+                "stress_loss": "72.800",
+                "reward_risk": "0.1098901098901098901098901099",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:45:30.573762+08:00",
+              "side": "long",
+              "price": 1.977,
+              "score": -20,
+              "failed": [
+                "score",
+                "price_zone",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 1.977,
+                "ask": 1.979,
+                "spread": "0.002",
+                "estimated_entry": "1.980",
+                "target_net": "-4.000",
+                "stress_loss": "84.800",
+                "reward_risk": "-0.04716981132075471698113207547",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:46:03.990385+08:00",
+              "side": "long",
+              "price": 1.984,
+              "score": -20,
+              "failed": [
+                "score",
+                "price_zone",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 1.983,
+                "ask": 1.984,
+                "spread": "0.001",
+                "estimated_entry": "1.985",
+                "target_net": "-6.000",
+                "stress_loss": "86.800",
+                "reward_risk": "-0.06912442396313364055299539171",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:46:36.772830+08:00",
+              "side": "long",
+              "price": 1.978,
+              "score": -20,
+              "failed": [
+                "score",
+                "price_zone",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 1.977,
+                "ask": 1.978,
+                "spread": "0.001",
+                "estimated_entry": "1.979",
+                "target_net": "-3.600",
+                "stress_loss": "84.400",
+                "reward_risk": "-0.04265402843601895734597156398",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:47:10.480668+08:00",
+              "side": "long",
+              "price": 1.978,
+              "score": -20,
+              "failed": [
+                "score",
+                "price_zone",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 1.978,
+                "ask": 1.979,
+                "spread": "0.001",
+                "estimated_entry": "1.980",
+                "target_net": "-4.000",
+                "stress_loss": "84.800",
+                "reward_risk": "-0.04716981132075471698113207547",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:47:43.379988+08:00",
+              "side": "long",
+              "price": 1.982,
+              "score": -20,
+              "failed": [
+                "score",
+                "price_zone",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 1.981,
+                "ask": 1.982,
+                "spread": "0.001",
+                "estimated_entry": "1.983",
+                "target_net": "-5.200",
+                "stress_loss": "86.000",
+                "reward_risk": "-0.06046511627906976744186046512",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            }
+          ]
+        },
+        "bar_extremes": {
+          "bars": 38,
+          "low": 1.931,
+          "high": 2.005,
+          "first_close": 1.942,
+          "last_close": 1.972,
+          "latest_at": "2026-11-13T14:10:00+08:00"
+        },
+        "price_examples": [],
+        "history_records": 0
+      },
+      {
+        "symbol": "sh512880",
+        "name": "证券ETF",
+        "samples": 354,
+        "first_at": "2026-11-13T09:30:24.209419+08:00",
+        "last_at": "2026-11-13T14:14:52.375511+08:00",
+        "entry_notifications": 0,
+        "all_notification_kinds": {},
+        "statuses": {
+          "analysis_observe": 354
+        },
+        "periods": {
+          "wm-v6-price-volume|": {
+            "samples": 23,
+            "first_at": "2026-11-13T09:30:24.209419+08:00",
+            "last_at": "2026-11-13T09:42:10.996232+08:00",
+            "entry_enabled": false,
+            "quantity": 100,
+            "allowed_sides": [],
+            "weekly_allowed": [
+              "short"
+            ],
+            "buy_zone": [
+              0.981,
+              0.984
+            ],
+            "sell_zone": [
+              1,
+              1.003
+            ],
+            "sell_floor": 0.997,
+            "stop": 0.976,
+            "target": 1,
+            "reverse_stop": 1.008,
+            "statuses": {
+              "analysis_observe": 23
+            },
+            "latest_risk_reason": "盘前计划为观望，不新增T仓；这不是现金不足或净值越线",
+            "latest_risk_budget": null
+          },
+          "wm-v7-risk-confirmation|2026-11-13T09:42:27.440524+08:00": {
+            "samples": 220,
+            "first_at": "2026-11-13T09:42:30.700339+08:00",
+            "last_at": "2026-11-13T13:12:14.007197+08:00",
+            "entry_enabled": false,
+            "quantity": 100,
+            "allowed_sides": [],
+            "weekly_allowed": [
+              "short"
+            ],
+            "buy_zone": [
+              0.981,
+              0.984
+            ],
+            "sell_zone": [
+              1,
+              1.003
+            ],
+            "sell_floor": 0.997,
+            "stop": 0.976,
+            "target": 1,
+            "reverse_stop": 1.008,
+            "statuses": {
+              "analysis_observe": 220
+            },
+            "latest_risk_reason": "盘前计划为观望，不新增T仓；这不是现金不足或净值越线",
+            "latest_risk_budget": null
+          },
+          "wm-v10-staged-risk-exit|2026-11-13T13:12:36.169319+08:00": {
+            "samples": 111,
+            "first_at": "2026-11-13T13:12:39.978343+08:00",
+            "last_at": "2026-11-13T14:14:52.375511+08:00",
+            "entry_enabled": false,
+            "quantity": 100,
+            "allowed_sides": [],
+            "weekly_allowed": [
+              "short"
+            ],
+            "buy_zone": [
+              0.981,
+              0.984
+            ],
+            "sell_zone": [
+              1,
+              1.003
+            ],
+            "sell_floor": 0.997,
+            "stop": 0.976,
+            "target": 1,
+            "reverse_stop": 1.008,
+            "statuses": {
+              "analysis_observe": 111
+            },
+            "latest_risk_reason": "盘前计划为观望，不新增T仓；这不是现金不足或净值越线",
+            "latest_risk_budget": null
+          }
+        },
+        "diagnostic": {
+          "counts": {
+            "no_core_checks": 47,
+            "core_checks_available": 307,
+            "raw_w": 9
+          },
+          "side_pass_counts": {
+            "long": {
+              "closed_pattern": 9,
+              "primary_veto_passed": 269,
+              "own_price_volume": 18,
+              "price_zone": 11,
+              "score": 64,
+              "zone_touched": 111
+            },
+            "short": {
+              "primary_veto_passed": 293,
+              "weekly_direction": 307,
+              "score": 98,
+              "own_price_volume": 36
+            }
+          },
+          "single_blocker_counts": {},
+          "pattern_examples": [
+            {
+              "at": "2026-11-13T09:50:38.707030+08:00",
+              "side": "long",
+              "price": 0.987,
+              "score": 40,
+              "failed": [
+                "score",
+                "price_zone",
+                "weekly_direction",
+                "direction_allowed",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 0.986,
+                "ask": 0.987,
+                "spread": "0.001",
+                "estimated_entry": "0.988",
+                "target_net": "0.700",
+                "stress_loss": "1.700",
+                "reward_risk": "0.4117647058823529411764705882",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T09:51:11.071800+08:00",
+              "side": "long",
+              "price": 0.987,
+              "score": 40,
+              "failed": [
+                "score",
+                "price_zone",
+                "weekly_direction",
+                "direction_allowed",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 0.986,
+                "ask": 0.987,
+                "spread": "0.001",
+                "estimated_entry": "0.988",
+                "target_net": "0.700",
+                "stress_loss": "1.700",
+                "reward_risk": "0.4117647058823529411764705882",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T09:51:43.774302+08:00",
+              "side": "long",
+              "price": 0.986,
+              "score": 40,
+              "failed": [
+                "score",
+                "price_zone",
+                "weekly_direction",
+                "direction_allowed",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 0.985,
+                "ask": 0.986,
+                "spread": "0.001",
+                "estimated_entry": "0.987",
+                "target_net": "0.800",
+                "stress_loss": "1.600",
+                "reward_risk": "0.5",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T09:52:16.389326+08:00",
+              "side": "long",
+              "price": 0.986,
+              "score": 40,
+              "failed": [
+                "score",
+                "price_zone",
+                "weekly_direction",
+                "direction_allowed",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 0.985,
+                "ask": 0.986,
+                "spread": "0.001",
+                "estimated_entry": "0.987",
+                "target_net": "0.800",
+                "stress_loss": "1.600",
+                "reward_risk": "0.5",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T09:52:48.981770+08:00",
+              "side": "long",
+              "price": 0.986,
+              "score": 40,
+              "failed": [
+                "score",
+                "price_zone",
+                "weekly_direction",
+                "direction_allowed",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 0.985,
+                "ask": 0.986,
+                "spread": "0.001",
+                "estimated_entry": "0.987",
+                "target_net": "0.800",
+                "stress_loss": "1.600",
+                "reward_risk": "0.5",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T09:53:12.975542+08:00",
+              "side": "long",
+              "price": 0.985,
+              "score": 40,
+              "failed": [
+                "score",
+                "price_zone",
+                "weekly_direction",
+                "direction_allowed",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 0.985,
+                "ask": 0.986,
+                "spread": "0.001",
+                "estimated_entry": "0.987",
+                "target_net": "0.800",
+                "stress_loss": "1.600",
+                "reward_risk": "0.5",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T09:53:45.580445+08:00",
+              "side": "long",
+              "price": 0.985,
+              "score": 40,
+              "failed": [
+                "score",
+                "price_zone",
+                "weekly_direction",
+                "direction_allowed",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 0.985,
+                "ask": 0.986,
+                "spread": "0.001",
+                "estimated_entry": "0.987",
+                "target_net": "0.800",
+                "stress_loss": "1.600",
+                "reward_risk": "0.5",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T09:54:18.880881+08:00",
+              "side": "long",
+              "price": 0.986,
+              "score": 40,
+              "failed": [
+                "score",
+                "price_zone",
+                "weekly_direction",
+                "direction_allowed",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 0.985,
+                "ask": 0.986,
+                "spread": "0.001",
+                "estimated_entry": "0.987",
+                "target_net": "0.800",
+                "stress_loss": "1.600",
+                "reward_risk": "0.5",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T09:54:52.277649+08:00",
+              "side": "long",
+              "price": 0.985,
+              "score": 40,
+              "failed": [
+                "score",
+                "price_zone",
+                "weekly_direction",
+                "direction_allowed",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 0.985,
+                "ask": 0.986,
+                "spread": "0.001",
+                "estimated_entry": "0.987",
+                "target_net": "0.800",
+                "stress_loss": "1.600",
+                "reward_risk": "0.5",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            }
+          ]
+        },
+        "bar_extremes": {
+          "bars": 38,
+          "low": 0.981,
+          "high": 0.988,
+          "first_close": 0.984,
+          "last_close": 0.983,
+          "latest_at": "2026-11-13T14:10:00+08:00"
+        },
+        "price_examples": [],
+        "history_records": 0
+      },
+      {
+        "symbol": "sh513310",
+        "name": "中韩半导体ETF",
+        "samples": 354,
+        "first_at": "2026-11-13T09:30:24.492094+08:00",
+        "last_at": "2026-11-13T14:14:52.804896+08:00",
+        "entry_notifications": 0,
+        "all_notification_kinds": {
+          "REFERENCE_UNAVAILABLE": 8,
+          "PLAN_INVALIDATED": 8
+        },
+        "statuses": {
+          "analysis_observe": 23,
+          "outside_entry_window": 5,
+          "reference_unavailable": 73,
+          "reference_warmup": 14,
+          "gap_invalidated": 128,
+          "portfolio_blocked": 111
+        },
+        "periods": {
+          "wm-v6-price-volume|": {
+            "samples": 23,
+            "first_at": "2026-11-13T09:30:24.492094+08:00",
+            "last_at": "2026-11-13T09:42:11.268765+08:00",
+            "entry_enabled": false,
+            "quantity": 100,
+            "allowed_sides": [],
+            "weekly_allowed": [
+              "short"
+            ],
+            "buy_zone": [
+              3.5,
+              3.515
+            ],
+            "sell_zone": [
+              3.869,
+              3.884
+            ],
+            "sell_floor": 3.854,
+            "stop": 3.478,
+            "target": 3.687,
+            "reverse_stop": 3.906,
+            "statuses": {
+              "analysis_observe": 23
+            },
+            "latest_risk_reason": "盘前计划为观望，不新增T仓；这不是现金不足或净值越线",
+            "latest_risk_budget": null
+          },
+          "wm-v7-risk-confirmation|2026-11-13T09:42:27.440524+08:00": {
+            "samples": 220,
+            "first_at": "2026-11-13T09:42:30.989965+08:00",
+            "last_at": "2026-11-13T13:12:14.301900+08:00",
+            "entry_enabled": true,
+            "quantity": 900,
+            "allowed_sides": [
+              "short"
+            ],
+            "weekly_allowed": [
+              "short"
+            ],
+            "buy_zone": [
+              3.5,
+              3.515
+            ],
+            "sell_zone": [
+              3.869,
+              3.884
+            ],
+            "sell_floor": 3.854,
+            "stop": 3.478,
+            "target": 3.687,
+            "reverse_stop": 3.906,
+            "statuses": {
+              "outside_entry_window": 5,
+              "reference_unavailable": 73,
+              "reference_warmup": 14,
+              "gap_invalidated": 128
+            },
+            "latest_risk_reason": "实时现金、底仓与净值校验通过",
+            "latest_risk_budget": null
+          },
+          "wm-v10-staged-risk-exit|2026-11-13T13:12:36.169319+08:00": {
+            "samples": 31,
+            "first_at": "2026-11-13T13:12:40.386133+08:00",
+            "last_at": "2026-11-13T13:29:38.659128+08:00",
+            "entry_enabled": true,
+            "quantity": 900,
+            "allowed_sides": [
+              "short"
+            ],
+            "weekly_allowed": [
+              "short"
+            ],
+            "buy_zone": [
+              3.5,
+              3.515
+            ],
+            "sell_zone": [
+              3.869,
+              3.884
+            ],
+            "sell_floor": 3.854,
+            "stop": 3.478,
+            "target": 3.687,
+            "reverse_stop": 3.906,
+            "statuses": {
+              "portfolio_blocked": 31
+            },
+            "latest_risk_reason": "实时组合风控未通过：正T:计划方向,标的风险额度、反T:标的风险额度",
+            "latest_risk_budget": {
+              "asset_share": "95.00000",
+              "candidate_cap": "95.00000",
+              "daily_available": "380.00000",
+              "issues": [],
+              "nav_available": "8094.320",
+              "open_full_stress": "0",
+              "open_positions": [],
+              "open_remaining_stress": "0",
+              "realized_losses_today": "0",
+              "short_cash_reserved": "0",
+              "sides": {
+                "long": {
+                  "cash_required": "3287.000",
+                  "checks": {
+                    "asset_budget": false,
+                    "book_valid": true,
+                    "cash": true,
+                    "configured": false,
+                    "daily_budget": true,
+                    "holding": true,
+                    "nav_floor": true,
+                    "reservations_valid": true
+                  },
+                  "failed_checks": [
+                    "configured",
+                    "asset_budget"
+                  ],
+                  "passed": false,
+                  "stress_loss": "157.900"
+                },
+                "short": {
+                  "cash_required": "3516.500",
+                  "checks": {
+                    "asset_budget": false,
+                    "book_valid": true,
+                    "cash": true,
+                    "configured": true,
+                    "daily_budget": true,
+                    "holding": true,
+                    "nav_floor": true,
+                    "reservations_valid": true
+                  },
+                  "failed_checks": [
+                    "asset_budget"
+                  ],
+                  "passed": false,
+                  "stress_loss": "232.600"
+                }
+              },
+              "version": "live-reservation-v1"
+            }
+          },
+          "wm-v10-staged-risk-exit-korea-advisory|2026-11-13T13:30:01.161340+08:00": {
+            "samples": 80,
+            "first_at": "2026-11-13T13:30:05.860183+08:00",
+            "last_at": "2026-11-13T14:14:52.804896+08:00",
+            "entry_enabled": true,
+            "quantity": 900,
+            "allowed_sides": [
+              "short"
+            ],
+            "weekly_allowed": [
+              "short"
+            ],
+            "buy_zone": [
+              3.5,
+              3.515
+            ],
+            "sell_zone": [
+              3.869,
+              3.884
+            ],
+            "sell_floor": 3.854,
+            "stop": 3.478,
+            "target": 3.687,
+            "reverse_stop": 3.906,
+            "statuses": {
+              "portfolio_blocked": 80
+            },
+            "latest_risk_reason": "实时组合风控未通过：正T:计划方向,标的风险额度、反T:标的风险额度",
+            "latest_risk_budget": {
+              "asset_share": "95.00000",
+              "candidate_cap": "95.00000",
+              "daily_available": "380.00000",
+              "issues": [],
+              "nav_available": "8058.620",
+              "open_full_stress": "0",
+              "open_positions": [],
+              "open_remaining_stress": "0",
+              "realized_losses_today": "0",
+              "short_cash_reserved": "0",
+              "sides": {
+                "long": {
+                  "cash_required": "3284.300",
+                  "checks": {
+                    "asset_budget": false,
+                    "book_valid": true,
+                    "cash": true,
+                    "configured": false,
+                    "daily_budget": true,
+                    "holding": true,
+                    "nav_floor": true,
+                    "reservations_valid": true
+                  },
+                  "failed_checks": [
+                    "configured",
+                    "asset_budget"
+                  ],
+                  "passed": false,
+                  "stress_loss": "155.200"
+                },
+                "short": {
+                  "cash_required": "3516.500",
+                  "checks": {
+                    "asset_budget": false,
+                    "book_valid": true,
+                    "cash": true,
+                    "configured": true,
+                    "daily_budget": true,
+                    "holding": true,
+                    "nav_floor": true,
+                    "reservations_valid": true
+                  },
+                  "failed_checks": [
+                    "asset_budget"
+                  ],
+                  "passed": false,
+                  "stress_loss": "235.300"
+                }
+              },
+              "version": "live-reservation-v1"
+            }
+          }
+        },
+        "diagnostic": {
+          "counts": {
+            "no_core_checks": 119,
+            "core_checks_available": 235,
+            "raw_w": 3,
+            "raw_m": 91
+          },
+          "side_pass_counts": {
+            "long": {
+              "primary_veto_passed": 162,
+              "score": 32,
+              "closed_pattern": 3,
+              "own_price_volume": 3
+            },
+            "short": {
+              "weekly_direction": 235,
+              "direction_allowed": 235,
+              "primary_veto_passed": 218,
+              "score": 138,
+              "closed_pattern": 91,
+              "own_price_volume": 90
+            }
+          },
+          "single_blocker_counts": {},
+          "pattern_examples": [
+            {
+              "at": "2026-11-13T10:06:55.671972+08:00",
+              "side": "long",
+              "price": 3.769,
+              "score": 85,
+              "failed": [
+                "price_zone",
+                "weekly_direction",
+                "direction_allowed",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 3.768,
+                "ask": 3.769,
+                "spread": "0.001",
+                "estimated_entry": "3.770",
+                "target_net": "-76.000",
+                "stress_loss": "264.100",
+                "reward_risk": "-0.2877697841726618705035971223",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:07:28.562972+08:00",
+              "side": "long",
+              "price": 3.769,
+              "score": 85,
+              "failed": [
+                "price_zone",
+                "weekly_direction",
+                "direction_allowed",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 3.768,
+                "ask": 3.769,
+                "spread": "0.001",
+                "estimated_entry": "3.770",
+                "target_net": "-76.000",
+                "stress_loss": "264.100",
+                "reward_risk": "-0.2877697841726618705035971223",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:09:39.977649+08:00",
+              "side": "long",
+              "price": 3.769,
+              "score": 85,
+              "failed": [
+                "price_zone",
+                "weekly_direction",
+                "direction_allowed",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "long",
+                "bid": 3.768,
+                "ask": 3.769,
+                "spread": "0.001",
+                "estimated_entry": "3.770",
+                "target_net": "-76.000",
+                "stress_loss": "264.100",
+                "reward_risk": "-0.2877697841726618705035971223",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:15:41.863683+08:00",
+              "side": "short",
+              "price": 3.753,
+              "score": -100,
+              "failed": [
+                "price_zone",
+                "zone_touched",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "short",
+                "bid": 3.752,
+                "ask": 3.753,
+                "spread": "0.001",
+                "estimated_entry": "3.751",
+                "target_net": "211.100",
+                "stress_loss": "140.800",
+                "reward_risk": "1.499289772727272727272727273",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:16:48.063389+08:00",
+              "side": "short",
+              "price": 3.753,
+              "score": -100,
+              "failed": [
+                "price_zone",
+                "zone_touched",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "short",
+                "bid": 3.752,
+                "ask": 3.753,
+                "spread": "0.001",
+                "estimated_entry": "3.751",
+                "target_net": "211.100",
+                "stress_loss": "140.800",
+                "reward_risk": "1.499289772727272727272727273",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:17:53.880001+08:00",
+              "side": "short",
+              "price": 3.753,
+              "score": -100,
+              "failed": [
+                "price_zone",
+                "zone_touched",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "short",
+                "bid": 3.752,
+                "ask": 3.753,
+                "spread": "0.001",
+                "estimated_entry": "3.751",
+                "target_net": "211.100",
+                "stress_loss": "140.800",
+                "reward_risk": "1.499289772727272727272727273",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:18:59.676823+08:00",
+              "side": "short",
+              "price": 3.75,
+              "score": -100,
+              "failed": [
+                "price_zone",
+                "zone_touched",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "short",
+                "bid": 3.75,
+                "ask": 3.751,
+                "spread": "0.001",
+                "estimated_entry": "3.749",
+                "target_net": "209.300",
+                "stress_loss": "142.600",
+                "reward_risk": "1.467741935483870967741935484",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:20:05.963318+08:00",
+              "side": "short",
+              "price": 3.754,
+              "score": -100,
+              "failed": [
+                "price_zone",
+                "zone_touched",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "short",
+                "bid": 3.754,
+                "ask": 3.755,
+                "spread": "0.001",
+                "estimated_entry": "3.753",
+                "target_net": "212.900",
+                "stress_loss": "139.000",
+                "reward_risk": "1.531654676258992805755395683",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:20:38.876354+08:00",
+              "side": "short",
+              "price": 3.755,
+              "score": -100,
+              "failed": [
+                "price_zone",
+                "zone_touched",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "short",
+                "bid": 3.754,
+                "ask": 3.755,
+                "spread": "0.001",
+                "estimated_entry": "3.753",
+                "target_net": "212.900",
+                "stress_loss": "139.000",
+                "reward_risk": "1.531654676258992805755395683",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:22:18.073389+08:00",
+              "side": "short",
+              "price": 3.756,
+              "score": -100,
+              "failed": [
+                "price_zone",
+                "zone_touched",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "short",
+                "bid": 3.755,
+                "ask": 3.756,
+                "spread": "0.001",
+                "estimated_entry": "3.754",
+                "target_net": "213.800",
+                "stress_loss": "138.100",
+                "reward_risk": "1.548153511947863866763215062",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:22:51.082312+08:00",
+              "side": "short",
+              "price": 3.753,
+              "score": -100,
+              "failed": [
+                "price_zone",
+                "zone_touched",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "short",
+                "bid": 3.752,
+                "ask": 3.753,
+                "spread": "0.001",
+                "estimated_entry": "3.751",
+                "target_net": "211.100",
+                "stress_loss": "140.800",
+                "reward_risk": "1.499289772727272727272727273",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            },
+            {
+              "at": "2026-11-13T10:23:24.102315+08:00",
+              "side": "short",
+              "price": 3.752,
+              "score": -100,
+              "failed": [
+                "price_zone",
+                "zone_touched",
+                "own_price_volume",
+                "execution_quality"
+              ],
+              "setup": null,
+              "execution": {
+                "passed": false,
+                "reason": "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足",
+                "side": "short",
+                "bid": 3.751,
+                "ask": 3.752,
+                "spread": "0.001",
+                "estimated_entry": "3.750",
+                "target_net": "210.200",
+                "stress_loss": "141.700",
+                "reward_risk": "1.483415666901905434015525759",
+                "minimum_reward_risk": "1.2",
+                "slippage_per_side": "0.001",
+                "note": "静态目标对应的条件收益，不是预期收益预测；止损跳空可能使实际损失超过估计"
+              }
+            }
+          ]
+        },
+        "bar_extremes": {
+          "bars": 38,
+          "low": 3.64,
+          "high": 3.808,
+          "first_close": 3.752,
+          "last_close": 3.655,
+          "latest_at": "2026-11-13T14:10:00+08:00"
+        },
+        "price_examples": [],
+        "history_records": 0
+      }
+    ]
+  },
+  "current": [
+    {
+      "symbol": "sz159941",
+      "config": {
+        "entry_enabled": true,
+        "trade_quantity": 1000,
+        "allowed_entry_sides": [
+          "short"
+        ],
+        "buy_zone": [
+          1.63,
+          1.636
+        ],
+        "sell_zone": [
+          1.669,
+          1.675
+        ],
+        "sell_floor": 1.663,
+        "stop_loss": 1.62,
+        "take_profit": 1.668,
+        "reverse_stop": 1.685,
+        "weekly_direction": {
+          "allowed_entry_sides": [
+            "short"
+          ],
+          "as_of": "2026-11-06",
+          "background": "supply",
+          "cross_source_verified": true,
+          "quality": "ready",
+          "source_cutoff": "2026-11-12"
+        },
+        "reference_validation": {
+          "growth": {
+            "configured_sign": 1,
+            "cutoff": "2026-11-12",
+            "note": "腾讯/新浪按共同交易日收盘收益分别估计Pearson相关；日收益相关不证明日内择时优势，反向配置仍是待验证假设",
+            "sources": {
+              "reference": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sz399006,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sz399006&scale=240&ma=no&datalen=90"
+                }
+              ],
+              "target": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sz159941,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sz159941&scale=240&ma=no&datalen=90"
+                }
+              ]
+            },
+            "windows": {
+              "20": {
+                "correlation": 0.6921795310195508,
+                "samples": 20,
+                "secondary_correlation": 0.6921736035742775,
+                "secondary_samples": 20,
+                "sources_agree": true,
+                "supports_configured_sign": true
+              },
+              "60": {
+                "correlation": 0.5881886624693982,
+                "samples": 60,
+                "secondary_correlation": 0.5881771123991022,
+                "secondary_samples": 60,
+                "sources_agree": true,
+                "supports_configured_sign": true
+              }
+            }
+          },
+          "nasdaq": {
+            "note": "暂无足够双源历史数据，不能声称已验证相关性",
+            "status": "unavailable"
+          }
+        }
+      },
+      "analysis": {
+        "disabled_reasons": [],
+        "technical": "前日收1.638，跌破MA5/MA10，MA20=1.661在上方；日线背景range，收盘位于区间下沿（close_location=0），下跌量能大于上涨量能；周线供给、三低形态，仅允许short。反T参考卖区1.669-1.675、回补参考1.63-1.636，硬止损1.685。",
+        "rationale": "周线供给且日线处区间下沿，盘前只保留SHORT_REBOUND：反弹至1.669-1.675无法收复结构、需求偏弱时反T卖出，回补参考1.63-1.636；若盘中放量收复1.685则失效不交易。",
+        "mode": "short"
+      },
+      "snapshot": {
+        "at": "2026-11-13T14:14:51.561675+08:00",
+        "status": "gap_invalidated",
+        "underlying_status": null,
+        "price": 1.639,
+        "score": -60,
+        "entry_rejection": "开盘1.656／前收1.638，跳空1.10%超过1.00%；旧计划失效，进入自动重规划等待",
+        "entry_checks": null,
+        "portfolio_risk": {
+          "account_revision": 1,
+          "allowed": true,
+          "allowed_sides": [
+            "short"
+          ],
+          "budgets": {
+            "daily_t_risk_budget": "380.00000",
+            "floor": "60800.000",
+            "nav": "68858.620",
+            "remaining_loss_budget": "8058.620"
+          },
+          "cash": "30000.00",
+          "holding_quantity": 6000,
+          "projected_fills": 0,
+          "reason": "实时资金、底仓及新增压力损失校验通过",
+          "risk_budget": {
+            "asset_share": "95.00000",
+            "candidate_cap": "95.00000",
+            "daily_available": "380.00000",
+            "issues": [],
+            "nav_available": "8058.620",
+            "open_full_stress": "0",
+            "open_positions": [],
+            "open_remaining_stress": "0",
+            "realized_losses_today": "0",
+            "short_cash_reserved": "0",
+            "sides": {
+              "long": {
+                "cash_required": "1641.200",
+                "checks": {
+                  "asset_budget": true,
+                  "book_valid": true,
+                  "cash": true,
+                  "configured": false,
+                  "daily_budget": true,
+                  "holding": true,
+                  "nav_floor": true,
+                  "reservations_valid": true
+                },
+                "failed_checks": [
+                  "configured"
+                ],
+                "passed": false,
+                "stress_loss": "22.400"
+              },
+              "short": {
+                "cash_required": "1686.200",
+                "checks": {
+                  "asset_budget": true,
+                  "book_valid": true,
+                  "cash": true,
+                  "configured": true,
+                  "daily_budget": true,
+                  "holding": true,
+                  "nav_floor": true,
+                  "reservations_valid": true
+                },
+                "failed_checks": [],
+                "passed": true,
+                "stress_loss": "48.400"
+              }
+            },
+            "version": "live-reservation-v1"
+          }
+        },
+        "entry_setup": null,
+        "gap_check": {
+          "basis": "opening",
+          "limit": "0.01",
+          "opening": 1.656,
+          "opening_gap_fraction": "0.010989010989010989010989011",
+          "passed": false,
+          "previous": 1.638,
+          "reason": "开盘1.656／前收1.638，跳空1.10%超过1.00%；旧计划失效，进入自动重规划等待",
+          "status": "gap_invalidated"
+        },
+        "reference_availability": {
+          "excluded_roles": [],
+          "policy": "strict-v1",
+          "threshold": 60,
+          "weight_handling": "excluded_contribution_zero_no_renormalization"
+        }
+      },
+      "replan": {
+        "status": "waiting",
+        "message": "当日已观察支撑压力无法满足原费用和1.2收益风险比门槛，继续观望",
+        "attempts": 0,
+        "finished_at": "2026-11-13T13:50:22.750823+08:00"
+      }
+    },
+    {
+      "symbol": "sh513290",
+      "config": {
+        "entry_enabled": true,
+        "trade_quantity": 400,
+        "allowed_entry_sides": [
+          "long",
+          "short"
+        ],
+        "buy_zone": [
+          1.782,
+          1.79
+        ],
+        "sell_zone": [
+          1.972,
+          1.98
+        ],
+        "sell_floor": 1.964,
+        "stop_loss": 1.77,
+        "take_profit": 1.972,
+        "reverse_stop": 1.992,
+        "weekly_direction": {
+          "allowed_entry_sides": [
+            "long",
+            "short"
+          ],
+          "as_of": "2026-11-06",
+          "background": "range",
+          "cross_source_verified": true,
+          "quality": "ready",
+          "source_cutoff": "2026-11-12"
+        },
+        "reference_validation": {
+          "biomed": {
+            "configured_sign": 1,
+            "cutoff": "2026-11-12",
+            "note": "腾讯/新浪按共同交易日收盘收益分别估计Pearson相关；日收益相关不证明日内择时优势，反向配置仍是待验证假设",
+            "sources": {
+              "reference": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh512290,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sh512290&scale=240&ma=no&datalen=90"
+                }
+              ],
+              "target": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh513290,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sh513290&scale=240&ma=no&datalen=90"
+                }
+              ]
+            },
+            "windows": {
+              "20": {
+                "correlation": 0.2591963641969835,
+                "samples": 20,
+                "secondary_correlation": 0.2591963641969835,
+                "secondary_samples": 20,
+                "sources_agree": true,
+                "supports_configured_sign": true
+              },
+              "60": {
+                "correlation": 0.4652804047702156,
+                "samples": 60,
+                "secondary_correlation": 0.4652804047702156,
+                "secondary_samples": 60,
+                "sources_agree": true,
+                "supports_configured_sign": true
+              }
+            }
+          },
+          "nasdaq": {
+            "note": "暂无足够双源历史数据，不能声称已验证相关性",
+            "status": "unavailable"
+          }
+        }
+      },
+      "analysis": {
+        "disabled_reasons": [],
+        "technical": "前日收1.97，涨2.13%，站上MA5/MA10/MA20，close_location=0.87、三高形态，日线需求背景；周线为区间、双向允许。支撑1.782、阻力1.938。正T参考回踩1.939-1.947、目标1.987；反T参考反弹受阻于1.978附近。",
+        "rationale": "周线区间双向，日线需求强但已接近阻力1.938-1.978，盘前保留双向：回踩1.939-1.947获支撑且缩量则正T；反弹至阻力无法突破且需求转弱则反T。均需盘中闭合确认。",
+        "mode": "both"
+      },
+      "snapshot": {
+        "at": "2026-11-13T14:14:51.902785+08:00",
+        "status": "gap_invalidated",
+        "underlying_status": null,
+        "price": 1.964,
+        "score": -20,
+        "entry_rejection": "开盘1.946／前收1.97，跳空-1.22%超过1.00%；旧计划失效，进入自动重规划等待",
+        "entry_checks": null,
+        "portfolio_risk": {
+          "account_revision": 1,
+          "allowed": true,
+          "allowed_sides": [
+            "long",
+            "short"
+          ],
+          "budgets": {
+            "daily_t_risk_budget": "380.00000",
+            "floor": "60800.000",
+            "nav": "68858.620",
+            "remaining_loss_budget": "8058.620"
+          },
+          "cash": "30000.00",
+          "holding_quantity": 1900,
+          "projected_fills": 0,
+          "reason": "实时资金、底仓及新增压力损失校验通过",
+          "risk_budget": {
+            "asset_share": "95.00000",
+            "candidate_cap": "95.00000",
+            "daily_available": "380.00000",
+            "issues": [],
+            "nav_available": "8058.620",
+            "open_full_stress": "0",
+            "open_positions": [],
+            "open_remaining_stress": "0",
+            "realized_losses_today": "0",
+            "short_cash_reserved": "0",
+            "sides": {
+              "long": {
+                "cash_required": "786.600",
+                "checks": {
+                  "asset_budget": true,
+                  "book_valid": true,
+                  "cash": true,
+                  "configured": true,
+                  "daily_budget": true,
+                  "holding": true,
+                  "nav_floor": true,
+                  "reservations_valid": true
+                },
+                "failed_checks": [],
+                "passed": true,
+                "stress_loss": "79.200"
+              },
+              "short": {
+                "cash_required": "797.400",
+                "checks": {
+                  "asset_budget": true,
+                  "book_valid": true,
+                  "cash": true,
+                  "configured": true,
+                  "daily_budget": true,
+                  "holding": true,
+                  "nav_floor": true,
+                  "reservations_valid": true
+                },
+                "failed_checks": [],
+                "passed": true,
+                "stress_loss": "12.400"
+              }
+            },
+            "version": "live-reservation-v1"
+          }
+        },
+        "entry_setup": null,
+        "gap_check": {
+          "basis": "opening",
+          "limit": "0.01",
+          "opening": 1.946,
+          "opening_gap_fraction": "-0.0121827411167512690355329949",
+          "passed": false,
+          "previous": 1.97,
+          "reason": "开盘1.946／前收1.97，跳空-1.22%超过1.00%；旧计划失效，进入自动重规划等待",
+          "status": "gap_invalidated"
+        },
+        "reference_availability": {
+          "excluded_roles": [],
+          "policy": "strict-v1",
+          "threshold": 60,
+          "weight_handling": "excluded_contribution_zero_no_renormalization"
+        }
+      },
+      "replan": {
+        "status": "waiting",
+        "message": "双源闭合OHLC分歧超过0.2%",
+        "attempts": 0,
+        "finished_at": "2026-11-13T13:55:22.859210+08:00"
+      }
+    },
+    {
+      "symbol": "sh512880",
+      "config": {
+        "entry_enabled": false,
+        "trade_quantity": 100,
+        "allowed_entry_sides": [],
+        "buy_zone": [
+          0.981,
+          0.984
+        ],
+        "sell_zone": [
+          1,
+          1.003
+        ],
+        "sell_floor": 0.997,
+        "stop_loss": 0.976,
+        "take_profit": 1,
+        "reverse_stop": 1.008,
+        "weekly_direction": {
+          "allowed_entry_sides": [
+            "short"
+          ],
+          "as_of": "2026-11-06",
+          "background": "supply",
+          "cross_source_verified": true,
+          "quality": "ready",
+          "source_cutoff": "2026-11-12"
+        },
+        "reference_validation": {
+          "banks": {
+            "configured_sign": -1,
+            "cutoff": "2026-11-12",
+            "note": "腾讯/新浪按共同交易日收盘收益分别估计Pearson相关；日收益相关不证明日内择时优势，反向配置仍是待验证假设",
+            "sources": {
+              "reference": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sz399986,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sz399986&scale=240&ma=no&datalen=90"
+                }
+              ],
+              "target": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh512880,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sh512880&scale=240&ma=no&datalen=90"
+                }
+              ]
+            },
+            "windows": {
+              "20": {
+                "correlation": -0.33954460153362365,
+                "samples": 20,
+                "secondary_correlation": -0.33954472079439524,
+                "secondary_samples": 20,
+                "sources_agree": true,
+                "supports_configured_sign": true
+              },
+              "60": {
+                "correlation": -0.1077470608668625,
+                "samples": 60,
+                "secondary_correlation": -0.10774077300062737,
+                "secondary_samples": 60,
+                "sources_agree": true,
+                "supports_configured_sign": true
+              }
+            }
+          },
+          "securities": {
+            "configured_sign": 1,
+            "cutoff": "2026-11-12",
+            "note": "腾讯/新浪按共同交易日收盘收益分别估计Pearson相关；日收益相关不证明日内择时优势，反向配置仍是待验证假设",
+            "sources": {
+              "reference": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sz399975,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sz399975&scale=240&ma=no&datalen=90"
+                }
+              ],
+              "target": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh512880,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sh512880&scale=240&ma=no&datalen=90"
+                }
+              ]
+            },
+            "windows": {
+              "20": {
+                "correlation": 0.995948372027653,
+                "samples": 20,
+                "secondary_correlation": 0.9959457856868378,
+                "secondary_samples": 20,
+                "sources_agree": true,
+                "supports_configured_sign": true
+              },
+              "60": {
+                "correlation": 0.9947755285465781,
+                "samples": 60,
+                "secondary_correlation": 0.9947712276120853,
+                "secondary_samples": 60,
+                "sources_agree": true,
+                "supports_configured_sign": true
+              }
+            }
+          },
+          "technology": {
+            "configured_sign": -1,
+            "cutoff": "2026-11-12",
+            "note": "腾讯/新浪按共同交易日收盘收益分别估计Pearson相关；日收益相关不证明日内择时优势，反向配置仍是待验证假设",
+            "sources": {
+              "reference": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000688,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sh000688&scale=240&ma=no&datalen=90"
+                }
+              ],
+              "target": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh512880,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sh512880&scale=240&ma=no&datalen=90"
+                }
+              ]
+            },
+            "windows": {
+              "20": {
+                "correlation": 0.3856004287148482,
+                "samples": 20,
+                "secondary_correlation": 0.38560005489645394,
+                "secondary_samples": 20,
+                "sources_agree": true,
+                "supports_configured_sign": false
+              },
+              "60": {
+                "correlation": 0.3964824986550686,
+                "samples": 60,
+                "secondary_correlation": 0.39647901722308915,
+                "secondary_samples": 60,
+                "sources_agree": true,
+                "supports_configured_sign": false
+              }
+            }
+          }
+        }
+      },
+      "analysis": {
+        "disabled_reasons": [
+          "净收益风险比未达到1.2",
+          "模型建议观望"
+        ],
+        "technical": "前日收0.986，跌破MA5/MA10/MA20，close_location=0.08、三低形态，日线供给；周线供给、三高后转弱，仅允许short。支撑0.991、阻力1.016。候选cap均为0，资金与风控未放行。",
+        "rationale": "所选候选未通过程序约束：净收益风险比未达到1.2。这是程序逐项核验的结果，所选候选不可执行。",
+        "mode": "observe"
+      },
+      "snapshot": {
+        "at": "2026-11-13T14:14:52.375511+08:00",
+        "status": "analysis_observe",
+        "underlying_status": "analysis_observe",
+        "price": 0.983,
+        "score": 60,
+        "entry_rejection": null,
+        "entry_checks": null,
+        "portfolio_risk": {
+          "allowed": false,
+          "allowed_sides": [],
+          "budgets": {
+            "daily_t_risk_budget": "380.00000",
+            "floor": "60800.000",
+            "nav": "68858.620",
+            "remaining_loss_budget": "8058.620"
+          },
+          "cash": "30000.00",
+          "category": "analysis_observe",
+          "reason": "盘前计划为观望，不新增T仓；这不是现金不足或净值越线"
+        },
+        "entry_setup": null,
+        "gap_check": {
+          "basis": "opening",
+          "limit": "0.01",
+          "opening": 0.986,
+          "opening_gap_fraction": "0",
+          "passed": true,
+          "previous": 0.986,
+          "reason": "原开盘价格基准有效",
+          "status": "ready"
+        },
+        "reference_availability": {
+          "excluded_roles": [],
+          "policy": "strict-v1",
+          "threshold": 60,
+          "weight_handling": "excluded_contribution_zero_no_renormalization"
+        }
+      },
+      "replan": {
+        "status": null,
+        "message": null,
+        "attempts": null,
+        "finished_at": null
+      }
+    },
+    {
+      "symbol": "sh513310",
+      "config": {
+        "entry_enabled": true,
+        "trade_quantity": 900,
+        "allowed_entry_sides": [
+          "short"
+        ],
+        "buy_zone": [
+          3.5,
+          3.515
+        ],
+        "sell_zone": [
+          3.869,
+          3.884
+        ],
+        "sell_floor": 3.854,
+        "stop_loss": 3.478,
+        "take_profit": 3.687,
+        "reverse_stop": 3.906,
+        "weekly_direction": {
+          "allowed_entry_sides": [
+            "short"
+          ],
+          "as_of": "2026-11-06",
+          "background": "supply",
+          "cross_source_verified": true,
+          "quality": "ready",
+          "source_cutoff": "2026-11-12"
+        },
+        "reference_validation": {
+          "banks": {
+            "configured_sign": -1,
+            "cutoff": "2026-11-12",
+            "note": "腾讯/新浪按共同交易日收盘收益分别估计Pearson相关；日收益相关不证明日内择时优势，反向配置仍是待验证假设",
+            "sources": {
+              "reference": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sz399986,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sz399986&scale=240&ma=no&datalen=90"
+                }
+              ],
+              "target": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh513310,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sh513310&scale=240&ma=no&datalen=90"
+                }
+              ]
+            },
+            "windows": {
+              "20": {
+                "correlation": -0.468306750483389,
+                "samples": 20,
+                "secondary_correlation": -0.4683197960142109,
+                "secondary_samples": 20,
+                "sources_agree": true,
+                "supports_configured_sign": true
+              },
+              "60": {
+                "correlation": -0.41479156517958643,
+                "samples": 60,
+                "secondary_correlation": -0.4147957297617733,
+                "secondary_samples": 60,
+                "sources_agree": true,
+                "supports_configured_sign": true
+              }
+            }
+          },
+          "chinext": {
+            "configured_sign": 1,
+            "cutoff": "2026-11-12",
+            "note": "腾讯/新浪按共同交易日收盘收益分别估计Pearson相关；日收益相关不证明日内择时优势，反向配置仍是待验证假设",
+            "sources": {
+              "reference": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sz399006,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sz399006&scale=240&ma=no&datalen=90"
+                }
+              ],
+              "target": [
+                {
+                  "date": "2026-11-12",
+                  "provider": "tencent",
+                  "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh513310,day,,,90,"
+                },
+                {
+                  "date": "2026-11-12",
+                  "provider": "sina",
+                  "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_data=/CN_MarketDataService.getKLineData?symbol=sh513310&scale=240&ma=no&datalen=90"
+                }
+              ]
+            },
+            "windows": {
+              "20": {
+                "correlation": 0.8196276106717426,
+                "samples": 20,
+                "secondary_correlation": 0.8196239514063525,
+                "secondary_samples": 20,
+                "sources_agree": true,
+                "supports_configured_sign": true
+              },
+              "60": {
+                "correlation": 0.8465069167112452,
+                "samples": 60,
+                "secondary_correlation": 0.8465040889648812,
+                "secondary_samples": 60,
+                "sources_agree": true,
+                "supports_configured_sign": true
+              }
+            }
+          },
+          "hynix": {
+            "note": "暂无足够双源历史数据，不能声称已验证相关性",
+            "status": "unavailable"
+          },
+          "samsung": {
+            "note": "暂无足够双源历史数据，不能声称已验证相关性",
+            "status": "unavailable"
+          }
+        }
+      },
+      "analysis": {
+        "disabled_reasons": [],
+        "technical": "前日收3.685，微跌，MA5=3.60在下方、MA10/MA20在上方；日线range，close_location=0.014、放量（量比1.81）但收盘极低，上影长；周线供给、外扩周、大幅下跌，仅允许short。支撑3.5、阻力3.751。反T参考反弹至3.752-3.767受阻、回补参考3.5-3.515，硬止损3.906。",
+        "rationale": "周线供给且日线放量长上影收于低位，盘前只保留SHORT_REBOUND：反弹至3.752-3.767无法收复、需求偏弱时反T卖出，回补参考3.5-3.515；若放量收复3.906则失效。",
+        "mode": "short"
+      },
+      "snapshot": {
+        "at": "2026-11-13T14:14:52.804896+08:00",
+        "status": "portfolio_blocked",
+        "underlying_status": "gap_invalidated",
+        "price": 3.647,
+        "score": 40,
+        "entry_rejection": "开盘3.781／前收3.685，跳空2.61%超过1.00%；旧计划失效，进入自动重规划等待",
+        "entry_checks": null,
+        "portfolio_risk": {
+          "account_revision": 1,
+          "allowed": false,
+          "allowed_sides": [],
+          "budgets": {
+            "daily_t_risk_budget": "380.00000",
+            "floor": "60800.000",
+            "nav": "68858.620",
+            "remaining_loss_budget": "8058.620"
+          },
+          "cash": "30000.00",
+          "holding_quantity": 3900,
+          "projected_fills": 0,
+          "reason": "实时组合风控未通过：正T:计划方向,标的风险额度、反T:标的风险额度",
+          "risk_budget": {
+            "asset_share": "95.00000",
+            "candidate_cap": "95.00000",
+            "daily_available": "380.00000",
+            "issues": [],
+            "nav_available": "8058.620",
+            "open_full_stress": "0",
+            "open_positions": [],
+            "open_remaining_stress": "0",
+            "realized_losses_today": "0",
+            "short_cash_reserved": "0",
+            "sides": {
+              "long": {
+                "cash_required": "3284.300",
+                "checks": {
+                  "asset_budget": false,
+                  "book_valid": true,
+                  "cash": true,
+                  "configured": false,
+                  "daily_budget": true,
+                  "holding": true,
+                  "nav_floor": true,
+                  "reservations_valid": true
+                },
+                "failed_checks": [
+                  "configured",
+                  "asset_budget"
+                ],
+                "passed": false,
+                "stress_loss": "155.200"
+              },
+              "short": {
+                "cash_required": "3516.500",
+                "checks": {
+                  "asset_budget": false,
+                  "book_valid": true,
+                  "cash": true,
+                  "configured": true,
+                  "daily_budget": true,
+                  "holding": true,
+                  "nav_floor": true,
+                  "reservations_valid": true
+                },
+                "failed_checks": [
+                  "asset_budget"
+                ],
+                "passed": false,
+                "stress_loss": "235.300"
+              }
+            },
+            "version": "live-reservation-v1"
+          }
+        },
+        "entry_setup": null,
+        "gap_check": {
+          "basis": "opening",
+          "limit": "0.01",
+          "opening": 3.781,
+          "opening_gap_fraction": "0.026051560379918588873812754",
+          "passed": false,
+          "previous": 3.685,
+          "reason": "开盘3.781／前收3.685，跳空2.61%超过1.00%；旧计划失效，进入自动重规划等待",
+          "status": "gap_invalidated"
+        },
+        "reference_availability": {
+          "excluded_roles": [],
+          "policy": "korea-advisory-v1",
+          "threshold": 60,
+          "weight_handling": "excluded_contribution_zero_no_renormalization"
+        }
+      },
+      "replan": {
+        "status": "waiting",
+        "message": "双源闭合OHLC分歧超过0.2%",
+        "attempts": 0,
+        "finished_at": "2026-11-13T14:00:22.749073+08:00"
+      }
+    }
+  ],
+  "limitations": [
+    "盘中截至采样时点，非完整收盘复盘",
+    "轮询样本有重叠，不是独立机会数",
+    "诊断重放只临时越过计划观望和跳空，未改生产配置，不计算盈利或胜率"
+  ],
+  "historical_reviews": [
+    {
+      "date": "2026-11-12",
+      "assets": [
+        {
+          "symbol": "sz159941",
+          "actual": null,
+          "simulated": null,
+          "samples": 455
+        },
+        {
+          "symbol": "sh513290",
+          "actual": null,
+          "simulated": null,
+          "samples": 455
+        },
+        {
+          "symbol": "sh512880",
+          "actual": null,
+          "simulated": null,
+          "samples": 455
+        },
+        {
+          "symbol": "sh513310",
+          "actual": null,
+          "simulated": null,
+          "samples": 455
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "scope": "synthetic_local_reproductions_not_actual_account",
+  "production_release": "20261113-gap-replan-v1c",
+  "results": [
+    {
+      "narrow_support_vs_confirmation": {
+        "price": 3.674,
+        "zone": [
+          3.66,
+          3.667
+        ],
+        "closed_pattern": true,
+        "price_zone": false,
+        "own_volume": true,
+        "events": []
+      }
+    },
+    {
+      "quote_below_closed_breakout": {
+        "latest_price": 3.668,
+        "closed_W_neckline": 3.672,
+        "events": [
+          "BUY_T"
+        ]
+      }
+    },
+    {
+      "live_risk_budget_gap": {
+        "remaining_loss_budget": "2.000",
+        "daily_t_risk_budget": "0.10000",
+        "new_trade_stress_loss": "15.900",
+        "cost_ratio_passed": true,
+        "portfolio_allowed": true,
+        "entry_ready": true,
+        "events": [
+          "BUY_T"
+        ]
+      }
+    },
+    {
+      "profitable_short_without_buyback": {
+        "price": 3.67,
+        "entry": 3.71,
+        "score": -100,
+        "inside_buy_zone": true,
+        "W_confirmed": true,
+        "events": []
+      }
+    }
+  ]
+}

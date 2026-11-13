@@ -1,0 +1,302 @@
+{
+  "evaluated_at": "2026-11-12",
+  "scope": "local code, synthetic behavioral probes; not historical profit tests",
+  "fixture": "tests/test_intraday_t_monitor.py:MonitorTests",
+  "overrides": {
+    "now": "2026-11-12T10:30:20+08:00",
+    "execution_quality_gate": true,
+    "signal_engine_policy": "common-closed-v1",
+    "take_profit": 3.72,
+    "bid": 3.673,
+    "ask": 3.674
+  },
+  "source_sha256": {
+    "tools/intraday_t_monitor.py": "9b6f685c483e9c0167c2c164b13e27ddc72dac5a5a778bbf854061f9d6532c88",
+    "tools/daily_plan_generator.py": "643958b716dfdc2d3b4964ac3db7eaf9962eaadd343cb731bf0937d98375e141",
+    "tools/signal_chart_review.py": "c00af799edafb5056373e01cfd41c819e08299f34f09838dded69bfe4b3b5408",
+    "tests/test_intraday_t_monitor.py": "ae52c8f87e97f9ff2713a714771ca2091d9429efb94b62a18a53ad2b943acf05"
+  },
+  "results": [
+    {
+      "name": "rising_prefix",
+      "prefix_closes": [
+        3.6,
+        3.607,
+        3.614,
+        3.621,
+        3.628,
+        3.6350000000000002,
+        3.642,
+        3.649,
+        3.656
+      ],
+      "prefix_volume": 100,
+      "last_four": [
+        {
+          "high": 3.665,
+          "low": 3.66,
+          "close": 3.661,
+          "volume": 100
+        },
+        {
+          "high": 3.672,
+          "low": 3.662,
+          "close": 3.67,
+          "volume": 100
+        },
+        {
+          "high": 3.67,
+          "low": 3.663,
+          "close": 3.666,
+          "volume": 50
+        },
+        {
+          "high": 3.675,
+          "low": 3.665,
+          "close": 3.674,
+          "volume": 100
+        }
+      ],
+      "score": 100,
+      "events": [
+        "BUY_T"
+      ]
+    },
+    {
+      "name": "falling_prefix",
+      "prefix_closes": [
+        3.82,
+        3.8024999999999998,
+        3.7849999999999997,
+        3.7674999999999996,
+        3.75,
+        3.7325,
+        3.715,
+        3.6975,
+        3.6799999999999997
+      ],
+      "prefix_volume": 300,
+      "last_four": [
+        {
+          "high": 3.665,
+          "low": 3.66,
+          "close": 3.661,
+          "volume": 100
+        },
+        {
+          "high": 3.672,
+          "low": 3.662,
+          "close": 3.67,
+          "volume": 100
+        },
+        {
+          "high": 3.67,
+          "low": 3.663,
+          "close": 3.666,
+          "volume": 50
+        },
+        {
+          "high": 3.675,
+          "low": 3.665,
+          "close": 3.674,
+          "volume": 100
+        }
+      ],
+      "score": 100,
+      "events": [
+        "BUY_T"
+      ]
+    },
+    {
+      "name": "thin_breakout",
+      "last_volume": 1,
+      "pattern": true,
+      "events": [
+        "BUY_T"
+      ]
+    },
+    {
+      "name": "large_breakout",
+      "last_volume": 100000,
+      "pattern": true,
+      "events": [
+        "BUY_T"
+      ]
+    },
+    {
+      "name": "near_equal_peaks",
+      "bars": [
+        {
+          "high": 3.7,
+          "low": 3.6950000000000003,
+          "close": 3.6980000000000004,
+          "volume": 100
+        },
+        {
+          "high": 3.71,
+          "low": 3.705,
+          "close": 3.708,
+          "volume": 100
+        },
+        {
+          "high": 3.72,
+          "low": 3.7150000000000003,
+          "close": 3.7180000000000004,
+          "volume": 100
+        },
+        {
+          "high": 3.8,
+          "low": 3.795,
+          "close": 3.798,
+          "volume": 300
+        },
+        {
+          "high": 3.77,
+          "low": 3.765,
+          "close": 3.7680000000000002,
+          "volume": 100
+        },
+        {
+          "high": 3.74,
+          "low": 3.7350000000000003,
+          "close": 3.7380000000000004,
+          "volume": 80
+        },
+        {
+          "high": 3.73,
+          "low": 3.725,
+          "close": 3.728,
+          "volume": 80
+        },
+        {
+          "high": 3.799,
+          "low": 3.794,
+          "close": 3.797,
+          "volume": 100
+        },
+        {
+          "high": 3.75,
+          "low": 3.745,
+          "close": 3.748,
+          "volume": 90
+        },
+        {
+          "high": 3.72,
+          "low": 3.7150000000000003,
+          "close": 3.7180000000000004,
+          "volume": 100
+        },
+        {
+          "high": 3.7,
+          "low": 3.6950000000000003,
+          "close": 3.6980000000000004,
+          "volume": 110
+        },
+        {
+          "high": 3.68,
+          "low": 3.6750000000000003,
+          "close": 3.6780000000000004,
+          "volume": 120
+        }
+      ],
+      "pattern": true
+    },
+    {
+      "name": "lower_rebound_peak",
+      "bars": [
+        {
+          "high": 3.7,
+          "low": 3.6950000000000003,
+          "close": 3.6980000000000004,
+          "volume": 100
+        },
+        {
+          "high": 3.71,
+          "low": 3.705,
+          "close": 3.708,
+          "volume": 100
+        },
+        {
+          "high": 3.72,
+          "low": 3.7150000000000003,
+          "close": 3.7180000000000004,
+          "volume": 100
+        },
+        {
+          "high": 3.8,
+          "low": 3.795,
+          "close": 3.798,
+          "volume": 300
+        },
+        {
+          "high": 3.77,
+          "low": 3.765,
+          "close": 3.7680000000000002,
+          "volume": 100
+        },
+        {
+          "high": 3.74,
+          "low": 3.7350000000000003,
+          "close": 3.7380000000000004,
+          "volume": 80
+        },
+        {
+          "high": 3.73,
+          "low": 3.725,
+          "close": 3.728,
+          "volume": 80
+        },
+        {
+          "high": 3.76,
+          "low": 3.755,
+          "close": 3.758,
+          "volume": 100
+        },
+        {
+          "high": 3.75,
+          "low": 3.745,
+          "close": 3.748,
+          "volume": 90
+        },
+        {
+          "high": 3.72,
+          "low": 3.7150000000000003,
+          "close": 3.7180000000000004,
+          "volume": 100
+        },
+        {
+          "high": 3.7,
+          "low": 3.6950000000000003,
+          "close": 3.6980000000000004,
+          "volume": 110
+        },
+        {
+          "high": 3.68,
+          "low": 3.6750000000000003,
+          "close": 3.6780000000000004,
+          "volume": 120
+        }
+      ],
+      "pattern": false
+    },
+    {
+      "name": "anchor_broken_references_positive",
+      "position": {
+        "side": "long",
+        "quantity": 500,
+        "entry": 3.674,
+        "anchor_low": 3.663
+      },
+      "price": 3.66,
+      "static_stop": 3.645,
+      "score": 100,
+      "events": [],
+      "note": "Synthetic live-price breach only; this does not assert a volume-confirmed structural failure."
+    }
+  ],
+  "regression": {
+    "command": "PYTHONPATH=tools:tests python3 -m unittest test_intraday_t_monitor test_signal_quality test_signal_alignment test_signal_chart_review",
+    "tests": 70,
+    "result": "passed"
+  }
+}

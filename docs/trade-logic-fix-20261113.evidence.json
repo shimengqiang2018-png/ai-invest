@@ -1,0 +1,15 @@
+{
+  "recorded_at": "2026-11-13T13:14:45.859667+08:00",
+  "release": "/opt/ai-invest-intraday/releases/20261113-trade-logic-v1",
+  "effective_at": "2026-11-13T13:12:36.169319+08:00",
+  "local_tests": 266,
+  "server_tests": 266,
+  "regression_tests_added": 17,
+  "database_integrity": "ok",
+  "public_javascript_hash_matches": true,
+  "post_switch_fatal_errors": 0,
+  "wecom_errcode": 0,
+  "fills_preserved": true,
+  "prices_quantities_permissions_preserved": true,
+  "strategy_profitability_validated": false
+}

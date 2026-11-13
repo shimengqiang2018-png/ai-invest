@@ -1,0 +1,1383 @@
+{
+  "cutoff": "2026-11-13 close Asia/Shanghai",
+  "research_reference": "frozen_513310_opening_range_breakout_both_prior_close_vs_MA20",
+  "inputs": {
+    "sina": {
+      "path": "data/intraday-profit-research-20261113/sh513310.m5.sina.json",
+      "sha256": "5a43e94883e9582f841edbf1dd761c1dd1d0ec6e8704e478a71c4142d959017e",
+      "reported_volume_unit": "shares_as_reported"
+    },
+    "eastmoney": {
+      "path": "data/intraday-profit-research-20261113/sh513310.m5.eastmoney.json",
+      "sha256": "022b2e276e244dc4ced2165819381bfd42cd389dbed25773885215ec36ce2e6d",
+      "reported_volume_unit": "lots_as_reported"
+    },
+    "tencent": {
+      "path": "data/intraday-profit-research-20261113/sh513310.m5.tencent.json",
+      "sha256": "0efef9511a44de879a486cd7a671f71699e8dce96a13bbcf008b56d1f351cb5c",
+      "reported_volume_unit": "lots_as_reported"
+    }
+  },
+  "unit_validation": {
+    "sina": {
+      "rows_with_amount": 1970,
+      "assumed_share_multiplier": "1",
+      "amount_implied_vwap_inside_ohlc": 1970,
+      "wrong_unit_inside_ohlc": 0,
+      "price_tolerance": "0.00001"
+    },
+    "eastmoney": {
+      "rows_with_amount": 1500,
+      "assumed_share_multiplier": "100",
+      "amount_implied_vwap_inside_ohlc": 1500,
+      "wrong_unit_inside_ohlc": 0,
+      "price_tolerance": "0.00001"
+    }
+  },
+  "tencent_indirect_validation": {
+    "sina": {
+      "overlap_bars": 1970,
+      "normalized_volume_ratio_median": "0.9998991660690354856418542375",
+      "within_10pct": 1969,
+      "denominator": "tencent_reported_volume_times_100"
+    },
+    "eastmoney": {
+      "overlap_bars": 1500,
+      "normalized_volume_ratio_median": "1",
+      "within_10pct": 1500,
+      "denominator": "tencent_reported_volume_times_100"
+    }
+  },
+  "entry_bar_count": 22,
+  "entry_five_minute_shares": {
+    "minimum": "20377100.0",
+    "median": "45526812.00",
+    "maximum": "140584900.0"
+  },
+  "participation": {
+    "500": {
+      "min_percent": "0.0003556569731173120299548529038",
+      "median_percent": "0.001098397214202952762732950593",
+      "max_percent": "0.002453734829784414857855141311"
+    },
+    "1000": {
+      "min_percent": "0.0007113139462346240599097058077",
+      "median_percent": "0.002196794428405905525465901185",
+      "max_percent": "0.004907469659568829715710282621"
+    },
+    "2000": {
+      "min_percent": "0.001422627892469248119819411615",
+      "median_percent": "0.004393588856811811050931802370",
+      "max_percent": "0.009814939319137659431420565242"
+    }
+  },
+  "records": [
+    {
+      "day": "2026-07-20",
+      "entry_bar_end": "2026-07-20T10:40:00+08:00",
+      "historical_five_minute_shares": "109637460.0",
+      "participation_percent": {
+        "500": "0.0004560485075082914179150082463",
+        "1000": "0.0009120970150165828358300164925",
+        "2000": "0.001824194030033165671660032985"
+      }
+    },
+    {
+      "day": "2026-07-23",
+      "entry_bar_end": "2026-07-23T10:25:00+08:00",
+      "historical_five_minute_shares": "87504282.00",
+      "participation_percent": {
+        "500": "0.0005714006087153540669015488865",
+        "1000": "0.001142801217430708133803097773",
+        "2000": "0.002285602434861416267606195546"
+      }
+    },
+    {
+      "day": "2026-09-03",
+      "entry_bar_end": "2026-09-03T13:15:00+08:00",
+      "historical_five_minute_shares": "54689431.00",
+      "participation_percent": {
+        "500": "0.0009142534322582365137424816140",
+        "1000": "0.001828506864516473027484963228",
+        "2000": "0.003657013729032946054969926456"
+      }
+    },
+    {
+      "day": "2026-09-04",
+      "entry_bar_end": "2026-09-04T10:45:00+08:00",
+      "historical_five_minute_shares": "20684900.0",
+      "participation_percent": {
+        "500": "0.002417222224908024694342249660",
+        "1000": "0.004834444449816049388684499321",
+        "2000": "0.009668888899632098777368998642"
+      }
+    },
+    {
+      "day": "2026-09-08",
+      "entry_bar_end": "2026-09-08T10:30:00+08:00",
+      "historical_five_minute_shares": "140584900.0",
+      "participation_percent": {
+        "500": "0.0003556569731173120299548529038",
+        "1000": "0.0007113139462346240599097058077",
+        "2000": "0.001422627892469248119819411615"
+      }
+    },
+    {
+      "day": "2026-09-10",
+      "entry_bar_end": "2026-09-10T10:45:00+08:00",
+      "historical_five_minute_shares": "90827448.00",
+      "participation_percent": {
+        "500": "0.0005504943835920612896665334030",
+        "1000": "0.001100988767184122579333066806",
+        "2000": "0.002201977534368245158666133612"
+      }
+    },
+    {
+      "day": "2026-09-15",
+      "entry_bar_end": "2026-09-15T13:20:00+08:00",
+      "historical_five_minute_shares": "41624788.00",
+      "participation_percent": {
+        "500": "0.001201207319061901288241996572",
+        "1000": "0.002402414638123802576483993144",
+        "2000": "0.004804829276247605152967986287"
+      }
+    },
+    {
+      "day": "2026-09-29",
+      "entry_bar_end": "2026-09-29T10:10:00+08:00",
+      "historical_five_minute_shares": "38328258.00",
+      "participation_percent": {
+        "500": "0.001304520544607062496813708570",
+        "1000": "0.002609041089214124993627417140",
+        "2000": "0.005218082178428249987254834279"
+      }
+    },
+    {
+      "day": "2026-09-30",
+      "entry_bar_end": "2026-09-30T10:20:00+08:00",
+      "historical_five_minute_shares": "38040449.00",
+      "participation_percent": {
+        "500": "0.001314390374309199136950249983",
+        "1000": "0.002628780748618398273900499965",
+        "2000": "0.005257561497236796547800999930"
+      }
+    },
+    {
+      "day": "2026-10-08",
+      "entry_bar_end": "2026-10-08T10:45:00+08:00",
+      "historical_five_minute_shares": "20377100.0",
+      "participation_percent": {
+        "500": "0.002453734829784414857855141311",
+        "1000": "0.004907469659568829715710282621",
+        "2000": "0.009814939319137659431420565242"
+      }
+    },
+    {
+      "day": "2026-10-09",
+      "entry_bar_end": "2026-10-09T10:10:00+08:00",
+      "historical_five_minute_shares": "46046800.0",
+      "participation_percent": {
+        "500": "0.001085851785574676198997541632",
+        "1000": "0.002171703571149352397995083263",
+        "2000": "0.004343407142298704795990166526"
+      }
+    },
+    {
+      "day": "2026-10-12",
+      "entry_bar_end": "2026-10-12T13:50:00+08:00",
+      "historical_five_minute_shares": "33551300.0",
+      "participation_percent": {
+        "500": "0.001490255221109167155967130931",
+        "1000": "0.002980510442218334311934261862",
+        "2000": "0.005961020884436668623868523723"
+      }
+    },
+    {
+      "day": "2026-10-14",
+      "entry_bar_end": "2026-10-14T13:30:00+08:00",
+      "historical_five_minute_shares": "24299100.0",
+      "participation_percent": {
+        "500": "0.002057689379442036947870497261",
+        "1000": "0.004115378758884073895740994522",
+        "2000": "0.008230757517768147791481989045"
+      }
+    },
+    {
+      "day": "2026-10-15",
+      "entry_bar_end": "2026-10-15T13:30:00+08:00",
+      "historical_five_minute_shares": "58049600.0",
+      "participation_percent": {
+        "500": "0.0008613323778286155287891733965",
+        "1000": "0.001722664755657231057578346793",
+        "2000": "0.003445329511314462115156693586"
+      }
+    },
+    {
+      "day": "2026-10-16",
+      "entry_bar_end": "2026-10-16T10:10:00+08:00",
+      "historical_five_minute_shares": "41512178.00",
+      "participation_percent": {
+        "500": "0.001204465831689197324216522679",
+        "1000": "0.002408931663378394648433045358",
+        "2000": "0.004817863326756789296866090717"
+      }
+    },
+    {
+      "day": "2026-10-21",
+      "entry_bar_end": "2026-10-21T13:40:00+08:00",
+      "historical_five_minute_shares": "31448100.0",
+      "participation_percent": {
+        "500": "0.001589921171708306702153707219",
+        "1000": "0.003179842343416613404307414438",
+        "2000": "0.006359684686833226808614828877"
+      }
+    },
+    {
+      "day": "2026-10-22",
+      "entry_bar_end": "2026-10-22T10:10:00+08:00",
+      "historical_five_minute_shares": "45006824.00",
+      "participation_percent": {
+        "500": "0.001110942642831229326468359554",
+        "1000": "0.002221885285662458652936719107",
+        "2000": "0.004443770571324917305873438215"
+      }
+    },
+    {
+      "day": "2026-10-26",
+      "entry_bar_end": "2026-10-26T10:35:00+08:00",
+      "historical_five_minute_shares": "24752100.0",
+      "participation_percent": {
+        "500": "0.002020030623664254750102011546",
+        "1000": "0.004040061247328509500204023093",
+        "2000": "0.008080122494657019000408046186"
+      }
+    },
+    {
+      "day": "2026-10-27",
+      "entry_bar_end": "2026-10-27T10:10:00+08:00",
+      "historical_five_minute_shares": "54385400.0",
+      "participation_percent": {
+        "500": "0.0009193643882365487796357110548",
+        "1000": "0.001838728776473097559271422110",
+        "2000": "0.003677457552946195118542844219"
+      }
+    },
+    {
+      "day": "2026-11-03",
+      "entry_bar_end": "2026-11-03T13:30:00+08:00",
+      "historical_five_minute_shares": "77524300.0",
+      "participation_percent": {
+        "500": "0.0006449590644481794740487821238",
+        "1000": "0.001289918128896358948097564248",
+        "2000": "0.002579836257792717896195128495"
+      }
+    },
+    {
+      "day": "2026-11-11",
+      "entry_bar_end": "2026-11-11T10:15:00+08:00",
+      "historical_five_minute_shares": "60330000.0",
+      "participation_percent": {
+        "500": "0.0008287750704458809878998839715",
+        "1000": "0.001657550140891761975799767943",
+        "2000": "0.003315100281783523951599535886"
+      }
+    },
+    {
+      "day": "2026-11-13",
+      "entry_bar_end": "2026-11-13T11:00:00+08:00",
+      "historical_five_minute_shares": "84297300.0",
+      "participation_percent": {
+        "500": "0.0005931388075300157893550564490",
+        "1000": "0.001186277615060031578710112898",
+        "2000": "0.002372555230120063157420225796"
+      }
+    }
+  ],
+  "certification": "historical_five_minute_participation_proxy_only_no_orderbook_capacity_certification",
+  "limitations": [
+    "Five-minute volume includes trades after hypothetical entry. It is diagnostic and is not available as a full-bar quantity at entry.",
+    "No historical best bid/ask depth, queue position, cancellations or live order fills.",
+    "Provider timestamps are inferred bar ends and some source OHLC differs.",
+    "Original 3900-share holding and 30000 available funds are a prior user snapshot, not a refreshed account view."
+  ],
+  "sizing_result_audit": {
+    "path": "data/intraday-profit-research-20261113/volume-sizing-results.json",
+    "sha256": "4adc4b0c018d26b2821ce22482ecae927714290c0f4cc7f80908a9505de5fad7",
+    "cells": 96,
+    "trade_instances": 1040,
+    "assertions": 13555,
+    "failures": 0,
+    "summary": [
+      {
+        "source": "sina",
+        "variant": "unfiltered_full",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 15,
+        "net": "129.000",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "sina",
+        "variant": "unfiltered_full",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 15,
+        "net": "114.000",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "sina",
+        "variant": "unfiltered_full",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 15,
+        "net": "285.20695000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 940.0
+      },
+      {
+        "source": "sina",
+        "variant": "unfiltered_full",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 15,
+        "net": "257.00695000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 940.0
+      },
+      {
+        "source": "sina",
+        "variant": "unfiltered_full",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.001",
+        "trades": 15,
+        "net": "440.62176000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1426.6666666666667
+      },
+      {
+        "source": "sina",
+        "variant": "unfiltered_full",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.002",
+        "trades": 15,
+        "net": "370.32549500",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1393.3333333333333
+      },
+      {
+        "source": "sina",
+        "variant": "unfiltered_full",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.001",
+        "trades": 15,
+        "net": "558.03069500",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1900.0
+      },
+      {
+        "source": "sina",
+        "variant": "unfiltered_full",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.002",
+        "trades": 15,
+        "net": "501.03069500",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1900.0
+      },
+      {
+        "source": "sina",
+        "variant": "baseline_ready",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 13,
+        "net": "156.800",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "sina",
+        "variant": "baseline_ready",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 13,
+        "net": "143.800",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "sina",
+        "variant": "baseline_ready",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 13,
+        "net": "324.17260000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 953.8461538461538
+      },
+      {
+        "source": "sina",
+        "variant": "baseline_ready",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 13,
+        "net": "299.37260000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 953.8461538461538
+      },
+      {
+        "source": "sina",
+        "variant": "baseline_ready",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.001",
+        "trades": 13,
+        "net": "486.35306000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1430.7692307692307
+      },
+      {
+        "source": "sina",
+        "variant": "baseline_ready",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.002",
+        "trades": 13,
+        "net": "421.65679500",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1392.3076923076924
+      },
+      {
+        "source": "sina",
+        "variant": "baseline_ready",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.001",
+        "trades": 13,
+        "net": "641.19497000",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1923.076923076923
+      },
+      {
+        "source": "sina",
+        "variant": "baseline_ready",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.002",
+        "trades": 13,
+        "net": "591.19497000",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1923.076923076923
+      },
+      {
+        "source": "sina",
+        "variant": "relative_volume",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 5,
+        "net": "82.500",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "sina",
+        "variant": "relative_volume",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 5,
+        "net": "77.500",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "sina",
+        "variant": "relative_volume",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 5,
+        "net": "150.800",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 920.0
+      },
+      {
+        "source": "sina",
+        "variant": "relative_volume",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 5,
+        "net": "141.600",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 920.0
+      },
+      {
+        "source": "sina",
+        "variant": "relative_volume",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.001",
+        "trades": 5,
+        "net": "222.17835000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1280.0
+      },
+      {
+        "source": "sina",
+        "variant": "relative_volume",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.002",
+        "trades": 5,
+        "net": "210.35582500",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1240.0
+      },
+      {
+        "source": "sina",
+        "variant": "relative_volume",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.001",
+        "trades": 5,
+        "net": "305.18990500",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1860.0
+      },
+      {
+        "source": "sina",
+        "variant": "relative_volume",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.002",
+        "trades": 5,
+        "net": "286.58990500",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1860.0
+      },
+      {
+        "source": "sina",
+        "variant": "volume_price",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 3,
+        "net": "85.800",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "sina",
+        "variant": "volume_price",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 3,
+        "net": "82.800",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "sina",
+        "variant": "volume_price",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 3,
+        "net": "156.600",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 866.6666666666666
+      },
+      {
+        "source": "sina",
+        "variant": "volume_price",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 3,
+        "net": "151.400",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 866.6666666666666
+      },
+      {
+        "source": "sina",
+        "variant": "volume_price",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.001",
+        "trades": 3,
+        "net": "230.26300000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1200.0
+      },
+      {
+        "source": "sina",
+        "variant": "volume_price",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.002",
+        "trades": 3,
+        "net": "223.06300000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1200.0
+      },
+      {
+        "source": "sina",
+        "variant": "volume_price",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.001",
+        "trades": 3,
+        "net": "316.73940500",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1766.6666666666667
+      },
+      {
+        "source": "sina",
+        "variant": "volume_price",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.002",
+        "trades": 3,
+        "net": "306.13940500",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1766.6666666666667
+      },
+      {
+        "source": "eastmoney",
+        "variant": "unfiltered_full",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 13,
+        "net": "149.800",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "unfiltered_full",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 13,
+        "net": "136.800",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "unfiltered_full",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 13,
+        "net": "309.67255000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 953.8461538461538
+      },
+      {
+        "source": "eastmoney",
+        "variant": "unfiltered_full",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 13,
+        "net": "284.87255000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 953.8461538461538
+      },
+      {
+        "source": "eastmoney",
+        "variant": "unfiltered_full",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.001",
+        "trades": 13,
+        "net": "460.05219000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1430.7692307692307
+      },
+      {
+        "source": "eastmoney",
+        "variant": "unfiltered_full",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.002",
+        "trades": 13,
+        "net": "396.05595000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1392.3076923076924
+      },
+      {
+        "source": "eastmoney",
+        "variant": "unfiltered_full",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.001",
+        "trades": 13,
+        "net": "612.39411000",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1923.076923076923
+      },
+      {
+        "source": "eastmoney",
+        "variant": "unfiltered_full",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.002",
+        "trades": 13,
+        "net": "562.39411000",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1923.076923076923
+      },
+      {
+        "source": "eastmoney",
+        "variant": "baseline_ready",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 11,
+        "net": "158.600",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "baseline_ready",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 11,
+        "net": "147.600",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "baseline_ready",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 11,
+        "net": "326.61355000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 945.4545454545455
+      },
+      {
+        "source": "eastmoney",
+        "variant": "baseline_ready",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 11,
+        "net": "305.81355000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 945.4545454545455
+      },
+      {
+        "source": "eastmoney",
+        "variant": "baseline_ready",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.001",
+        "trades": 11,
+        "net": "515.15759000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1400.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "baseline_ready",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.002",
+        "trades": 11,
+        "net": "457.56135000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1354.5454545454545
+      },
+      {
+        "source": "eastmoney",
+        "variant": "baseline_ready",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.001",
+        "trades": 11,
+        "net": "646.27611000",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1909.090909090909
+      },
+      {
+        "source": "eastmoney",
+        "variant": "baseline_ready",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.002",
+        "trades": 11,
+        "net": "604.27611000",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1909.090909090909
+      },
+      {
+        "source": "eastmoney",
+        "variant": "relative_volume",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 7,
+        "net": "93.700",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "relative_volume",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 7,
+        "net": "86.700",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "relative_volume",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 7,
+        "net": "173.67595000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 942.8571428571429
+      },
+      {
+        "source": "eastmoney",
+        "variant": "relative_volume",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 7,
+        "net": "160.47595000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 942.8571428571429
+      },
+      {
+        "source": "eastmoney",
+        "variant": "relative_volume",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.001",
+        "trades": 7,
+        "net": "238.61153000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1428.5714285714287
+      },
+      {
+        "source": "eastmoney",
+        "variant": "relative_volume",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.002",
+        "trades": 7,
+        "net": "212.53142000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1385.7142857142858
+      },
+      {
+        "source": "eastmoney",
+        "variant": "relative_volume",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.001",
+        "trades": 7,
+        "net": "351.05363000",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1900.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "relative_volume",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.002",
+        "trades": 7,
+        "net": "324.45363000",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1900.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "volume_price",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 5,
+        "net": "61.000",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "volume_price",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 5,
+        "net": "56.000",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "volume_price",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 5,
+        "net": "107.47595000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 920.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "volume_price",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 5,
+        "net": "98.27595000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 920.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "volume_price",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.001",
+        "trades": 5,
+        "net": "98.69053000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1320.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "volume_price",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.002",
+        "trades": 5,
+        "net": "77.97167000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1280.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "volume_price",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.001",
+        "trades": 5,
+        "net": "218.56513000",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1860.0
+      },
+      {
+        "source": "eastmoney",
+        "variant": "volume_price",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.002",
+        "trades": 5,
+        "net": "199.96513000",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1860.0
+      },
+      {
+        "source": "tencent",
+        "variant": "unfiltered_full",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 22,
+        "net": "137.200",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "tencent",
+        "variant": "unfiltered_full",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 22,
+        "net": "115.200",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "tencent",
+        "variant": "unfiltered_full",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 22,
+        "net": "260.72214500",
+        "quantity_min": 500,
+        "quantity_max": 1000,
+        "mean": 909.0909090909091
+      },
+      {
+        "source": "tencent",
+        "variant": "unfiltered_full",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 22,
+        "net": "231.42755000",
+        "quantity_min": 500,
+        "quantity_max": 1000,
+        "mean": 904.5454545454545
+      },
+      {
+        "source": "tencent",
+        "variant": "unfiltered_full",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.001",
+        "trades": 22,
+        "net": "393.81057500",
+        "quantity_min": 500,
+        "quantity_max": 2000,
+        "mean": 1390.909090909091
+      },
+      {
+        "source": "tencent",
+        "variant": "unfiltered_full",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.002",
+        "trades": 22,
+        "net": "317.84248000",
+        "quantity_min": 500,
+        "quantity_max": 2000,
+        "mean": 1372.7272727272727
+      },
+      {
+        "source": "tencent",
+        "variant": "unfiltered_full",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.001",
+        "trades": 22,
+        "net": "534.20607500",
+        "quantity_min": 1100,
+        "quantity_max": 2000,
+        "mean": 1840.909090909091
+      },
+      {
+        "source": "tencent",
+        "variant": "unfiltered_full",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.002",
+        "trades": 22,
+        "net": "457.28788500",
+        "quantity_min": 1100,
+        "quantity_max": 2000,
+        "mean": 1831.8181818181818
+      },
+      {
+        "source": "tencent",
+        "variant": "baseline_ready",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 21,
+        "net": "160.100",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "tencent",
+        "variant": "baseline_ready",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 21,
+        "net": "139.100",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "tencent",
+        "variant": "baseline_ready",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 21,
+        "net": "288.12214500",
+        "quantity_min": 500,
+        "quantity_max": 1000,
+        "mean": 923.8095238095239
+      },
+      {
+        "source": "tencent",
+        "variant": "baseline_ready",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 21,
+        "net": "260.02755000",
+        "quantity_min": 500,
+        "quantity_max": 1000,
+        "mean": 919.047619047619
+      },
+      {
+        "source": "tencent",
+        "variant": "baseline_ready",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.001",
+        "trades": 21,
+        "net": "421.21057500",
+        "quantity_min": 500,
+        "quantity_max": 2000,
+        "mean": 1428.5714285714287
+      },
+      {
+        "source": "tencent",
+        "variant": "baseline_ready",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.002",
+        "trades": 21,
+        "net": "346.44248000",
+        "quantity_min": 500,
+        "quantity_max": 2000,
+        "mean": 1409.5238095238096
+      },
+      {
+        "source": "tencent",
+        "variant": "baseline_ready",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.001",
+        "trades": 21,
+        "net": "588.82617500",
+        "quantity_min": 1100,
+        "quantity_max": 2000,
+        "mean": 1871.4285714285713
+      },
+      {
+        "source": "tencent",
+        "variant": "baseline_ready",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.002",
+        "trades": 21,
+        "net": "514.30798500",
+        "quantity_min": 1100,
+        "quantity_max": 2000,
+        "mean": 1861.904761904762
+      },
+      {
+        "source": "tencent",
+        "variant": "relative_volume",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 8,
+        "net": "15.800",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "tencent",
+        "variant": "relative_volume",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 8,
+        "net": "7.800",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "tencent",
+        "variant": "relative_volume",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 8,
+        "net": "58.73435000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 875.0
+      },
+      {
+        "source": "tencent",
+        "variant": "relative_volume",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 8,
+        "net": "44.73435000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 875.0
+      },
+      {
+        "source": "tencent",
+        "variant": "relative_volume",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.001",
+        "trades": 8,
+        "net": "92.16795000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1300.0
+      },
+      {
+        "source": "tencent",
+        "variant": "relative_volume",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.002",
+        "trades": 8,
+        "net": "71.36795000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1300.0
+      },
+      {
+        "source": "tencent",
+        "variant": "relative_volume",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.001",
+        "trades": 8,
+        "net": "114.65214000",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1800.0
+      },
+      {
+        "source": "tencent",
+        "variant": "relative_volume",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.002",
+        "trades": 8,
+        "net": "79.18890500",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1787.5
+      },
+      {
+        "source": "tencent",
+        "variant": "volume_price",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 7,
+        "net": "-21.300",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "tencent",
+        "variant": "volume_price",
+        "profile": "cap500_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 7,
+        "net": "-28.300",
+        "quantity_min": 500,
+        "quantity_max": 500,
+        "mean": 500.0
+      },
+      {
+        "source": "tencent",
+        "variant": "volume_price",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.001",
+        "trades": 7,
+        "net": "-15.86565000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 857.1428571428571
+      },
+      {
+        "source": "tencent",
+        "variant": "volume_price",
+        "profile": "cap1000_risk95_cash3750",
+        "slippage": "0.002",
+        "trades": 7,
+        "net": "-27.86565000",
+        "quantity_min": 700,
+        "quantity_max": 1000,
+        "mean": 857.1428571428571
+      },
+      {
+        "source": "tencent",
+        "variant": "volume_price",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.001",
+        "trades": 7,
+        "net": "-57.09515000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1200.0
+      },
+      {
+        "source": "tencent",
+        "variant": "volume_price",
+        "profile": "cap2000_risk95_cash7500",
+        "slippage": "0.002",
+        "trades": 7,
+        "net": "-73.89515000",
+        "quantity_min": 700,
+        "quantity_max": 2000,
+        "mean": 1200.0
+      },
+      {
+        "source": "tencent",
+        "variant": "volume_price",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.001",
+        "trades": 7,
+        "net": "-34.61096000",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1771.4285714285713
+      },
+      {
+        "source": "tencent",
+        "variant": "volume_price",
+        "profile": "cap2000_risk190_cash7500",
+        "slippage": "0.002",
+        "trades": 7,
+        "net": "-66.07419500",
+        "quantity_min": 1500,
+        "quantity_max": 2000,
+        "mean": 1757.142857142857
+      }
+    ],
+    "code_review": {
+      "same_clock_reference_dates_strictly_prior": true,
+      "sizing_uses_supplied_policy": true,
+      "entry_bar_future_volume_not_used_for_sizing": true,
+      "body_fraction_diagnostic_only": true,
+      "larger_risk_profile_changes_budget": true,
+      "unfiltered_full_matches_prior_three_sources": true
+    },
+    "source_code_sha256": {
+      "tools/etf_volume_profit_research.py": "85206c1fd26a8013efeb7e08def14e5ac96f83bfc2a0e4065258ccedd0c41fe4",
+      "tools/etf_volume_features.py": "be8429091f24e6f2b487e40261d30fc9218b903a7381d7a3c69183d71e6bed0f",
+      "tools/etf_scenario_validation.py": "573e29ab134e155ed87129cc8f362125ce6dfd9db0303094afee7f983d560811"
+    },
+    "regression_tests_passed": 47
+  }
+}

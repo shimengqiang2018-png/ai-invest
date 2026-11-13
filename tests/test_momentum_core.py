@@ -102,7 +102,15 @@ class MomentumCoreTests(unittest.TestCase):
         self.assertEqual("AAA", rank_momentum_signals([tie_b, tie_a]).code)
 
     def test_strength_vocabulary_has_no_weak_state(self):
-        strong = evaluate_momentum_signal("STRONG", self.bars, 279, self.config)
+        # fixture 在 index 279 的 RSRS≈0.073，未达 strong 阈值(0.1)；
+        # 构造温和上行行情使其成为 strong（保持金叉），其余档位用例不变。
+        strong_bars = list(self.bars)
+        for index in range(275, 280):
+            strong_bars[index] = dict(
+                strong_bars[index],
+                close=strong_bars[index]["close"] * 1.01,
+            )
+        strong = evaluate_momentum_signal("STRONG", tuple(strong_bars), 279, self.config)
 
         medium_bars = list(make_bars(drift=-0.0005))
         for index in range(275, 280):

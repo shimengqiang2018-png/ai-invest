@@ -1,0 +1,1322 @@
+{
+  "fetched_at": "2026-11-13T15:34:42.291309+08:00",
+  "data_cutoff": "2026-11-13T15:00:00+08:00",
+  "primary_source": "sina",
+  "symbols": [
+    {
+      "symbol": "sz159941",
+      "source": "sina-five-minute-observed-ohlcv",
+      "source_url": "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData?symbol=sz159941&scale=5&ma=no&datalen=1023",
+      "fetched_at": "2026-11-13T15:34:42.291309+08:00",
+      "interval_minutes": 5,
+      "timestamp_semantics": "bar_end",
+      "timezone": "Asia/Shanghai",
+      "volume_unit": "shares_as_reported_by_sina",
+      "adjustment": "provider minute prices, no independent corporate-action adjustment",
+      "synthetic_bars": 0,
+      "invalid_rows": [],
+      "duplicates": [],
+      "coverage": {
+        "2026-09-29": {
+          "bars": 15,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00",
+            "10:35:00",
+            "10:40:00",
+            "10:45:00",
+            "10:50:00",
+            "10:55:00",
+            "11:00:00",
+            "11:05:00",
+            "11:10:00",
+            "11:15:00",
+            "11:20:00",
+            "11:25:00",
+            "11:30:00",
+            "13:05:00",
+            "13:10:00",
+            "13:15:00",
+            "13:20:00",
+            "13:25:00",
+            "13:30:00",
+            "13:35:00",
+            "13:40:00",
+            "13:45:00"
+          ],
+          "extra_times": []
+        },
+        "2026-09-30": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-08": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-09": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-12": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-13": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-14": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-15": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-16": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-19": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-20": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-21": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-22": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-23": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-26": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-27": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-28": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-29": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-30": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-11-02": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-11-03": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-11-04": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-11-05": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-11-06": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-11-09": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-11-10": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-11-11": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-11-12": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-11-13": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        }
+      },
+      "first_at": "2026-09-29T13:50:00+08:00",
+      "last_at": "2026-11-13T15:00:00+08:00",
+      "bar_count": 1023,
+      "full_days": 0,
+      "normalized_sha256": "37386a011698081319e873e17185d92475e197a3ac20c264eb290a5dafc70ea8",
+      "cross_source": {
+        "source_url": "https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=sz159941,m5,,1023",
+        "secondary_bar_count": 320,
+        "common_bars": 320,
+        "secondary_invalid_rows": [],
+        "secondary_duplicates": [],
+        "bars_above_0_2_percent": 5,
+        "maximum_relative_ohlc_difference": 0.004358655043586568,
+        "maximum_absolute_ohlc_difference": 0.007000000000000117,
+        "difference_details_file": "sz159941.source-differences.json",
+        "note": "Independent observed OHLCV differ. Absolute volume is not compared because provider units differ. Agreement is not certified for every bar."
+      },
+      "timestamp_semantics_basis": "Inferred from standard full-session timestamps 09:35..11:30 and 13:05..15:00, not independently verified provider documentation. 159941 verified 10:30 reopening is followed by first label 10:35.",
+      "latest_bar_closed_at_fetch": true,
+      "secondary_path": "data/intraday-validation-20261113/sz159941.tencent.json",
+      "verified_late_start_dates": [
+        "2026-11-10",
+        "2026-11-13"
+      ],
+      "halt_source_urls": [
+        "https://static.cninfo.com.cn/finalpage/2026-11-10/1225663404.PDF",
+        "https://static.cninfo.com.cn/finalpage/2026-11-13/1225668628.PDF"
+      ],
+      "late_start_explanation": "Fund issuer announcements confirm 2026-11-10 and 2026-11-13 open-to-10:30 halt. Other 36-bar days require individual verification and remain exploratory."
+    },
+    {
+      "symbol": "sh513290",
+      "source": "sina-five-minute-observed-ohlcv",
+      "source_url": "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData?symbol=sh513290&scale=5&ma=no&datalen=1023",
+      "fetched_at": "2026-11-13T15:34:42.291309+08:00",
+      "interval_minutes": 5,
+      "timestamp_semantics": "bar_end",
+      "timezone": "Asia/Shanghai",
+      "volume_unit": "shares_as_reported_by_sina",
+      "adjustment": "provider minute prices, no independent corporate-action adjustment",
+      "synthetic_bars": 0,
+      "invalid_rows": [],
+      "duplicates": [],
+      "coverage": {
+        "2026-10-15": {
+          "bars": 15,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00",
+            "10:35:00",
+            "10:40:00",
+            "10:45:00",
+            "10:50:00",
+            "10:55:00",
+            "11:00:00",
+            "11:05:00",
+            "11:10:00",
+            "11:15:00",
+            "11:20:00",
+            "11:25:00",
+            "11:30:00",
+            "13:05:00",
+            "13:10:00",
+            "13:15:00",
+            "13:20:00",
+            "13:25:00",
+            "13:30:00",
+            "13:35:00",
+            "13:40:00",
+            "13:45:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-16": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-19": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-20": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-21": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-22": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-23": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-26": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-27": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-28": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-29": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-30": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-02": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-03": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-04": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-05": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-06": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-09": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-10": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-11": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-12": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-13": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        }
+      },
+      "first_at": "2026-10-15T13:50:00+08:00",
+      "last_at": "2026-11-13T15:00:00+08:00",
+      "bar_count": 1023,
+      "full_days": 21,
+      "normalized_sha256": "99b40534290de3820d197396372931af75937d14b424401462794682b6318e58",
+      "cross_source": {
+        "source_url": "https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=sh513290,m5,,1023",
+        "secondary_bar_count": 320,
+        "common_bars": 320,
+        "secondary_invalid_rows": [],
+        "secondary_duplicates": [],
+        "bars_above_0_2_percent": 2,
+        "maximum_relative_ohlc_difference": 0.0027548209366390353,
+        "maximum_absolute_ohlc_difference": 0.004999999999999893,
+        "difference_details_file": "sh513290.source-differences.json",
+        "note": "Independent observed OHLCV differ. Absolute volume is not compared because provider units differ. Agreement is not certified for every bar."
+      },
+      "timestamp_semantics_basis": "Inferred from standard full-session timestamps 09:35..11:30 and 13:05..15:00, not independently verified provider documentation. 159941 verified 10:30 reopening is followed by first label 10:35.",
+      "latest_bar_closed_at_fetch": true,
+      "secondary_path": "data/intraday-validation-20261113/sh513290.tencent.json"
+    },
+    {
+      "symbol": "sh513310",
+      "source": "sina-five-minute-observed-ohlcv",
+      "source_url": "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData?symbol=sh513310&scale=5&ma=no&datalen=1023",
+      "fetched_at": "2026-11-13T15:34:42.291309+08:00",
+      "interval_minutes": 5,
+      "timestamp_semantics": "bar_end",
+      "timezone": "Asia/Shanghai",
+      "volume_unit": "shares_as_reported_by_sina",
+      "adjustment": "provider minute prices, no independent corporate-action adjustment",
+      "synthetic_bars": 0,
+      "invalid_rows": [],
+      "duplicates": [],
+      "coverage": {
+        "2026-10-14": {
+          "bars": 3,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00",
+            "10:35:00",
+            "10:40:00",
+            "10:45:00",
+            "10:50:00",
+            "10:55:00",
+            "11:00:00",
+            "11:05:00",
+            "11:10:00",
+            "11:15:00",
+            "11:20:00",
+            "11:25:00",
+            "11:30:00",
+            "13:05:00",
+            "13:10:00",
+            "13:15:00",
+            "13:20:00",
+            "13:25:00",
+            "13:30:00",
+            "13:35:00",
+            "13:40:00",
+            "13:45:00",
+            "13:50:00",
+            "13:55:00",
+            "14:00:00",
+            "14:05:00",
+            "14:10:00",
+            "14:15:00",
+            "14:20:00",
+            "14:25:00",
+            "14:30:00",
+            "14:35:00",
+            "14:40:00",
+            "14:45:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-15": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-16": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-19": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-20": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-21": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-22": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-23": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-26": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-27": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-28": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-29": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-30": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-02": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-03": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-04": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-05": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-11-06": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-11-09": {
+          "bars": 36,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00"
+          ],
+          "extra_times": []
+        },
+        "2026-11-10": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-11": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-12": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-13": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        }
+      },
+      "first_at": "2026-10-14T14:50:00+08:00",
+      "last_at": "2026-11-13T15:00:00+08:00",
+      "bar_count": 1023,
+      "full_days": 19,
+      "normalized_sha256": "5000647d4aca3c44a30742f763104c302677e5ce073ec8beb986d80f1cf41aca",
+      "cross_source": {
+        "source_url": "https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=sh513310,m5,,1023",
+        "secondary_bar_count": 320,
+        "common_bars": 320,
+        "secondary_invalid_rows": [],
+        "secondary_duplicates": [],
+        "bars_above_0_2_percent": 8,
+        "maximum_relative_ohlc_difference": 0.008531058384430912,
+        "maximum_absolute_ohlc_difference": 0.03200000000000003,
+        "difference_details_file": "sh513310.source-differences.json",
+        "note": "Independent observed OHLCV differ. Absolute volume is not compared because provider units differ. Agreement is not certified for every bar."
+      },
+      "timestamp_semantics_basis": "Inferred from standard full-session timestamps 09:35..11:30 and 13:05..15:00, not independently verified provider documentation. 159941 verified 10:30 reopening is followed by first label 10:35.",
+      "latest_bar_closed_at_fetch": true,
+      "secondary_path": "data/intraday-validation-20261113/sh513310.tencent.json"
+    },
+    {
+      "symbol": "sh512880",
+      "source": "sina-five-minute-observed-ohlcv",
+      "source_url": "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData?symbol=sh512880&scale=5&ma=no&datalen=1023",
+      "fetched_at": "2026-11-13T15:34:42.291309+08:00",
+      "interval_minutes": 5,
+      "timestamp_semantics": "bar_end",
+      "timezone": "Asia/Shanghai",
+      "volume_unit": "shares_as_reported_by_sina",
+      "adjustment": "provider minute prices, no independent corporate-action adjustment",
+      "synthetic_bars": 0,
+      "invalid_rows": [],
+      "duplicates": [],
+      "coverage": {
+        "2026-10-15": {
+          "bars": 15,
+          "complete": false,
+          "missing_times": [
+            "09:35:00",
+            "09:40:00",
+            "09:45:00",
+            "09:50:00",
+            "09:55:00",
+            "10:00:00",
+            "10:05:00",
+            "10:10:00",
+            "10:15:00",
+            "10:20:00",
+            "10:25:00",
+            "10:30:00",
+            "10:35:00",
+            "10:40:00",
+            "10:45:00",
+            "10:50:00",
+            "10:55:00",
+            "11:00:00",
+            "11:05:00",
+            "11:10:00",
+            "11:15:00",
+            "11:20:00",
+            "11:25:00",
+            "11:30:00",
+            "13:05:00",
+            "13:10:00",
+            "13:15:00",
+            "13:20:00",
+            "13:25:00",
+            "13:30:00",
+            "13:35:00",
+            "13:40:00",
+            "13:45:00"
+          ],
+          "extra_times": []
+        },
+        "2026-10-16": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-19": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-20": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-21": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-22": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-23": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-26": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-27": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-28": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-29": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-10-30": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-02": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-03": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-04": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-05": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-06": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-09": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-10": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-11": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-12": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        },
+        "2026-11-13": {
+          "bars": 48,
+          "complete": true,
+          "missing_times": [],
+          "extra_times": []
+        }
+      },
+      "first_at": "2026-10-15T13:50:00+08:00",
+      "last_at": "2026-11-13T15:00:00+08:00",
+      "bar_count": 1023,
+      "full_days": 21,
+      "normalized_sha256": "eb3b0c461b28fd01cc9df4121a02eb2efb18f28f6351876df1ff10116f948b90",
+      "cross_source": {
+        "source_url": "https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=sh512880,m5,,1023",
+        "secondary_bar_count": 320,
+        "common_bars": 320,
+        "secondary_invalid_rows": [],
+        "secondary_duplicates": [],
+        "bars_above_0_2_percent": 0,
+        "maximum_relative_ohlc_difference": 0.0019920318725099584,
+        "maximum_absolute_ohlc_difference": 0.0020000000000000018,
+        "difference_details_file": "sh512880.source-differences.json",
+        "note": "Independent observed OHLCV differ. Absolute volume is not compared because provider units differ. Agreement is not certified for every bar."
+      },
+      "timestamp_semantics_basis": "Inferred from standard full-session timestamps 09:35..11:30 and 13:05..15:00, not independently verified provider documentation. 159941 verified 10:30 reopening is followed by first label 10:35.",
+      "latest_bar_closed_at_fetch": true,
+      "secondary_path": "data/intraday-validation-20261113/sh512880.tencent.json"
+    }
+  ],
+  "contract": {
+    "path_pattern": "data/intraday-validation-20261113/{symbol}.json",
+    "bars_fields": [
+      "at",
+      "open",
+      "high",
+      "low",
+      "close",
+      "volume"
+    ],
+    "at_semantics": "5-minute close time, ISO8601 +08:00",
+    "vwap_inputs": "Sina primary bars include reported amount when available; use cumulative amount / cumulative volume only with consistent units",
+    "timestamp_semantics_basis": "Inferred from standard full-session timestamps 09:35..11:30 and 13:05..15:00, not independently verified provider documentation. 159941 verified 10:30 reopening is followed by first label 10:35."
+  },
+  "limitations": [
+    "Limited free history, approximately one calendar month.",
+    "Complete days must be selected using coverage metadata.",
+    "Cross-source disagreement must be reported in results.",
+    "No bid/ask history is supplied. Intraday fills and costs require assumptions.",
+    "No reference-index or Korean historical minutes have been supplied.",
+    "No missing bar was interpolated or forward-filled.",
+    "The 48-bar regular-session coverage rule does not account for individually verified halts. Only 2026-11-10 and 2026-11-13 late starts are formally verified for 159941."
+  ],
+  "verified_late_start_dates": {
+    "sz159941": [
+      "2026-11-10",
+      "2026-11-13"
+    ]
+  },
+  "halt_source_urls": {
+    "sz159941": [
+      "https://static.cninfo.com.cn/finalpage/2026-11-10/1225663404.PDF",
+      "https://static.cninfo.com.cn/finalpage/2026-11-13/1225668628.PDF"
+    ]
+  }
+}

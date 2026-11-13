@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""定时监测脚本：运行 strategy_monitor.py，格式化后发送邮件。
+"""定时监测脚本：运行 strategy_monitor.py，格式化后推送微信（默认）或邮件。
 
 用法:
-  python3 tools/monitor_alert.py            # 默认：运行监测 + 发邮件
-  python3 tools/monitor_alert.py --dry-run  # 只打印邮件内容，不发
+  python3 tools/monitor_alert.py             # 默认：运行监测 + 微信推送
+  python3 tools/monitor_alert.py --email     # 改用邮件通知（旧通道）
+  python3 tools/monitor_alert.py --dry-run   # 只打印内容，不发送
 
-环境变量（写入 .env 文件或 export）:
+微信通道（默认，走 tools/wecom_notify.py）:
+  WECOM_WEBHOOK_KEY=群机器人 Webhook 的 key（配置见 wecom_notify.py docstring）
+
+邮件通道（--email 时使用，写入 .env 文件或 export）:
   QQ_SMTP_AUTH_CODE=你的16位授权码
   QQ_SMTP_SENDER=你的QQ号@qq.com
 """
@@ -21,6 +25,12 @@ import time
 from datetime import datetime, timezone, timedelta
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+
+# 微信推送：兼容包内导入与直接执行 tools/monitor_alert.py 两种方式
+try:
+    from tools.wecom_notify import send_markdown
+except ModuleNotFoundError:
+    from wecom_notify import send_markdown
 
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -225,7 +235,11 @@ def format_email_body(report, live_prices=None):
         if momentum.get("selected"):
             sel = momentum["selected"]
             selected_line = f" &nbsp;|&nbsp; 📌 持仓: <b>{sel.get('code')} {sel.get('name', '')}</b>"
-        momentum_footer = f"信号分布: {s_count}{selected_line}"
+        pos_line = ""
+        pos_advice = momentum.get("position_advice")
+        if pos_advice:
+            pos_line = f" &nbsp;|&nbsp; ⚖️ 仓位建议: <b>{pos_advice}</b>"
+        momentum_footer = f"信号分布: {s_count}{selected_line}{pos_line}"
     else:
         momentum_footer = "无数据"
 
@@ -395,6 +409,116 @@ def format_email_body(report, live_prices=None):
     return html
 
 
+def format_wecom_markdown(report, live_prices=None):
+    """渲染监测报告为企业微信 Markdown 消息（群机器人通道）。
+
+    企业微信 Markdown 是子集：不支持表格/列表语法，不支持代码块，
+    支持 # 标题、**加粗**、> 引用、<font color="info/warning/comment">。
+    涨跌着色遵循 A 股习惯：红涨（warning）绿跌（info）。
+    """
+    now = datetime.now(_CN_TZ).strftime("%Y-%m-%d %H:%M")
+    momentum = report.get("momentum")
+    grid = report.get("grid", [])
+    risk = report.get("risk")
+    advice = report.get("advice", {})
+
+    def _live(code):
+        return (live_prices or {}).get(code) or {}
+
+    def _chg(code):
+        """涨跌幅着色（红涨绿跌），无数据返回空串。"""
+        pct = _live(code).get("change_pct")
+        if not pct:
+            return ""
+        try:
+            c = float(pct)
+        except (ValueError, TypeError):
+            return ""
+        if c > 0:
+            return f' <font color="warning">▲{c:+.2f}%</font>'
+        if c < 0:
+            return f' <font color="info">▼{c:+.2f}%</font>'
+        return f' <font color="comment">{c:+.2f}%</font>'
+
+    def _price(code, close):
+        p = _live(code).get("price")
+        if p:
+            try:
+                return f"{float(p):.3f}"
+            except (ValueError, TypeError):
+                pass
+        return f"{close:.3f}" if close is not None else "N/A"
+
+    lines = ["## 📊 双策略监测报告", now, ""]
+
+    if report.get("error"):
+        lines.insert(2, f'<font color="warning">⚠️ {report["error"]}</font>')
+
+    # ── 动量轮动 ──
+    if momentum:
+        lines.append("**动量轮动 · RSRS 信号**")
+        sel = momentum.get("selected")
+        if sel:
+            lines.append(f"📌 持仓: **{sel.get('code')} {sel.get('name', '')}**")
+        pos_advice = momentum.get("position_advice")
+        if pos_advice:
+            lines.append(f"⚖️ 仓位建议: **{pos_advice}**")
+        sig_map = {"strong": "强势", "medium": "中性"}
+        for item in momentum.get("items", []):
+            code = item.get("code", "-")
+            name = item.get("name", "")
+            if item.get("error"):
+                lines.append(f"{name}({code}) <font color=\"warning\">⚠️ {item['error']}</font>")
+                continue
+            rsrs = item.get("rsrs_score")
+            rsrs_s = f"{rsrs:.2f}" if rsrs is not None else "N/A"
+            sig = sig_map.get(item.get("signal_strength"), "无信号")
+            golden = " 🌟" if item.get("golden_cross") else ""
+            lines.append(
+                f"{name}({code}) {_price(code, item.get('close'))}"
+                f"{_chg(code)} RSRS {rsrs_s} {sig}{golden}"
+            )
+        strengths = [i.get("signal_strength") for i in momentum.get("items", [])]
+        lines.append(f"信号分布: 强 {strengths.count('strong')} · "
+                     f"中 {strengths.count('medium')} · 无 {strengths.count('none')}")
+        lines.append("")
+
+    # ── 网格策略 ──
+    if grid:
+        lines.append("**网格策略 · 持仓趋势**")
+        for item in grid:
+            code = item.get("code", item.get("etf", "-"))
+            name = item.get("name", "")
+            verdict = item.get("verdict", "")
+            if verdict:
+                lines.append(f"{name}({code}): {verdict}")
+        groups = report.get("grid_groups", {})
+        stopped = [i.get("code") for i in groups.get("stop", [])]
+        if stopped:
+            lines.append(f"⛔ 暂停买入: {', '.join(stopped)}")
+        lines.append("")
+
+    # ── 风险审计 ──
+    if risk and risk.get("status") == "ok":
+        lines.append("**风险审计**")
+        lines.append(
+            f"最大回撤 {_r(risk.get('max_dd_pct'), '%')} | "
+            f"Sharpe {_r(risk.get('sharpe'))} | "
+            f"VaR95 {_r(risk.get('var_95_loss_pct'), '%')}"
+        )
+        lines.append("")
+
+    # ── 操作建议 ──
+    if advice:
+        lines.append("**操作建议**")
+        if advice.get("momentum_action"):
+            lines.append(f"🔄 动量: {advice['momentum_action']}")
+        if advice.get("grid_action"):
+            lines.append(f"📐 网格: {advice['grid_action']}")
+
+    return "\n".join(lines)
+
+
 def send_email(smtp_config, body, max_retries=3, retry_delay=5):
     """发送监测报告邮件，失败自动重试。
 
@@ -437,11 +561,10 @@ def send_email(smtp_config, body, max_retries=3, retry_delay=5):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="双策略监测 + 邮件通知")
-    parser.add_argument("--dry-run", action="store_true", help="只打印邮件内容，不发")
+    parser = argparse.ArgumentParser(description="双策略监测 + 微信/邮件通知")
+    parser.add_argument("--dry-run", action="store_true", help="只打印内容，不发送")
+    parser.add_argument("--email", action="store_true", help="改用邮件通知（旧通道）")
     args = parser.parse_args()
-
-    smtp_config = _load_env()
 
     print(f"[{datetime.now(_CN_TZ).strftime('%Y-%m-%d %H:%M:%S')}] 运行监测...")
     report = run_monitor()
@@ -465,22 +588,39 @@ def main():
         body = format_email_body(report, live_prices)
         print(f"  完成 (实时行情: {len(live_prices)}/{len(etf_codes)})")
 
-    print(body)
-
     if args.dry_run:
-        print("\n--- dry-run 模式，未发送邮件 ---")
+        if not args.email:
+            print("\n--- 微信 Markdown 内容 ---")
+            print(format_wecom_markdown(report, live_prices))
+        print("\n--- dry-run 模式，未发送 ---")
         return
 
-    if not smtp_config["auth_code"]:
-        print("\n未配置 QQ_SMTP_AUTH_CODE，跳过发送邮件。")
-        print("在 .env 中设置 QQ_SMTP_AUTH_CODE=你的授权码 后重试。")
-        sys.exit(1)
+    if args.email:
+        # 旧邮件通道
+        print(body)
+        smtp_config = _load_env()
+        if not smtp_config["auth_code"]:
+            print("\n未配置 QQ_SMTP_AUTH_CODE，跳过发送邮件。")
+            print("在 .env 中设置 QQ_SMTP_AUTH_CODE=你的授权码 后重试。")
+            sys.exit(1)
+        try:
+            send_email(smtp_config, body)
+            print("  邮件已发送")
+        except Exception as exc:
+            print(f"  邮件发送失败: {exc}")
+            sys.exit(1)
+        return
 
+    # 默认：微信推送（群机器人 Webhook）
+    md = format_wecom_markdown(report, live_prices)
     try:
-        send_email(smtp_config, body)
-        print("  邮件已发送")
+        send_markdown(md)
+        print("  微信消息已发送")
+    except SystemExit as exc:
+        print(f"  {exc}")
+        sys.exit(1)
     except Exception as exc:
-        print(f"  邮件发送失败: {exc}")
+        print(f"  微信发送失败: {exc}")
         sys.exit(1)
 
 

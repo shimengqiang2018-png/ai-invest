@@ -2,6 +2,7 @@
 
 import argparse
 import importlib
+import json
 import os
 import sys
 from datetime import datetime
@@ -36,6 +37,20 @@ DEFAULT_GRID_ETFS = (
     "510300",
     "159920",
 )
+
+
+def _resolve_momentum_pool(codes_text):
+    """把 --pool（逗号分隔代码）解析成 {code: name}；为空时用默认池。"""
+    if not codes_text:
+        return dict(MOMENTUM_POOL)
+    try:
+        from momentum_signal import POOL as _KNOWN_POOL
+    except Exception:  # noqa: BLE001 - 名称解析失败时退化为 code 自身
+        _KNOWN_POOL = {}
+    codes = [c.strip() for c in codes_text.split(",") if c.strip()]
+    if not codes:
+        return dict(MOMENTUM_POOL)
+    return {code: _KNOWN_POOL.get(code, code) for code in codes}
 
 _UNKNOWN_RISK = {
     "status": RunStatus.UNKNOWN.value,
@@ -149,8 +164,24 @@ def _default_audit_provider():
     return provider
 
 
-def _build_momentum(momentum_provider):
-    envelope = momentum_provider(pool=MOMENTUM_POOL)
+def _build_momentum(
+    momentum_provider,
+    momentum_pool=None,
+    momentum_period=25,
+    switch_buffer=1.0,
+    holding=None,
+    momentum_type="legacy",
+    momentum_prices_by_code=None,
+):
+    momentum_pool = momentum_pool or MOMENTUM_POOL
+    envelope = momentum_provider(
+        pool=momentum_pool,
+        momentum_period=momentum_period,
+        switch_buffer=switch_buffer,
+        holding=holding,
+        momentum_type=momentum_type,
+        momentum_prices_by_code=momentum_prices_by_code,
+    )
     if not isinstance(envelope, dict):
         raise TypeError("momentum provider 必须返回 dict")
     status = _status_value(envelope.get("status"))
@@ -163,13 +194,19 @@ def _build_momentum(momentum_provider):
         "items": items,
         "errors": envelope.get("errors", []),
         "selected": envelope.get("selected"),
+        "position_fraction": envelope.get("position_fraction"),
+        "position_advice": envelope.get("position_advice"),
+        "position_rule": envelope.get("position_rule"),
         "pool_complete": envelope.get("pool_complete"),
+        "momentum_type": envelope.get("momentum_type", momentum_type),
     }
-    result["confidence"] = _momentum_confidence(result)
+    result["confidence"] = _momentum_confidence(
+        result, momentum_pool, momentum_period, switch_buffer
+    )
     return result
 
 
-def _momentum_confidence(momentum):
+def _momentum_confidence(momentum, momentum_pool=None, momentum_period=25, switch_buffer=1.0):
     """对动量推荐池跑一次历史回测，计算策略 DSR 置信度。
 
     只在存在推荐目标（selected）时计算，避免无信号时浪费回测。
@@ -184,11 +221,12 @@ def _momentum_confidence(momentum):
         from multiple_testing import strategy_dsr
 
         result = run_backtest(
-            pool=MOMENTUM_POOL,
+            pool=momentum_pool or MOMENTUM_POOL,
             start_date="2016-01-01",
             end_date=None,
             freq="biweekly",
-            momentum_period=25,
+            momentum_period=momentum_period,
+            switch_buffer=switch_buffer,
             include_bench=True,
             quiet=True,
         )
@@ -292,6 +330,12 @@ def build_monitor_report(
     momentum_provider=scan,
     grid_analyzer=None,
     audit_provider=None,
+    momentum_pool=None,
+    momentum_period=25,
+    switch_buffer=1.0,
+    holding=None,
+    momentum_type="legacy",
+    momentum_prices_by_code=None,
     include_momentum=True,
     include_grid=True,
     include_audit=True,
@@ -299,7 +343,15 @@ def build_monitor_report(
     """Build one report from direct, structured Python provider results."""
     if include_momentum:
         try:
-            momentum = _build_momentum(momentum_provider)
+            momentum = _build_momentum(
+                momentum_provider,
+                momentum_pool,
+                momentum_period,
+                switch_buffer,
+                holding,
+                momentum_type,
+                momentum_prices_by_code,
+            )
         except Exception as exc:  # noqa: BLE001 - provider boundary becomes unknown
             momentum = {
                 "status": RunStatus.UNKNOWN.value,
@@ -403,6 +455,20 @@ def _parser():
     mode.add_argument("--momentum-only", action="store_true")
     mode.add_argument("--grid-only", action="store_true")
     mode.add_argument("--audit", action="store_true", help="仅运行结构化量化审计")
+    parser.add_argument(
+        "--pool", default="",
+        help="动量候选池代码（逗号分隔）；不指定时用默认池（best4）",
+    )
+    parser.add_argument("--pool-label", default="", help="动量池展示名称")
+    parser.add_argument("--momentum", type=int, default=25, help="动量周期（默认25）")
+    parser.add_argument("--momentum-type", default="legacy",
+                        help="动量版本：legacy/simple/slope/weighted_slope/weighted_slope_v2/rsrs"
+                             "（默认 legacy=原版RSRS）")
+    parser.add_argument("--intraday-prices", default="",
+                        help="分时价 JSON 文件（{code: {date: 14:30价}}），"
+                             "存在时动量窗口用分时价（与调度/信号扫描口径一致）")
+    parser.add_argument("--switch-buffer", type=float, default=1.0, help="换仓迟滞（默认1.0）")
+    parser.add_argument("--holding", default=None, help="当前持仓代码（启用迟滞决策）")
     parser.add_argument("--json", action="store_true", help="输出严格 JSON")
     return parser
 
@@ -410,10 +476,26 @@ def _parser():
 def main(argv=None):
     args = _parser().parse_args(argv)
     try:
+        momentum_pool = _resolve_momentum_pool(args.pool)
+        momentum_prices_by_code = {}
+        if args.intraday_prices and os.path.exists(args.intraday_prices):
+            try:
+                with open(args.intraday_prices, encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    momentum_prices_by_code = loaded
+            except (OSError, ValueError) as exc:
+                print(f"提示: 分时价文件读取失败，回退日线: {exc}", file=sys.stderr)
         report = build_monitor_report(
             include_momentum=not args.grid_only and not args.audit,
             include_grid=not args.momentum_only and not args.audit,
             include_audit=not args.momentum_only and not args.grid_only,
+            momentum_pool=momentum_pool,
+            momentum_period=args.momentum,
+            switch_buffer=args.switch_buffer,
+            holding=args.holding,
+            momentum_type=args.momentum_type,
+            momentum_prices_by_code=momentum_prices_by_code,
         )
         if args.json:
             print(strict_json_dumps(report))

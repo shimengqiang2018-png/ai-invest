@@ -1,0 +1,121 @@
+{
+  "sz159941": {
+    "long": {
+      "counts": {
+        "evaluated": 184
+      },
+      "distinct_pattern_windows": 0,
+      "windows": [],
+      "pattern_execution_quality": {}
+    },
+    "short": {
+      "counts": {
+        "evaluated": 184
+      },
+      "distinct_pattern_windows": 0,
+      "windows": [],
+      "pattern_execution_quality": {}
+    }
+  },
+  "sh513290": {
+    "long": {
+      "counts": {
+        "evaluated": 288,
+        "pattern": 24,
+        "pattern_and_score": 7,
+        "pattern_and_volume": 17
+      },
+      "distinct_pattern_windows": 3,
+      "windows": [
+        "2026-11-13T09:55:00+08:00",
+        "2026-11-13T10:45:00+08:00",
+        "2026-11-13T10:55:00+08:00"
+      ],
+      "pattern_execution_quality": {
+        "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足": 23,
+        "实时买卖价差超过预设流动性阈值": 1
+      }
+    },
+    "short": {
+      "counts": {
+        "evaluated": 288
+      },
+      "distinct_pattern_windows": 0,
+      "windows": [],
+      "pattern_execution_quality": {}
+    }
+  },
+  "sh512880": {
+    "long": {
+      "counts": {
+        "evaluated": 307,
+        "pattern": 9,
+        "pattern_and_volume": 9
+      },
+      "distinct_pattern_windows": 1,
+      "windows": [
+        "2026-11-13T09:50:00+08:00"
+      ],
+      "pattern_execution_quality": {
+        "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足": 9
+      }
+    },
+    "short": {
+      "counts": {
+        "evaluated": 307
+      },
+      "distinct_pattern_windows": 0,
+      "windows": [],
+      "pattern_execution_quality": {}
+    }
+  },
+  "sh513310": {
+    "long": {
+      "counts": {
+        "evaluated": 235,
+        "pattern": 3,
+        "pattern_and_score": 3,
+        "pattern_and_volume": 3,
+        "pattern_score_volume": 3
+      },
+      "distinct_pattern_windows": 1,
+      "windows": [
+        "2026-11-13T10:05:00+08:00"
+      ],
+      "pattern_execution_quality": {
+        "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足": 3
+      }
+    },
+    "short": {
+      "counts": {
+        "evaluated": 235,
+        "pattern": 91,
+        "pattern_and_score": 58,
+        "pattern_and_volume": 73,
+        "pattern_score_volume": 42
+      },
+      "distinct_pattern_windows": 16,
+      "windows": [
+        "2026-11-13T10:15:00+08:00",
+        "2026-11-13T10:20:00+08:00",
+        "2026-11-13T10:25:00+08:00",
+        "2026-11-13T10:30:00+08:00",
+        "2026-11-13T10:35:00+08:00",
+        "2026-11-13T10:40:00+08:00",
+        "2026-11-13T10:45:00+08:00",
+        "2026-11-13T10:50:00+08:00",
+        "2026-11-13T10:55:00+08:00",
+        "2026-11-13T11:00:00+08:00",
+        "2026-11-13T11:05:00+08:00",
+        "2026-11-13T11:10:00+08:00",
+        "2026-11-13T11:15:00+08:00",
+        "2026-11-13T11:20:00+08:00",
+        "2026-11-13T11:25:00+08:00",
+        "2026-11-13T11:30:00+08:00"
+      ],
+      "pattern_execution_quality": {
+        "扣实时盘口、双边佣金与滑点后预期价差或盈亏比不足": 91
+      }
+    }
+  }
+}

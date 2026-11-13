@@ -34,6 +34,8 @@ class SignalSnapshot:
     signal_strength: str
     passed: bool
     metrics: dict
+    # 趋势强度：纯动量方向，不经过 RSI/量能/波动过滤，与 signal_strength（买入信号）并列
+    trend_strength: str = "中性"
 
 
 def _mean(values: list[float]) -> float:
@@ -190,6 +192,13 @@ def evaluate_momentum_signal(
     passed = formal and rsrs_ok and ma_ok and volatility_ok and volume_ok and rsi_ok
     golden_cross = bool(passed and ma60 is not None and current_close > ma_value > ma60)
     strength = "strong" if golden_cross and raw_score >= config.strong_score_min else "medium" if passed else "none"
+    # 趋势强度（纯动量方向 + 均线多头，不受 RSI 超买/量能/波动过滤影响）
+    if ma_ok and raw_score >= config.strong_score_min:
+        trend_strength = "强势"
+    elif not ma_ok or raw_score < 0:
+        trend_strength = "弱势"
+    else:
+        trend_strength = "中性"
 
     metrics = {
         "formal": formal,
@@ -212,7 +221,11 @@ def evaluate_momentum_signal(
         "rsi_ok": rsi_ok,
         "rsrs_ok": rsrs_ok,
         "strong_score_min": config.strong_score_min,
+        "rsi_limit": config.rsi_limit,
+        "vol_limit_multiple": config.vol_limit_multiple,
+        "volume_limit_multiple": config.volume_limit_multiple,
         "display_rsrs_score": raw_score,
+        "trend_strength": trend_strength,
     }
     return SignalSnapshot(
         code=code,
@@ -223,6 +236,7 @@ def evaluate_momentum_signal(
         signal_strength=strength,
         passed=passed,
         metrics=metrics,
+        trend_strength=trend_strength,
     )
 
 

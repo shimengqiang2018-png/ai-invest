@@ -1,0 +1,40 @@
+{
+  "verified_at": "2026-11-12T19:21:51+08:00",
+  "release": "/opt/ai-invest-intraday/releases/20261112-wyckoff-v6a",
+  "previous_release": "/opt/ai-invest-intraday/releases/20261112-asset-review5",
+  "server_tests": 173,
+  "replayed_rows": 1820,
+  "replay_errors": 0,
+  "shadow_structure_candidates": {
+    "sz159941": 1,
+    "sh513290": 4,
+    "sh512880": 0,
+    "sh513310": 2
+  },
+  "new_structures_mode": "shadow",
+  "existing_closed_day_plans_unchanged": true,
+  "database_integrity": "ok",
+  "schema_version": 1,
+  "source_hashes_verified": true,
+  "public_javascript_hash_verified": true,
+  "unauthenticated_state_http_status": 401,
+  "notification_errcode": 0,
+  "code_sha256": {
+    "tools/wyckoff_signal.py": "5f6077e147f4cec52ead61a0e5e68cb3922c7b76ce4af220c92378957d8d59a8",
+    "tools/wyckoff_replay.py": "5ce03e45aa5e9116639e6e4ff04c3eedec5230b8b42b3488d8504432f9028fc2",
+    "tools/intraday_t_monitor.py": "c42e764ba5af99cc5facbd6fbd40f519e352382ed7c79c121a00d5321b8d80e6",
+    "tools/daily_plan_generator.py": "7fdcdb9a1c3a711c355dc5789eeb393b407cff0544d2cb2f8029b8d14e660c66",
+    "tools/daily_trade_review.py": "c44b84a5937f1961e9a925d3060dca7a41f2f55edaba56e0c5747d5817b19c8c",
+    "tools/intraday_plan_runner.py": "5a8d74c5ef434141c77c6bc352ead8b063414b9edcafe82b4d2b9c73ff8ca2e3",
+    "tools/trading_audit.py": "a11d851ef3bd043e7da145d0a7db70473850da565a04cadb033db306941acc29",
+    "tools/trading_storage/repository.py": "97fe45822832746ace314c760f630d4acb2acf6fd0ba6d884e26051b9635a178",
+    "tools/intraday_web.py": "32f1107ca63db2964fb534a0a7d1c54170fb8ccdcd2b1c6b156350e4e087edb0",
+    "intraday-dashboard/app.js": "b62afe913fe63422d4b7c24a3d67c650b576855afb709e5e3baacc67a182736e",
+    "tests/test_wyckoff_signal.py": "5fa32f30e3f2bae0ca409eef5f7120c76df700c7968dc166b4a61f62f4bb6c1a"
+  },
+  "limitations": [
+    "合成边界测试及单日回放不是样本外盈利验证",
+    "不同结构候选可能对应同一波动，不代表独立交易",
+    "未启用自动盘中价区重建或权重调整"
+  ]
+}

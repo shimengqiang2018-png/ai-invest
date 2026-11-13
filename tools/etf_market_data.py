@@ -983,10 +983,18 @@ def _write_cache(path: Path, series: MarketDataSeries) -> None:
 # ---------------------------------------------------------------------------
 
 def _is_cache_fresh(manifest: MarketDataManifest, max_age_days: int = 1) -> bool:
-    """Check if cached data's end_date is within max_age_days of today."""
+    """Check if cached data's end_date is within max_age_days of today.
+
+    周末（周六/周日）不视为过期：周五收盘的缓存就是"最新"，
+    与 _should_refresh_online 的周末口径保持一致（避免周末重复联网）。
+    """
     try:
         end_date = datetime.strptime(manifest.end_date, "%Y-%m-%d").date()
         today = datetime.now(timezone.utc).date()
+        if today.weekday() >= 5:
+            # 周五收盘的缓存即最新：周六距周五 1 天、周日距周五 2 天
+            weekend_allow = 2 if today.weekday() == 6 else 1
+            return (today - end_date).days <= max(weekend_allow, max_age_days)
         return (today - end_date).days <= max_age_days
     except (TypeError, ValueError):
         return False

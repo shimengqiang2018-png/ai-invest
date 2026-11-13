@@ -1,0 +1,25 @@
+{
+  "release": "/opt/ai-invest-intraday/releases/20261113-korea-advisory-v1",
+  "ops_release": "/opt/ai-invest-ops/releases/20261113-korea-advisory-v1",
+  "effective_at": "2026-11-13T13:30:01.161340+08:00",
+  "verified_at": "2026-11-13T13:30:29.102653+08:00",
+  "policy": "korea-advisory-v1",
+  "changed_plans": [
+    {
+      "symbol": "sh513310",
+      "revision": 4
+    }
+  ],
+  "local_tests": 277,
+  "server_tests": 277,
+  "regression_tests_added": 11,
+  "database_integrity": "ok",
+  "source_hashes_match": true,
+  "public_javascript_verified": true,
+  "post_switch_fatal_errors": 0,
+  "actual_fills_unchanged": true,
+  "prices_quantities_permissions_unchanged": true,
+  "snapshot_korean_quote_age_seconds": 65.9,
+  "snapshot_korean_health": "ready_optional",
+  "profitability_validated": false
+}

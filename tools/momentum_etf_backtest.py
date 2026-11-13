@@ -35,12 +35,22 @@ try:
         MomentumConfig, STOP_LOSS_PCT, SignalSnapshot,
         evaluate_momentum_signal, rank_momentum_signals,
     )
+    from tools.momentum_versions import (
+        apply_version_to_snapshot,
+        parse_momentum_type,
+        version_label,
+    )
     from tools.trading_ledger import ExecutionConfig, TradingLedger, compute_buy_quantity
 except ModuleNotFoundError:  # 支持直接执行 tools/momentum_etf_backtest.py
     from etf_market_data import MarketDataSeries, load_etf_series, truncate_series
     from momentum_core import (
         MomentumConfig, STOP_LOSS_PCT, SignalSnapshot,
         evaluate_momentum_signal, rank_momentum_signals,
+    )
+    from momentum_versions import (
+        apply_version_to_snapshot,
+        parse_momentum_type,
+        version_label,
     )
     from trading_ledger import ExecutionConfig, TradingLedger, compute_buy_quantity
 
@@ -162,11 +172,19 @@ def run_backtest(
     end_date: str = None,
     freq: str = "weekly",
     momentum_period: int = 25,
+    momentum_type: str = "legacy",
     include_bench: bool = True,
     quiet: bool = False,
     market_data=None,
     execution: ExecutionConfig = ExecutionConfig(),
     switch_buffer: float = 1.0,
+    max_holding_days: int = 0,
+    position_mode: str = "full",
+    position_fractions: str = "1.0,0.7,0.5",
+    take_profit_pct: float = 0.0,
+    trailing_stop_pct: float = 0.0,
+    min_holding_days: int = 0,
+    sell_cooldown_days: int = 0,
 ) -> dict:
     """运行动量轮动回测。
 
@@ -181,12 +199,16 @@ def run_backtest(
     返回:
         { 回测结果字典 }
     """
+    momentum_type = parse_momentum_type(momentum_type)
     if not quiet:
         print(f"\n{'='*60}")
         print(f"  ETF 动量轮动回测")
         print(f"{'='*60}")
-        print(f"  池子: {len(pool)} 只  |  频率: {freq}  |  RSRS周期: {momentum_period}日  |  起始: {start_date}")
-        print(f"  规则: RSRS(年化斜率×R²)排名第一 + 收盘>MA{momentum_period} + 波动率不过热 + 量价过滤(放量2.5x/RSI>80剔除)")
+        print(f"  池子: {len(pool)} 只  |  频率: {freq}  |  动量: {version_label(momentum_type)} {momentum_period}日  |  起始: {start_date}")
+        if momentum_type == "legacy":
+            print(f"  规则: RSRS(年化斜率×R²)排名第一 + 收盘>MA{momentum_period} + 波动率不过热 + 量价过滤(放量2.5x/RSI>80剔除)")
+        else:
+            print(f"  规则: {version_label(momentum_type)}动量排名第一 + 收盘>MA{momentum_period} + 波动率不过热 + 量价过滤")
         print(f"  止损: 固定{STOP_LOSS_PCT*100:.0f}%")
 
     # ── 1. 获取所有ETF的K线数据 ──
@@ -304,6 +326,11 @@ def run_backtest(
     # ── 4. 初始化交易账本和持仓 ──
     if not quiet:
         print(f"\n  [4/4] 执行回测（逐日模拟，下一交易日开盘成交）...")
+        print(
+            f"  执行口径: 仓位={position_mode}"
+            f"{f'（{position_fractions}）' if position_mode == 'rule' else '（全仓）'} "
+            f"| 时间障碍={max_holding_days}天（0=关闭）"
+        )
 
     ex_config = execution
     ledger = TradingLedger(ex_config)
@@ -313,6 +340,27 @@ def run_backtest(
     stop_loss_audits: list[dict] = []
     pending_order = None
     last_close: dict[str, float] = {}  # 缺价时沿用最近已知收盘价
+    last_sell_date = None  # 最近一次卖出成交日（卖出冷却用）
+
+    def _parse_fractions(text):
+        parts = [float(x) for x in str(text).split(",") if x.strip()]
+        if len(parts) != 3:
+            # 与 CLI/函数默认及实盘 signal 的 position_rule 保持一致
+            return (1.0, 0.7, 0.5)
+        return tuple(min(1.0, max(0.0, v)) for v in parts)
+
+    rule_fractions = _parse_fractions(position_fractions)
+
+    def _position_fraction(target, lead_margin, mode):
+        """规则化仓位：strong → f0；medium 按领先幅度 f1/f2；none 0。"""
+        if mode != "rule":
+            return 1.0
+        strength = getattr(target, "signal_strength", "medium")
+        if strength == "strong":
+            return rule_fractions[0]
+        if strength == "medium":
+            return rule_fractions[1] if lead_margin >= 0.5 else rule_fractions[2]
+        return 0.0
 
     # 辅助: 查找订单所需标的均有正式开盘价的下一共同交易日。
     def _next_trading_day(signal_date: str, required_codes=()) -> str | None:
@@ -322,6 +370,12 @@ def run_backtest(
             if all(candidate in kline_index.get(code, {}) for code in required_codes):
                 return candidate
         return None
+
+    # 辅助: entry_date 到 current_date 之间的交易日数（不含 entry 当天）。
+    def _held_trading_days(entry_date: str | None, current_date: str) -> int:
+        if not entry_date:
+            return 10 ** 9
+        return sum(1 for d in all_dates if entry_date < d <= current_date)
 
     # 辅助: 将 LedgerEntry 转为旧格式交易记录
     def _make_trade(entry, action_label: str) -> dict:
@@ -344,6 +398,7 @@ def run_backtest(
     # ── 5. 逐日回测循环 ──
     for date in dates_in_range:
         stop_loss_triggered_today = False
+        time_barrier_triggered_today = False
         # 5a. 执行当天到期的 pending order（开盘价成交，含滑点）
         if pending_order and pending_order["exec_date"] == date:
             po = pending_order
@@ -354,6 +409,7 @@ def run_backtest(
             if po.get("buy"):
                 target_code = po["buy"]["code"]
                 target_open = all_klines[target_code][kline_index[target_code][date]]["open"]
+                preview_fraction = float(po["buy"].get("fraction") or 1.0)
                 available_cash = ledger.cash
                 if sell_required:
                     pos_code = position["code"]
@@ -363,7 +419,7 @@ def run_backtest(
                     )
                     available_cash += sell_cash_flow
                 if ledger.affordable_buy_quantity(
-                    available_cash, target_open
+                    available_cash * preview_fraction, target_open
                 ) < ex_config.board_lot:
                     pending_order = None
                     continue
@@ -381,8 +437,14 @@ def run_backtest(
                 )
                 if entry:
                     action_label = (
-                        "止损卖出"
+                        "止盈卖出"
+                        if po["sell"]["reason"].startswith("止盈")
+                        else "回撤止损卖出"
+                        if po["sell"]["reason"].startswith("回撤止损")
+                        else "止损卖出"
                         if po["sell"]["reason"].startswith("止损")
+                        else "时间障碍卖出"
+                        if po["sell"]["reason"].startswith("时间障碍")
                         else "卖出(无信号)"
                         if po["sell"]["reason"].startswith("池内无标的")
                         else "卖出"
@@ -390,6 +452,7 @@ def run_backtest(
                     trades.append(_make_trade(entry, action_label))
                     position = None
                     sell_succeeded = True
+                    last_sell_date = date
 
             # 买入只能在无需卖出或卖出已经成功后执行。
             if po.get("buy") and sell_succeeded:
@@ -398,7 +461,10 @@ def run_backtest(
                 if date in kline_index.get(to_code, {}):
                     idx = kline_index[to_code][date]
                     open_price = all_klines[to_code][idx]["open"]
-                    shares = ledger.affordable_buy_quantity(ledger.cash, open_price)
+                    fraction = float(buy_info.get("fraction") or 1.0)
+                    shares = ledger.affordable_buy_quantity(
+                        ledger.cash * fraction, open_price
+                    )
                     if shares >= ex_config.board_lot:
                         entry = ledger.add_buy(
                             signal_date=po["signal_date"],
@@ -415,6 +481,8 @@ def run_backtest(
                                 "shares": ledger_position.shares,
                                 "lots": ledger_position.lots,
                                 "entry_fill": entry.fill_price,
+                                "entry_date": date,
+                                "peak": entry.fill_price,
                             }
                             trades.append(_make_trade(entry, "买入"))
                 # 缺价: 保持持仓不动（若刚已卖出则持币）
@@ -433,38 +501,79 @@ def run_backtest(
             elif pos_code in last_close:
                 # 缺价: 沿用最近已知收盘价估值（不将持仓归零）
                 nav += position["shares"] * last_close[pos_code]
-            # 止损审计: 检查持仓收盘价是否触发固定止损线
+            # 止盈/止损审计: 更新持仓期最高收盘价，检查止盈/回撤止损/固定止损
             if position and "entry_fill" in position:
                 pos_code = position["code"]
                 if date in kline_index.get(pos_code, {}):
                     idx = kline_index[pos_code][date]
                     bar = all_klines[pos_code][idx]
                     c = bar["close"]
-                    stop_line = position["entry_fill"] * (1 - STOP_LOSS_PCT)
-                    stop_reason = f"止损（-{STOP_LOSS_PCT * 100:.0f}%）"
-                    if c <= stop_line:
-                        stop_loss_audits.append({
-                            "date": date,
-                            "code": pos_code,
-                            "entry_fill": position["entry_fill"],
-                            "close": c,
-                            "stop_line": round(stop_line, 4),
-                            "loss_pct": round((c / position["entry_fill"] - 1) * 100, 2),
-                        })
-                        # 真正执行止损：次日开盘清仓（与实盘 check_stop_loss 口径一致）。
+                    # 更新持仓期最高收盘价（高点回撤止损用）
+                    position["peak"] = max(position.get("peak", position["entry_fill"]), c)
+                    sell_reason = None
+                    # 最小持有期：持有不足 min_holding_days 个交易日时不触发止盈/回撤止损
+                    if _held_trading_days(position.get("entry_date"), date) >= min_holding_days:
+                        if take_profit_pct > 0 and c >= position["entry_fill"] * (1 + take_profit_pct):
+                            sell_reason = f"止盈（+{take_profit_pct * 100:.0f}%）"
+                        elif trailing_stop_pct > 0 and c <= position["peak"] * (1 - trailing_stop_pct):
+                            sell_reason = f"回撤止损（-{trailing_stop_pct * 100:.0f}%）"
+                    # 固定止损（始终生效，不受最小持有限制，与实盘 check_stop_loss 口径一致）
+                    if sell_reason is None:
+                        stop_line = position["entry_fill"] * (1 - STOP_LOSS_PCT)
+                        if c <= stop_line:
+                            sell_reason = f"止损（-{STOP_LOSS_PCT * 100:.0f}%）"
+                            stop_loss_audits.append({
+                                "date": date,
+                                "code": pos_code,
+                                "entry_fill": position["entry_fill"],
+                                "close": c,
+                                "stop_line": round(stop_line, 4),
+                                "loss_pct": round((c / position["entry_fill"] - 1) * 100, 2),
+                            })
+                    if sell_reason:
+                        # 真正执行卖出：次日开盘清仓（与实盘 check_stop_loss 口径一致）。
                         if pending_order is None:
                             exec_date = _next_trading_day(date, [pos_code])
                             if exec_date is not None:
                                 pending_order = {
                                     "signal_date": date,
                                     "exec_date": exec_date,
-                                    "sell": {"reason": stop_reason},
+                                    "sell": {"reason": sell_reason},
                                 }
                                 stop_loss_triggered_today = True
+            # 时间障碍: 持有超过 max_holding_days 天且未止损/未换出 → 次日开盘清仓
+            if (
+                max_holding_days > 0
+                and position
+                and position.get("entry_date")
+                and pending_order is None
+            ):
+                held_days = (
+                    datetime.strptime(date, "%Y-%m-%d")
+                    - datetime.strptime(position["entry_date"], "%Y-%m-%d")
+                ).days
+                if held_days >= max_holding_days:
+                    exec_date = _next_trading_day(date, [pos_code])
+                    if exec_date is not None:
+                        if not quiet:
+                            print(
+                                f"  ⏱ 时间障碍: {pos_code} 已持有 {held_days} 天，"
+                                "次日开盘清仓"
+                            )
+                        pending_order = {
+                            "signal_date": date,
+                            "exec_date": exec_date,
+                            "sell": {"reason": f"时间障碍（持有{max_holding_days}天）"},
+                        }
+                        time_barrier_triggered_today = True
         daily_nav.append((date, round(nav, 2)))
 
         # 5c. 信号检查日: 评估全量信号，按迟滞规则决策
-        if date in check_dates_set and not stop_loss_triggered_today:
+        if (
+            date in check_dates_set
+            and not stop_loss_triggered_today
+            and not time_barrier_triggered_today
+        ):
             signal_config = MomentumConfig(
                 rsrs_period=momentum_period,
                 # 策略规范: 收盘 > MA20（与信号扫描器 momentum_signal 保持一致）
@@ -476,9 +585,15 @@ def run_backtest(
                     continue
                 idx = kline_index[code][date]
                 klines = all_klines[code]
-                all_snapshots.append(
-                    evaluate_momentum_signal(code, tuple(klines), idx, signal_config)
+                snapshot = evaluate_momentum_signal(
+                    code, tuple(klines), idx, signal_config
                 )
+                if momentum_type != "legacy":
+                    snapshot = apply_version_to_snapshot(
+                        snapshot, tuple(klines), momentum_type, momentum_period,
+                        config=signal_config,
+                    )
+                all_snapshots.append(snapshot)
 
             holding_code = position["code"] if position else None
             try:
@@ -489,8 +604,27 @@ def run_backtest(
                 holding_code, all_snapshots, switch_buffer
             )
 
+            # 卖出冷却：冷却期内不买入（继续持币/持有空仓备选）。
+            if (
+                sell_cooldown_days > 0
+                and last_sell_date is not None
+                and _held_trading_days(last_sell_date, date) < sell_cooldown_days
+            ):
+                rotation["action"] = "hold"
+
             if rotation["action"] in ("buy", "switch") and rotation["target"]:
                 target_code = rotation["target"].code
+                scores_sorted = sorted(
+                    (s.raw_rsrs_score for s in all_snapshots), reverse=True
+                )
+                lead_margin = (
+                    scores_sorted[0] - scores_sorted[1]
+                    if len(scores_sorted) > 1
+                    else 0.0
+                )
+                buy_fraction = _position_fraction(
+                    rotation["target"], lead_margin, position_mode
+                )
                 if (position and position["code"] == target_code
                         and rotation["action"] == "hold"):
                     continue
@@ -511,6 +645,7 @@ def run_backtest(
                 pending_order["buy"] = {
                     "code": target_code,
                     "reason": rotation["reason"],
+                    "fraction": buy_fraction,
                 }
             elif rotation["action"] == "liquidate":
                 if position:
@@ -624,17 +759,27 @@ def run_backtest(
     avg_loss_amt = sum(abs(t["pnl"]) for t in loss_trades) / len(loss_trades) if loss_trades else 0
     profit_loss_ratio = avg_win_amt / avg_loss_amt if avg_loss_amt > 0 else 0
 
+    # 非静默模式输出时间障碍清仓笔数（静默模式由调用方通过 trades 统计）
+    if not quiet:
+        tb_count = sum(
+            1 for t in trades if str(t.get("reason", "")).startswith("时间障碍")
+        )
+        if tb_count:
+            print(f"  时间障碍清仓 {tb_count} 笔")
+
     # ── 10. 汇总结果 ──
     result = {
         "strategy": {
-            "name": "ETF动量轮动（RSRS v3.0）",
+            "name": f"ETF动量轮动（{version_label(momentum_type)} v3.0）",
             "rules": [
-                f"RSRS 动量（年化斜率×R²）排名第一",
+                f"{version_label(momentum_type)} 动量排名第一",
                 f"收盘价 > MA{momentum_period}",
                 "近20日年化波动率 ≤ 历史中位数×1.5",
             ],
             "frequency": freq,
             "pool": pool,
+            "momentum_type": momentum_type,
+            "momentum_type_label": version_label(momentum_type),
         },
         "period": {
             "requested_start": start_date,
@@ -979,6 +1124,7 @@ def run_rolling_backtest(
     step_months: int = 3,
     freq: str = "biweekly",
     momentum_period: int = 60,
+    momentum_type: str = "legacy",
     switch_buffer: float = 1.0,
     start_date: str = None,
     end_date: str = None,
@@ -1056,6 +1202,7 @@ def run_rolling_backtest(
             end_date=we,
             freq=freq,
             momentum_period=momentum_period,
+            momentum_type=momentum_type,
             include_bench=True,
             quiet=True,
             market_data=all_klines,
@@ -1294,6 +1441,11 @@ def main():
         help="动量/均线周期（默认20日）",
     )
     parser.add_argument(
+        "--momentum-type", default="legacy",
+        help="动量版本：legacy/simple/slope/weighted_slope/weighted_slope_v2/rsrs"
+             "（含 *_close 日线版；默认 legacy=原版RSRS）",
+    )
+    parser.add_argument(
         "--commission-rate", type=float, default=None,
         help="单边佣金费率（小数，如 0.00025=万2.5；默认 0.00025）",
     )
@@ -1335,6 +1487,34 @@ def main():
     parser.add_argument(
         "--switch-buffer", type=float, default=1.0,
         help="换仓迟滞系数（默认 1.0=无迟滞，≥1.0；如 1.25 表示挑战者RSRS需超持仓25%%才换仓）",
+    )
+    parser.add_argument(
+        "--max-holding-days", type=int, default=0,
+        help="最长持有天数（时间障碍：持有超期且未止损/未换出则清仓；0=关闭）",
+    )
+    parser.add_argument(
+        "--take-profit", type=float, default=0.0,
+        help="收益止盈阈值（小数，如 0.12=12%；0=关闭）",
+    )
+    parser.add_argument(
+        "--trailing-stop", type=float, default=0.0,
+        help="高点回撤止损阈值（小数，如 0.05=5%；0=关闭）",
+    )
+    parser.add_argument(
+        "--min-holding-days", type=int, default=0,
+        help="最小持有交易日数（持有不足不触发止盈/回撤止损；0=关闭）",
+    )
+    parser.add_argument(
+        "--sell-cooldown-days", type=int, default=0,
+        help="卖出冷却交易日数（卖出后 N 日内不买入；0=关闭）",
+    )
+    parser.add_argument(
+        "--position-mode", default="full", choices=["full", "rule"],
+        help="仓位模式：full=全仓；rule=按信号强度+领先幅度分档（strong全仓/medium 60%/40%）",
+    )
+    parser.add_argument(
+        "--position-fractions", default="1.0,0.7,0.5",
+        help="规则化仓位档位（strong, medium领先≥0.5, medium领先<0.5），默认 1.0,0.7,0.5",
     )
 
     args = parser.parse_args()
@@ -1379,6 +1559,7 @@ def main():
             step_months=args.step,
             freq=args.freq,
             momentum_period=args.momentum,
+            momentum_type=args.momentum_type,
             switch_buffer=args.switch_buffer,
             start_date=args.start if args.start != "2013-01-01" else None,
             end_date=args.end,
@@ -1406,9 +1587,17 @@ def main():
             end_date=args.end,
             freq=args.freq,
             momentum_period=args.momentum,
+            momentum_type=args.momentum_type,
             include_bench=not args.no_bench,
             switch_buffer=args.switch_buffer,
+            max_holding_days=args.max_holding_days,
+            position_mode=args.position_mode,
+            position_fractions=args.position_fractions,
             execution=execution,
+            take_profit_pct=args.take_profit,
+            trailing_stop_pct=args.trailing_stop,
+            min_holding_days=args.min_holding_days,
+            sell_cooldown_days=args.sell_cooldown_days,
         )
 
         if not result:

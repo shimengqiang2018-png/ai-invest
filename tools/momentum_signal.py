@@ -22,7 +22,11 @@ from datetime import datetime, time as datetime_time
 from zoneinfo import ZoneInfo
 
 try:
-    from tools.etf_market_data import load_etf_series
+    from tools.etf_market_data import (
+        MarketDataManifest,
+        MarketDataSeries,
+        load_etf_series,
+    )
     from tools.momentum_core import (
         MomentumConfig,
         STOP_LOSS_PCT,
@@ -30,10 +34,20 @@ try:
         rank_momentum_signals,
         select_rotation_target,
     )
+    from tools.momentum_versions import (
+        apply_version_to_snapshot,
+        parse_momentum_type,
+        version_label,
+    )
     from tools.strategy_models import RunStatus, StrategyError, strict_json_dumps
 except ModuleNotFoundError:  # 支持直接执行 tools/momentum_signal.py
-    from etf_market_data import load_etf_series
+    from etf_market_data import MarketDataManifest, MarketDataSeries, load_etf_series
     from momentum_core import MomentumConfig, STOP_LOSS_PCT, evaluate_momentum_signal, rank_momentum_signals, select_rotation_target
+    from momentum_versions import (
+        apply_version_to_snapshot,
+        parse_momentum_type,
+        version_label,
+    )
     from strategy_models import RunStatus, StrategyError, strict_json_dumps
 
 _TIMEOUT = 15
@@ -62,7 +76,71 @@ POOL = {
 # 防御资产: 所有标的都不通过时切换至此
 DEFENSIVE_CODE = "511880"
 
+# 扫描池：剔除上市 < 4 年的次新标的（563230 卫星/159582 半导体/501225 全球芯片/
+# 159667 工业母机），其余 16 只历史 ≥ 4.5 年，满足 252 日预热且信号有足够历史背书。
+CIFANG_POOL = {
+    "518880": "黄金ETF华安",
+    "162415": "美国消费LOF",
+    "159915": "创业板ETF",
+    "159985": "豆粕ETF",
+    "161226": "国投白银LOF",
+    "159941": "纳指ETF",
+    "513030": "德国ETF华安",
+    "161127": "标普生物LOF",
+    "159852": "软件ETF",
+    "512980": "传媒ETF",
+    "162719": "石油LOF",
+    "513090": "香港证券ETF",
+    "162411": "华宝油气LOF",
+    "159995": "芯片ETF",
+    "160723": "嘉实原油LOF",
+    "512200": "房地产ETF",
+}
+
 SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+def load_cifang_series(code: str):
+    """从次方量化缓存构造 MarketDataSeries，供扫描流程用统一 qfq 数据。
+
+    替代 etf_v2 缓存（后者各标的 end_date 不一致，导致扫描跨截面失败）。
+    """
+    path = os.path.join(_CACHE_DIR, f"etf_cifangquant_{code}_qfq.json")
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            payload = json.load(f)
+    except (OSError, ValueError):
+        return None
+    data = payload.get("data") or []
+    if not data:
+        return None
+    bars = tuple(data)
+    m = payload.get("manifest") or {}
+    manifest = MarketDataManifest(
+        schema_version=3,
+        code=code,
+        source="cifangquant",
+        adjustment="qfq",
+        volume_adjustment="none",
+        fetched_at=m.get("fetched_at", ""),
+        start_date=m.get("start_date", bars[0]["date"]),
+        end_date=m.get("end_date", bars[-1]["date"]),
+        bar_count=len(bars),
+        content_hash="",
+        adjustment_verified=False,
+        verification_source="cifangquant",
+        verification_version=0,
+        overlap_start=bars[0]["date"],
+        overlap_end=bars[-1]["date"],
+        overlap_count=len(bars),
+        verification_tolerance=0.005,
+        max_return_error=0.0,
+        overlap_content_hash="",
+        max_ratio_deviation=0.0,
+    )
+    return MarketDataSeries(bars, manifest)
 
 
 def determine_market_closed(last_bar_date: str, *, now: datetime | None = None) -> bool:
@@ -133,14 +211,17 @@ def scan(
     momentum_period=25,
     *,
     ma_period=20,
+    momentum_type="legacy",
     market_closed=None,
     now=None,
     series_by_code=None,
+    momentum_prices_by_code=None,
     config=None,
     holding=None,
     switch_buffer=1.0,
 ):
     """Scan one complete ETF cross-section and return a structured envelope."""
+    momentum_type = parse_momentum_type(momentum_type)
     config = config or MomentumConfig(
         rsrs_period=momentum_period, ma_period=ma_period
     )
@@ -208,6 +289,7 @@ def scan(
                 "formal": False,
                 "provisional": None if closed is None else not closed,
                 "signal_strength": "none",
+                "trend_strength": "中性",
             })
             continue
 
@@ -221,6 +303,11 @@ def scan(
             snapshot = evaluate_momentum_signal(
                 code, bars, len(bars) - 1, config
             )
+            if momentum_type != "legacy":
+                snapshot = apply_version_to_snapshot(
+                    snapshot, bars, momentum_type, momentum_period, config=config,
+                    price_series=(momentum_prices_by_code or {}).get(code),
+                )
         except Exception as exc:
             errors.append(StrategyError(
                 code=code,
@@ -239,6 +326,7 @@ def scan(
                 "formal": False,
                 "provisional": not item_closed,
                 "signal_strength": "none",
+                "trend_strength": "中性",
             })
             continue
 
@@ -290,6 +378,7 @@ def scan(
             "formal": item_formal,
             "provisional": not item_closed,
             "signal_strength": snapshot.signal_strength if formal_scan else "none",
+            "trend_strength": metrics["trend_strength"],
         })
 
     selected = None
@@ -317,6 +406,51 @@ def scan(
     elif not formal_scan:
         rotation = None  # 非正式扫描不产生操作建议
 
+    # 规则化仓位（B 档）：strong 全仓 / medium 领先≥0.5 七成 / 其余五成 / none 0
+    # 与回测引擎 position_mode=rule 的档位保持一致。
+    position_fraction = None
+    position_advice = ""
+    if pool_complete and formal_scan and rotation:
+        action = rotation.get("action")
+        target = rotation.get("target")
+        if action in ("buy", "switch") and target is not None:
+            scores_sorted = sorted(
+                (s.raw_rsrs_score for s in snapshots), reverse=True
+            )
+            lead_margin = (
+                scores_sorted[0] - scores_sorted[1]
+                if len(scores_sorted) > 1
+                else 0.0
+            )
+            strength = target.signal_strength
+            if strength == "strong":
+                position_fraction = 1.0
+                position_advice = "全仓（强信号）"
+            elif strength == "medium":
+                position_fraction = 0.7 if lead_margin >= 0.5 else 0.5
+                position_advice = (
+                    f"{int(position_fraction * 100)}% 仓（中等信号·领先"
+                    f"{'充足' if lead_margin >= 0.5 else '不足'}）"
+                )
+            else:
+                position_fraction = 0.0
+                position_advice = "持币（无有效信号）"
+        elif action == "hold":
+            position_advice = "继续持有"
+        elif action == "liquidate":
+            position_fraction = 0.0
+            position_advice = "清仓持币"
+        else:
+            position_advice = "持币等待"
+    elif not (pool_complete and formal_scan):
+        position_fraction = 0.0
+        position_advice = "持币（数据不足/非正式扫描）"
+    elif selected is None:
+        position_fraction = 0.0
+        position_advice = "持币等待"
+    else:
+        position_advice = "继续持有"
+
     if not pool_complete:
         status = RunStatus.UNKNOWN
         selected = None
@@ -334,7 +468,17 @@ def scan(
         "errors": errors,
         "selected": selected,
         "rotation": rotation,
+        "position_fraction": position_fraction,
+        "position_advice": position_advice,
+        "position_rule": {
+            "strong": 1.0,
+            "medium_high_lead": 0.7,
+            "medium_low_lead": 0.5,
+            "lead_threshold": 0.5,
+        },
         "pool_complete": pool_complete,
+        "momentum_type": momentum_type,
+        "momentum_type_label": version_label(momentum_type),
     }
 
 
@@ -383,9 +527,17 @@ def check_stop_loss(entry_code, entry_price, current_price=None):
 
 def main():
     parser = argparse.ArgumentParser(description="ETF动量轮动信号扫描 v2.0")
-    parser.add_argument("--pool", default="518880,513100,159915,510300,512880,512690,512010,588000,510500,513180",
-                        help="ETF池（逗号分隔）")
+    parser.add_argument("--pool", default="",
+                        help="ETF池（逗号分隔）；留空时用默认池（cifang 源默认 12 只老标的）")
+    parser.add_argument("--data-source", default="v2", choices=["v2", "cifang"],
+                        help="数据源：v2=本地契约缓存(etf_v2)；cifang=次方量化统一qfq缓存")
     parser.add_argument("--momentum", type=int, default=25, help="RSRS 计算周期（默认25日，v3.0 规范）")
+    parser.add_argument("--momentum-type", default="legacy",
+                        help="动量版本：legacy/simple/slope/weighted_slope/weighted_slope_v2/rsrs"
+                             "（含 *_close 日线版；默认 legacy=原版RSRS）")
+    parser.add_argument("--intraday-prices", default="",
+                        help="分时价 JSON 文件（{code: {date: 14:30价}}），"
+                             "存在时动量窗口用分时价（与调度/总览口径一致）")
     parser.add_argument("--ma-period", type=int, default=20, help="均线周期（默认20日）")
     parser.add_argument("--json", action="store_true", help="JSON输出")
     parser.add_argument("--entry", nargs=2, metavar=("CODE", "PRICE"),
@@ -419,10 +571,43 @@ def main():
         return
 
     # 信号扫描模式
-    codes = [c.strip() for c in args.pool.split(",") if c.strip()]
-    pool = {c: POOL.get(c, c) for c in codes}
+    if args.pool:
+        codes = [c.strip() for c in args.pool.split(",") if c.strip()]
+    elif args.data_source == "cifang":
+        codes = list(CIFANG_POOL.keys())
+    else:
+        codes = ["518880", "513100", "159915", "510300", "512880", "512690",
+                 "512010", "588000", "510500", "513180"]
+    pool = {c: POOL.get(c, CIFANG_POOL.get(c, c)) for c in codes}
+
+    momentum_type = parse_momentum_type(args.momentum_type)
+    momentum_prices_by_code = {}
+    if args.intraday_prices and os.path.exists(args.intraday_prices):
+        try:
+            with open(args.intraday_prices, encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                momentum_prices_by_code = loaded
+        except (OSError, ValueError) as exc:
+            print(f"提示: 分时价文件读取失败，回退日线: {exc}", file=sys.stderr)
+
+    # cifang 数据源：从次方量化统一 qfq 缓存构造 series，跨截面 end_date 一致
+    series_by_code = None
+    if args.data_source == "cifang":
+        series_by_code = {}
+        loaded_codes = []
+        for code in codes:
+            series = load_cifang_series(code)
+            if series is not None:
+                series_by_code[code] = series
+                loaded_codes.append(code)
+        codes = loaded_codes
+        pool = {c: pool[c] for c in codes}
 
     result = scan(pool, args.momentum, ma_period=args.ma_period,
+                  momentum_type=momentum_type,
+                  momentum_prices_by_code=momentum_prices_by_code,
+                  series_by_code=series_by_code,
                   holding=args.holding, switch_buffer=args.switch_buffer)
 
     if args.json:
@@ -435,9 +620,12 @@ def main():
     ranked_output = result["status"] in (RunStatus.OK, RunStatus.NO_SIGNAL)
     date_str = result["as_of"] or datetime.now(SHANGHAI).strftime("%Y-%m-%d")
     print("=" * 75)
-    print(f"  ETF 动量轮动 · RSRS 信号扫描 v2.0")
+    print(f"  ETF 动量轮动 · 信号扫描 v2.0（动量版本: {version_label(momentum_type)}）")
     print(f"  扫描日期: {date_str}  |  候选池: {len(results)} 只 ETF")
-    print(f"  核心指标: RSRS = 年化斜率 × R²（趋势强度 × 趋势质量）")
+    if momentum_type == "legacy":
+        print(f"  核心指标: RSRS = 年化斜率 × R²（趋势强度 × 趋势质量）")
+    else:
+        print(f"  核心指标: {version_label(momentum_type)} 动量（周期 {args.momentum} 日）")
     print(f"  过滤: 收盘>{ma_label} | 波动<历史中位×1.5 | 下行放量(distribution) | RSI<80")
     print("=" * 75)
 
@@ -460,7 +648,7 @@ def main():
         print(f"\n  {item_prefix} {strength_icon} {r['code']} {r['name']}")
 
         # RSRS 核心行
-        print(f"     RSRS: {r['rsrs_score']:.2f}  "
+        print(f"     RSRS: {r['rsrs_score']:.4f}  "
               f"(斜率 {r['slope_annual_pct']:+.1f}% × R² {r['r_squared']:.3f})  |  "
               f"20日涨幅 {r['pct_20d']:+.2f}%  |  5日 {r['pct_5d']:+.2f}%")
 
@@ -533,7 +721,7 @@ def main():
                   else f"站上 {ma_label} 且满足全部五项条件")
 
         print(f"  🟢 买入信号: {code} {name}")
-        print(f"     RSRS 得分: {best['rsrs_score']:.2f}/5  |  信号强度: {strength}")
+        print(f"     RSRS 得分: {best['rsrs_score']:.4f}/5  |  信号强度: {strength}")
         print(f"     当前价: {best['close']}  |  止损线: {round(best['close'] * (1 - STOP_LOSS_PCT), 4)}")
         print(f"     操作: {action}")
         print(f"     理由: {detail}")
@@ -551,7 +739,7 @@ def main():
         second = pass_list[1] if len(pass_list) > 1 else None
         if second:
             gap = best["rsrs_score"] - second["rsrs_score"]
-            print(f"     排名第2: {second['code']} {second['name']} (RSRS {second['rsrs_score']:.2f}, 差距 {gap:.2f})")
+            print(f"     排名第2: {second['code']} {second['name']} (RSRS {second['rsrs_score']:.4f}, 差距 {gap:.4f})")
     else:
         print(f"  🔴 无买入信号")
         print(f"     池内 {len(results)} 只 ETF 均不满足全部条件")

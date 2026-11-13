@@ -16,6 +16,7 @@ Usage (called automatically by Skills, no manual execution needed):
 """
 
 import argparse
+import ast
 import json
 import math
 import sys
@@ -285,32 +286,74 @@ def benford_check(values: list):
 # 5. Exact Calculator (精确计算器)
 # ---------------------------------------------------------------------------
 
+# Whitelisted arithmetic. Anything absent from this table — notably ** (Pow) —
+# is rejected by construction: there is no operator implementation to fall back on.
+_BIN_OPS = {
+    ast.Add: _CTX.add,
+    ast.Sub: _CTX.subtract,
+    ast.Mult: _CTX.multiply,
+    ast.Div: _CTX.divide,
+}
+
+_MAX_ABS_LITERAL = Decimal("1e30")
+_MAX_EXPR_LEN = 500
+
+
+def _eval_decimal(node) -> Decimal:
+    """Evaluate a parsed arithmetic expression in Decimal, rejecting all else.
+
+    Only numbers, unary +/-, and + - * / survive; every operand stays Decimal
+    so no float round-trip can introduce drift.
+    """
+    if isinstance(node, ast.Expression):
+        return _eval_decimal(node.body)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise ValueError(f"不支持的常量: {node.value!r}")
+        d = exact(node.value)
+        if not d.is_finite() or abs(d) > _MAX_ABS_LITERAL:
+            raise ValueError(f"字面量超出允许量级: {node.value!r}")
+        return d
+    if isinstance(node, ast.UnaryOp):
+        if isinstance(node.op, ast.UAdd):
+            return _eval_decimal(node.operand)
+        if isinstance(node.op, ast.USub):
+            return -_eval_decimal(node.operand)
+        raise ValueError(f"不支持的一元运算符: {type(node.op).__name__}")
+    if isinstance(node, ast.BinOp):
+        fn = _BIN_OPS.get(type(node.op))
+        if fn is None:
+            raise ValueError(f"不支持的运算符: {type(node.op).__name__}（** 不被支持）")
+        return fn(_eval_decimal(node.left), _eval_decimal(node.right))
+    raise ValueError(f"不支持的语法: {type(node).__name__}")
+
+
 def exact_calc(expr: str):
     """Evaluate a financial expression with exact decimal arithmetic.
 
-    Supports: +, -, *, /, (), numbers (including scientific notation).
+    Supports: +, -, *, /, (), unary +/-, numbers (including scientific notation).
+    Operands are Decimal end to end — no float round-trip — so 0.1 + 0.2 is 0.3.
+    Anything outside that grammar (including **) is rejected before evaluation,
+    which is what keeps e.g. 9**9**9 from hanging the process.
     """
     print("=" * 60)
     print("精确计算 (Exact Calculator)")
     print("=" * 60)
 
-    # Safe evaluation: only allow numbers and arithmetic
-    allowed = set("0123456789.+-*/() eE")
-    if not all(c in allowed for c in expr.replace(" ", "")):
-        print(f"  ❌ 不安全的表达式: {expr}")
+    if len(expr) > _MAX_EXPR_LEN:
+        print(f"  ❌ 表达式过长 ({len(expr)} > {_MAX_EXPR_LEN}): {expr[:60]}...")
         return None
 
     try:
-        # Replace scientific notation for Decimal compatibility
-        result = eval(expr, {"__builtins__": {}}, {})
-        d_result = exact(result)
-        print(f"  表达式: {expr}")
-        print(f"  结果:   {fmt_number(d_result)}")
-        print(f"  精确值: {d_result}")
-        return float(d_result)
-    except Exception as e:
-        print(f"  ❌ 计算错误: {e}")
+        d_result = _eval_decimal(ast.parse(expr, mode="eval"))
+    except (SyntaxError, ArithmeticError, ValueError) as e:
+        print(f"  ❌ 不安全的表达式或计算错误: {e}")
         return None
+
+    print(f"  表达式: {expr}")
+    print(f"  结果:   {fmt_number(d_result)}")
+    print(f"  精确值: {d_result}")
+    return float(d_result)
 
 
 # ---------------------------------------------------------------------------

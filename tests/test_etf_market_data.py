@@ -906,7 +906,9 @@ class MarketDataContractTests(unittest.TestCase):
         """Cache with today's end_date should return immediately without HTTP."""
         today = datetime.utcnow().strftime("%Y-%m-%d")
         with tempfile.TemporaryDirectory() as directory:
-            self.write_valid_cache(directory, code="518880", count=2, end_date=today)
+            cached = self.write_valid_cache(
+                directory, code="518880", count=2, end_date=today
+            )
             calls = []
 
             def transport(url):
@@ -915,7 +917,9 @@ class MarketDataContractTests(unittest.TestCase):
 
             series = load_etf_series("518880", count=2, cache_dir=directory, transport=transport)
             self.assertEqual([], calls, "fresh cache should not trigger any HTTP requests")
-            self.assertEqual(today, series.manifest.end_date)
+            # write_valid_cache 会回退到最近交易日（周末则为周五），
+            # 断言应是对"返回的就是缓存那份"，而不是等于今天。
+            self.assertEqual(cached.manifest.end_date, series.manifest.end_date)
 
     def test_refresh_ignores_fresh_cache_and_hits_network(self):
         """refresh=True 跳过新鲜缓存，强制联网重建。"""
