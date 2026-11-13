@@ -5,27 +5,18 @@
 基于 Claude Code 的价值投资研究 Skill 合集。四大师框架：巴菲特、芒格、段永平、李录。
 GitHub: xbtlin/ai-invest
 
+> 本仓库含**两套独立子系统**，代码互不依赖，改一侧不影响另一侧：
+> 1. **价值投资研究** — `skills/`、`reports/`、`codex-skills/`、`codex-prompts/`（见下文）
+> 2. **动量轮动交易系统** — `momentum-dashboard/` + `tools/momentum_*.py` + `tools/etf_*.py` + `tests/`（见「动量交易系统」一节）
+
 ## 报告目录结构
 
 所有报告按**公司名**建文件夹，公司相关的所有报告放在对应文件夹内：
 
 ```
 reports/
-├── AI产业研究/              — AI产业链全景研究（置顶）
-│   ├── AI五层蛋糕-产业全景研究-20260605.md
-│   └── AI五层蛋糕-公众号-20260605.md
-├── 腾讯/                    — 腾讯所有研究报告
-│   ├── 腾讯-research-20260408.md
-│   ├── 腾讯-earnings-2025Q4.md
-│   ├── 腾讯-management-20260409.md
-│   └── 腾讯-thesis.md
-├── 拼多多/                  — 拼多多所有研究报告
-├── 泡泡玛特/                — 泡泡玛特所有研究报告
-├── 核电-industry-20260409.md — 行业报告放根目录
-├── AI算力-funnel-20260509.md  — 漏斗筛选报告放根目录
-├── AI-轮动判断-20260509.md    — 主题级综合判断报告放根目录
-├── portfolio-latest.md       — 组合报告放根目录
-└── 多公司对比-checklist-20260408.md — 多公司报告放根目录
+├── {公司名}/                      — 公司相关报告全部放对应公司文件夹
+└── *-{类型}-{YYYYMMDD}.md         — 行业 / 漏斗 / 主题 / 组合 / 多公司报告放根目录
 ```
 
 ## 报告命名规范
@@ -85,14 +76,36 @@ reports/{公司名}/
 
 ## 常用命令
 
+### 投研侧工具
+
 ```bash
-# 推送报告到GitHub
-cd ~/ai-invest
+python3 tools/financial_rigor.py ...   # 市值/估值/交叉校验精确计算（Decimal）
+python3 tools/report_audit.py ...      # 报告发布前审计
+```
+
+### Codex 同步（改 `skills/` 后必须执行）
+
+```bash
+python3 scripts/sync-codex-skills.py
+python3 scripts/sync-codex-skills.py --check   # 只检查不写文件
+```
+
+### 推送报告到 GitHub
+
+```bash
 git add reports/xxx.md
 git commit -m "添加xxx报告"
 git pull --rebase origin main
 git push origin main
 ```
+
+## 动量交易系统（momentum-dashboard + tools）
+
+本地 Web 仪表盘 + 策略脚本（信号扫描、策略监测、回测、审计、选品）。
+
+**完整说明已移出常驻上下文**：分层结构、常用命令、测试跑法、数据流与全部约定见 `.claude/rules/momentum.md`，在改 `momentum-dashboard/`、`tools/momentum_*.py`、`tools/etf_*.py`、`tools/strategy_*.py`、`tests/` 前先读它。
+
+- **数据库 schema 变更属红线**：先改 `schema_mysql.sql`，改前必须向用户确认（代码不自动迁移，表结构与 `momentum_pools`/`grid_configs` 等初始数据需人工维护）。
 
 ## 注意事项
 
