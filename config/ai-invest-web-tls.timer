@@ -1,0 +1,12 @@
+[Unit]
+Description=Check AI Invest short-lived IP certificate renewal
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=30min
+RandomizedDelaySec=30
+Persistent=true
+Unit=ai-invest-web-tls.service
+
+[Install]
+WantedBy=timers.target

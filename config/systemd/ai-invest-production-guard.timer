@@ -1,0 +1,12 @@
+[Unit]
+Description=Check AI Invest production every minute
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Persistent=true
+Unit=ai-invest-production-guard.service
+
+[Install]
+WantedBy=timers.target

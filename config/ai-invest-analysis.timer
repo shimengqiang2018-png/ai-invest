@@ -1,0 +1,11 @@
+[Unit]
+Description=Generate daily ETF plans before 09:10 Asia/Shanghai
+[Timer]
+OnCalendar=*-*-* 08:55:00 Asia/Shanghai
+OnCalendar=*-*-* 09:00:00 Asia/Shanghai
+OnCalendar=*-*-* 09:05:00 Asia/Shanghai
+AccuracySec=1s
+Persistent=false
+Unit=ai-invest-analysis.service
+[Install]
+WantedBy=timers.target

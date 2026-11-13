@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {
+      "name": "financial-data",
+      "version": "sha256:61e1b3a99022bfa54e09b8276c12f6da6edc6c2bd690c13c32e147b2b122ce1e",
+      "files": {
+        "SKILL.md": "e8ba7a978ba7fb392880637fda407e0276ec60d30531e133ef565a16bdfab064"
+      }
+    },
+    {
+      "name": "investment-analyzer",
+      "version": "sha256:e0ccfe8abc3ca30d2c2d3d3452a0b241094bc510ef095a152ad8cc9a01565047",
+      "files": {
+        "SKILL.md": "175563fa510a435f1e305791b335e0c0ec6a89bd9b37af10d0603113931f5285",
+        "references/cycles.md": "10cc50ea7ed87053aa18e7249a559494c9466d2ed584e32f2c64db02ddb2d03f",
+        "references/masters.md": "1af53adc079371f71043c5aadc86f5ab80d1f7c4f77681a1d37ccf6cdaea5941",
+        "references/redflags.md": "fd268b33480e641ef1c03b60270b02c6151c886c9e0e82eca222eb6147640c47",
+        "references/valuation.md": "d11ddd240c25772f568c6f8ad23b220b73c352a524a8d14a016b8a4efc947649",
+        "scripts/ashare_data.py": "b823b12f0a275b78fe5d27ec607bb5f7ae2b451acc39d5cb05ec872954eb057f",
+        "scripts/fetch_data.py": "cc1453db0c8c9212cb0c0c4a755be6f72fe3744ea61da0a9f47b1163f8236154",
+        "scripts/grid_trading.py": "a9632400fc0f91f31e68471451388a6e19ce2244c6f8ed86d1003248dd1140b0",
+        "scripts/valuation.py": "5481bf7b4b5ee2574bef24bbd527234c30088da4ea9ff2eb73dfb16a855cd285"
+      }
+    },
+    {
+      "name": "portfolio-review",
+      "version": "sha256:b00cbc72b95626050a022fa82d6db9add66c3116706be398895ef08ae66d4856",
+      "files": {
+        "SKILL.md": "11158fab8de19d29592034b101f5ad0fffcb576ce167e5c5dcae529faee1757c"
+      }
+    }
+  ]
+}

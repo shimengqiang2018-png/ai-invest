@@ -1,0 +1,11 @@
+[Unit]
+Description=Check intraday gap replanning every five minutes after bar close
+
+[Timer]
+OnCalendar=*-*-* *:00/5:20
+AccuracySec=2s
+Persistent=true
+Unit=ai-invest-intraday-replan.service
+
+[Install]
+WantedBy=timers.target

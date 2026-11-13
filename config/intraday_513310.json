@@ -1,0 +1,23 @@
+{
+  "plan_date": "2026-11-12",
+  "symbol": "sh513310",
+  "base_quantity": 3900,
+  "trade_quantity": 500,
+  "max_trade_quantity": 1000,
+  "weights": {"chinext": 60, "hynix": 20, "samsung": 20},
+  "score_threshold": 60,
+  "buy_zone": [3.660, 3.675],
+  "sell_zone": [3.700, 3.720],
+  "sell_floor": 3.690,
+  "take_profit": 3.700,
+  "stop_loss": 3.645,
+  "reverse_stop": 3.730,
+  "breakout": 3.710,
+  "gap_limit": 0.01,
+  "commission_rate": 0.00005,
+  "minimum_commission": 0.20,
+  "poll_seconds": 30,
+  "quote_max_age_seconds": 120,
+  "bar_max_age_seconds": 390,
+  "notification_cooldown_seconds": 900
+}

@@ -1,0 +1,9 @@
+[Unit]
+Description=Obtain or renew AI Invest IP certificate
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/ai-invest-intraday/current/scripts/intraday-web-tls.sh
+TimeoutStartSec=180
