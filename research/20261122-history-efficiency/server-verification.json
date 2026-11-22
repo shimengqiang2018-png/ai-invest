@@ -1,0 +1,156 @@
+{
+  "verified_at": "2026-11-22T22:57:31.198668",
+  "main_pid": "292161",
+  "window_first": "2026-11-22 22:55:52",
+  "window_last": "2026-11-22 22:57:31",
+  "log_counters": {
+    "complete": 200,
+    "coverage_gap": 23,
+    "failed": 0,
+    "retry": 0,
+    "source cooldown": 0,
+    "blacklist": 0
+  },
+  "sample_checks": {
+    "no_extra_dec31_2024": true,
+    "2024_week_count_51": true,
+    "2025_first_week_volume": true,
+    "2025_first_week_amount": true,
+    "2025_first_week_open": true,
+    "2025_first_week_close": true,
+    "2025_first_week_high": true,
+    "2025_first_week_low": true
+  },
+  "sample_week_daily_dates": [
+    "2024-12-30",
+    "2024-12-31",
+    "2025-01-02",
+    "2025-01-03"
+  ],
+  "budget": {
+    "day": "2026-11-22",
+    "requests": 118,
+    "limit": 2000,
+    "bootstrap_day": "2026-11-22",
+    "last_send_epoch": 1795359448.183396,
+    "interval_seconds": 2.0
+  },
+  "manifest_counts": [
+    [
+      "15",
+      "complete",
+      3865
+    ],
+    [
+      "5",
+      "complete",
+      3855
+    ],
+    [
+      "d",
+      "complete",
+      4025
+    ],
+    [
+      "m",
+      "complete",
+      3974
+    ],
+    [
+      "w",
+      "complete",
+      3711
+    ],
+    [
+      "15",
+      "coverage_gap",
+      163
+    ],
+    [
+      "5",
+      "coverage_gap",
+      181
+    ],
+    [
+      "d",
+      "coverage_gap",
+      2519
+    ],
+    [
+      "m",
+      "coverage_gap",
+      110
+    ],
+    [
+      "w",
+      "coverage_gap",
+      355
+    ],
+    [
+      "15",
+      "expected_empty",
+      219
+    ],
+    [
+      "5",
+      "expected_empty",
+      219
+    ],
+    [
+      "d",
+      "expected_empty",
+      219
+    ],
+    [
+      "m",
+      "expected_empty",
+      219
+    ],
+    [
+      "w",
+      "expected_empty",
+      219
+    ],
+    [
+      "15",
+      "failed",
+      65
+    ],
+    [
+      "5",
+      "failed",
+      65
+    ],
+    [
+      "d",
+      "failed",
+      82
+    ],
+    [
+      "m",
+      "failed",
+      9
+    ],
+    [
+      "w",
+      "failed",
+      26
+    ],
+    [
+      "5",
+      "in_progress",
+      8
+    ],
+    [
+      "d",
+      "in_progress",
+      1
+    ],
+    [
+      "w",
+      "in_progress",
+      1
+    ]
+  ],
+  "service": "ActiveState=activating\nSubState=start"
+}

@@ -1,0 +1,4 @@
+# Optional public-source fallback decoder; existing BaoStock environment is retained.
+# AKShare's MIT Sina decoder is vendored with attribution, so broad AKShare dependencies
+# (pandas/network SDKs/etc.) are not required for these backups.
+py-mini-racer==0.6.0

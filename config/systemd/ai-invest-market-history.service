@@ -1,0 +1,24 @@
+[Unit]
+Description=Incremental mainboard market history after close
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ai-invest-monitor
+Group=ai-invest-monitor
+WorkingDirectory=/opt/ai-invest-market-history
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=AI_INVEST_LOG_ROOT=/data/log/ai-invest
+ExecStartPre=+/usr/bin/systemctl stop ai-invest-market-history-backfill.service
+ExecStart=/opt/ai-invest-market-history/venv/bin/python -m tools.baostock_transport --providers auto --root /var/lib/ai-invest-market-history update --start 2020-01-01 --recent-only
+ExecStopPost=+/usr/bin/systemctl start --no-block ai-invest-market-history-backfill.service
+TimeoutStartSec=6h
+Nice=10
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ai-invest-market-history /data/log/ai-invest

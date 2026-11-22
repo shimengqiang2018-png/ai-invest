@@ -1,0 +1,28 @@
+[Unit]
+Description=Resumable mainboard history backfill from 2020
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+User=ai-invest-monitor
+Group=ai-invest-monitor
+WorkingDirectory=/opt/ai-invest-market-history
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=AI_INVEST_LOG_ROOT=/data/log/ai-invest
+ExecStart=/opt/ai-invest-market-history/venv/bin/python -m tools.baostock_transport --providers auto --root /var/lib/ai-invest-market-history backfill --start 2020-01-01 --transport-seconds 45 --throttle 1.0 --workers 1
+TimeoutStartSec=48h
+Restart=on-failure
+RestartSec=15min
+Nice=10
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ai-invest-market-history /data/log/ai-invest
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,50 @@
+{
+  "asof": "2026-11-22T23:03:18.520520",
+  "universe": 3052,
+  "latest_trading_day": "2026-11-20",
+  "nontrading_or_preipo_years_per_frequency": 859,
+  "active_target_status_counts": {
+    "d": {
+      "complete": 3856,
+      "coverage_gap": 2519,
+      "in_progress": 1,
+      "pending": 14129
+    },
+    "5": {
+      "complete": 3692,
+      "coverage_gap": 98,
+      "in_progress": 8,
+      "failed": 60,
+      "pending": 16647
+    },
+    "15": {
+      "complete": 3704,
+      "coverage_gap": 80,
+      "failed": 58,
+      "pending": 16663
+    },
+    "w": {
+      "complete": 3670,
+      "coverage_gap": 172,
+      "pending": 16663
+    },
+    "m": {
+      "complete": 3811,
+      "coverage_gap": 31,
+      "pending": 16663
+    }
+  },
+  "ideal_remaining_primary_wire_calls_5m_plus_daily": 101524,
+  "remaining_5m_rows": 188222304,
+  "daily_codes_with_pending": 2475,
+  "minimum_wire_hours_at_2s": 56.4,
+  "quota_days_at_35000": 2.9,
+  "request_budget": {
+    "day": "2026-11-22",
+    "requests": 247,
+    "limit": 2000,
+    "bootstrap_day": "2026-11-22",
+    "last_send_epoch": 1795359796.9948246,
+    "interval_seconds": 2.0
+  }
+}
