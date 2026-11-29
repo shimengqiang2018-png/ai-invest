@@ -70,6 +70,64 @@ class SourceTests(unittest.TestCase):
         key=('2018-01-02',);old=bar(source='baostock');new=bar(source='sina');new['close']='999'
         self.assertEqual(merge_rows({key:old},{key:new},'d')[key]['close'],'10')
 
+    def test_monthly_merge_replaces_partial_month_with_latest_whole_bar(self):
+        october = bar('2026-10-30', source='baostock')
+        old = bar('2026-11-20', source='baostock')
+        earlier = bar('2026-11-23', source='baostock')
+        latest = bar('2026-11-27', source='tencent', amount='')
+        latest.update(volume='900', close='11', quality='amount_unknown')
+        result = merge_rows({(r['date'],): r for r in [october, old, earlier]},
+                            {(latest['date'],): latest}, 'm')
+        self.assertEqual(set(result), {('2026-10-30',), ('2026-11-27',)})
+        self.assertEqual(result[('2026-11-27',)], latest)
+        self.assertEqual(old['volume'], '100')  # Inputs are not mutated.
+
+    def test_monthly_older_response_cannot_replace_newer_snapshot(self):
+        latest = bar('2026-11-27', source='tencent', amount='')
+        stale = bar('2026-11-20', source='baostock')
+        next_year = bar('2027-11-26', source='baostock')
+        result = merge_rows({(latest['date'],): latest},
+                            {(r['date'],): r for r in [stale, next_year]}, 'm')
+        self.assertEqual(result, {(r['date'],): r for r in [latest, next_year]})
+
+    def test_monthly_equal_date_keeps_quality_priority_and_accepts_correction(self):
+        key = ('2026-11-27',)
+        old = bar(key[0], source='baostock')
+        lower = bar(key[0], source='sina')
+        self.assertEqual(merge_rows({key: old}, {key: lower}, 'm')[key], old)
+        corrected = dict(old, close='10.05')
+        self.assertEqual(merge_rows({key: old}, {key: corrected}, 'm')[key], corrected)
+        missing = dict(old, amount='')
+        self.assertEqual(merge_rows({key: missing}, {key: lower}, 'm')[key], lower)
+
+    def test_monthly_existing_duplicates_are_repaired_without_incoming_rows(self):
+        rows = [bar('2026-11-27'), bar('2026-11-20'), bar('2026-10-30')]
+        existing = {(r['date'],): r for r in rows}
+        repaired = merge_rows(existing, {}, 'm')
+        self.assertEqual(set(repaired), {('2026-11-27',), ('2026-10-30',)})
+        self.assertEqual(merge_rows(repaired, {}, 'm'), repaired)
+        self.assertEqual(len(merge_rows(existing, {}, 'd')), 3)
+
+    def test_monthly_merge_reports_dropped_and_superseded_snapshots(self):
+        october = bar('2026-10-30', source='baostock')
+        old = bar('2026-11-20', source='baostock')
+        latest = bar('2026-11-27', source='tencent', amount='')
+        stats = {}
+        result = merge_rows({(r['date'],): r for r in [october, old]},
+                            {(latest['date'],): latest}, 'm', stats=stats)
+        self.assertEqual(set(result), {('2026-10-30',), ('2026-11-27',)})
+        self.assertEqual(stats, {'input_rows': 3, 'output_rows': 2,
+                                 'duplicate_rows': 1, 'superseded_existing': 1})
+
+    def test_monthly_merge_stats_count_existing_duplicates_only(self):
+        rows = [bar('2026-11-27'), bar('2026-11-20'), bar('2026-10-30')]
+        stats = {}
+        merge_rows({(r['date'],): r for r in rows}, {}, 'm', stats=stats)
+        self.assertEqual(stats['input_rows'], 3)
+        self.assertEqual(stats['output_rows'], 2)
+        self.assertEqual(stats['duplicate_rows'], 1)
+        self.assertEqual(stats['superseded_existing'], 0)
+
     def test_minute_merge_uses_whole_day_never_cross_provider_splice(self):
         a=bar('2026-11-20','baostock',time='09:35');b=bar('2026-11-20','sina',time='09:35');c=bar('2026-11-20','sina',time='09:40')
         result=merge_rows({h.partition_key('5',a):a},{h.partition_key('5',b):b,h.partition_key('5',c):c},'5')

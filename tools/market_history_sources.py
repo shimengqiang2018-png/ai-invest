@@ -436,15 +436,56 @@ class MultiSourceAPI:
         raise SourceUnavailable('All independent sources in cooldown; inspect source-health.json')
 
 
-def merge_rows(existing, incoming, frequency):
+def merge_rows(existing, incoming, frequency, stats=None):
     """Keep richer/high-priority bars; never splice providers within one minute day.
 
-    日/周/月：按行优先保留「有成交额 + 源优先级更高」的版本。
+    日/周：按行优先保留「有成交额 + 源优先级更高」的版本。
+    月：同月仅保留截至日期最新的整根 bar；同日期再比较完整性与来源。
     5/15 分钟：以「天」为单位整段选择，绝不出现同一天一半来自 A 源、一半来自 B 源。
+
+    stats 是可选的可变字典，目前只在月线合并时填充，供调用方汇总日志：
+      input_rows / output_rows  合并前后行数
+      duplicate_rows            被丢弃的旧快照数（input_rows - output_rows）
+      superseded_existing       被 incoming 新快照取代的 existing 月份数
     """
     def rank(row):
         source=row.get('source','baostock').split('_daily_aggregate')[0]
         return (int(row.get('amount') not in ('',None)),SOURCE_RANK.get(source,0))
+    def bump(name):
+        if stats is not None:
+            stats[name] = stats.get(name, 0) + 1
+    if frequency == 'm':
+        months = {}
+        origins = {}
+        if stats is not None:
+            stats.setdefault('duplicate_rows', 0)
+            stats.setdefault('superseded_existing', 0)
+        # 月线口径：同一自然月只保留一根 bar。
+        # 未收盘月线的日期会随交易日推进（如 11-20 → 11-23 → 11-27），
+        # 这些是同一根累计 bar 的不同快照，既不能按日期并存，也不能相加量额。
+        # 先比截至日期，日期新者胜；同日期再比「成交额是否齐全 + 源优先级」，
+        # 同级时接受后到的值，便于用供应商修正覆盖旧值。
+        # 只挑选整行，不从旧快照补字段，也不做跨快照拼接。
+        for origin, part in (('existing', existing), ('incoming', incoming)):
+            for row in part.values():
+                at = date.fromisoformat(row['date'])
+                month = (at.year, at.month)
+                previous = months.get(month)
+                if (previous is None
+                        or (at.isoformat(), rank(row)) >= (previous['date'], rank(previous))):
+                    if previous is not None:
+                        bump('duplicate_rows')
+                        if origins[month] == 'existing' and origin == 'incoming':
+                            bump('superseded_existing')
+                    months[month] = row
+                    origins[month] = origin
+                else:
+                    bump('duplicate_rows')
+        output = {(row['date'],): row for row in months.values()}
+        if stats is not None:
+            stats['input_rows'] = len(existing) + len(incoming)
+            stats['output_rows'] = len(output)
+        return output
     if frequency not in {'5','15'}:
         output=dict(existing)
         for key,row in incoming.items():

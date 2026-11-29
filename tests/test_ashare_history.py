@@ -426,6 +426,43 @@ class DailyTests(DownloaderTestBase):
 # ---------------------------------------------------------------------------
 
 class WeeklyMonthlyTests(DownloaderTestBase):
+    def test_monthly_update_replaces_moving_date_and_repairs_cached_duplicates(self):
+        code = 'sh.600000'
+        self.api.add_security(code, ipo='1999-11-10')
+        self.api.set_calendar(date(2018, 1, 1), date(2018, 2, 2))
+        self.api.set_daily(code, weekdays(date(2018, 1, 2), date(2018, 2, 2)))
+        for recent_only in (False, True):
+            with self.subTest(recent_only=recent_only):
+                root = self.root / str(recent_only)
+                self.api.set_bars(code, 'm', ['2018-01-30'])
+                first = ah.Downloader(root, api=self.api, start='2018-01-01',
+                                      end='2018-01-30', frequencies=['d', 'm'],
+                                      derive_periods=False, log=lambda *a: None)
+                self.addCleanup(first.close)
+                first.backfill()
+                path = ah.partition_path(root, 'm', code, 2018)
+                old = ah.read_partition_rows(path)[0]
+                duplicate = dict(old, date='2018-01-29')
+                ah.write_partition_atomic(path, 'm',
+                                          {(r['date'],): r for r in [old, duplicate]})
+                for end in ['2018-01-31', '2018-02-02']:
+                    month_ends = ['2018-01-31']
+                    if end == '2018-02-02':
+                        month_ends.append(end)
+                    self.api.set_bars(code, 'm', month_ends)
+                    updater = ah.Downloader(root, api=self.api, start='2018-01-01',
+                                            end=end, frequencies=['d', 'm'],
+                                            recent_only=recent_only, log=lambda *a: None)
+                    self.addCleanup(updater.close)
+                    updater.update()
+                    saved = ah.read_partition_rows(path)
+                    self.assertEqual([r['date'] for r in saved], month_ends)
+                    self.assertEqual(updater.manifest.get_partition('m', code, 2018)['status'],
+                                     ah.STATUS_COMPLETE)
+                    before = path.read_bytes()
+                    updater.update()
+                    self.assertEqual(path.read_bytes(), before)
+
     def _setup_january(self, st_days=(), suspended_days=()):
         code = "sh.600000"
         self.api.add_security(code, ipo="1999-11-10")

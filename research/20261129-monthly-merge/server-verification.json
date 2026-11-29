@@ -1,0 +1,20 @@
+{
+  "verified_at": "2026-11-29T15:42:24.774202",
+  "monthly_active_status_counts": {
+    "complete": 20495,
+    "expected_empty": 859,
+    "coverage_gap": 17
+  },
+  "duplicate_month_partitions": [],
+  "backed_up_partitions_verified_unchanged_latest_bars": 2778,
+  "last_month_ohlcva_daily_checks_passed": 2778,
+  "last_month_ohlcva_daily_mismatches": [],
+  "request_budget": {
+    "day": "2026-11-29",
+    "requests": 4763,
+    "limit": 35000,
+    "bootstrap_day": "2026-11-22",
+    "last_send_epoch": 1795937918.3677921,
+    "interval_seconds": 2.0
+  }
+}
