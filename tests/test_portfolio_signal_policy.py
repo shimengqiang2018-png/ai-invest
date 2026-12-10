@@ -8,6 +8,15 @@ from tools import intraday_t_monitor as monitor
 
 
 class PortfolioPolicyTests(unittest.TestCase):
+    def test_hold_day_still_checks_account_floor(self):
+        account=deepcopy(self.account)
+        account.update(cash='10000',other_assets='0')
+        cfg=self.config('2026-11-18',account)
+        now=self.now('2026-11-18')
+        report=policy.assess(cfg,{'history':[]},account,self.quotes(now),now)
+        self.assertEqual(report['status'],'portfolio_blocked')
+        self.assertEqual(report['events'][0]['kind'],'PORTFOLIO_RISK_REVIEW')
+
     def setUp(self):
         self.template = monitor.load_config(monitor.DEFAULT_CONFIG)
         self.account = {'cash': '60000', 'other_assets': '16000', 'initial_capital': '76000',
@@ -52,6 +61,23 @@ class PortfolioPolicyTests(unittest.TestCase):
                 self.assertNotIn(old, cfg)
         self.assertIn('buy_zone', original)
         self.assertIn('buy_zone', self.template)
+
+    def test_lower_exposure_uses_frozen_budget_and_stricter_purchase_floor(self):
+        day = date(2026, 11, 17)
+        previous = {'status': 'complete', 'strategy_policy': policy.VERSION, 'plan_date': '2026-11-16'}
+        inputs = self.inputs(previous['plan_date'])
+        weights = {symbol: '.10' for symbol in policy.SYMBOLS}
+        for floor, expected in [('50000', 'buy'), ('80000', 'hold')]:
+            records = policy.build_records(self.account, inputs, self.template, day, 'test', previous,
+                                           target_weights=weights, buy_floor=floor)
+            for record in records:
+                cfg = record['config']
+                allocation = cfg['allocation']
+                policy.validate_config(cfg)
+                self.assertEqual(Decimal(allocation['target_notional']), Decimal('7600'))
+                self.assertEqual(allocation['action'], expected)
+                self.assertEqual(Decimal(allocation['buy_floor']), max(Decimal('60800'), Decimal(floor)))
+                self.assertTrue(cfg['rebalance_reminder_once'])
 
     def test_first_week_session_sell_targets_use_prior_nav(self):
         account = deepcopy(self.account)
@@ -141,6 +167,37 @@ class PortfolioPolicyTests(unittest.TestCase):
         self.assertEqual(report['allocation']['forecast_remaining_quantity'], 1700)
         self.assertEqual(report['events'][0]['quantity'], 900)
 
+    def sell_setup(self):
+        account = deepcopy(self.account)
+        account.update(cash='40000', other_assets='12000')
+        account['holdings'][0]['quantity'] = 6000
+        cfg = self.config('2026-11-16', account)
+        return cfg, account, self.now('2026-11-16')
+
+    def test_missing_sellable_quantity_blocks_and_never_pretends_completed(self):
+        cfg, account, now = self.sell_setup()
+        report = policy.assess(cfg, {}, account, self.quotes(now), now, sellable={cfg['symbol']: None})
+        self.assertEqual(report['status'], 'portfolio_blocked')
+        self.assertEqual(report['allocation']['sellable_status'], 'missing')
+        self.assertIn('available_quantity', report['reasons'][0])
+        self.assertEqual(report['allocation']['remaining_quantity'], 0)
+        self.assertFalse(report['events'])
+
+    def test_explicit_zero_sellable_is_hold_with_reason_not_completed(self):
+        cfg, account, now = self.sell_setup()
+        report = policy.assess(cfg, {}, account, self.quotes(now), now, sellable={cfg['symbol']: 0})
+        self.assertEqual(report['status'], 'portfolio_hold')
+        self.assertEqual(report['allocation']['sellable_status'], 'zero')
+        self.assertIn('可卖份额为0', report['reasons'][0])
+        self.assertFalse(report['events'])
+
+    def test_zero_sellable_after_planned_quantity_is_completed(self):
+        cfg, account, now = self.sell_setup()
+        state = {}
+        policy.record_fill(state, 'sell', cfg['allocation']['planned_quantity'], 4, cfg, now, account)
+        report = policy.assess(cfg, state, account, self.quotes(now), now, sellable={cfg['symbol']: 0})
+        self.assertEqual(report['status'], 'portfolio_completed')
+
     def test_stale_quote_bad_book_revision_and_pending_T_block(self):
         cfg, now = self.config(), self.now()
         cases = []
@@ -169,14 +226,41 @@ class PortfolioPolicyTests(unittest.TestCase):
         account['holdings'][0]['quantity'] = 6000
         sell_cfg = self.config('2026-11-16', account)
         report = policy.assess(sell_cfg, {}, account, self.quotes(self.now('2026-11-16')), self.now('2026-11-16'))
-        self.assertEqual(report['events'][0]['kind'], 'PORTFOLIO_SELL')
+        self.assertIn('PORTFOLIO_SELL',{event['kind'] for event in report['events']})
+        self.assertIn('PORTFOLIO_RISK_REVIEW',{event['kind'] for event in report['events']})
+
+    def test_halt_marks_previous_close_blocks_buy_and_allows_other_sell(self):
+        account=deepcopy(self.account)
+        halted=account['holdings'][1]['symbol']
+        account['holdings'][1]['quantity']=100
+        buy=self.config(account=account)
+        now=self.now().replace(hour=10,minute=0)
+        quotes=self.quotes(now)
+        quotes[halted].previous=3.8
+        notice={halted:{'verified_session_start':'10:30','verified_session_source':'https://example.test/notice'}}
+        indicative=policy.assess(buy,{},account,quotes,now,opening_halts=notice)
+        self.assertEqual(indicative['portfolio_risk']['status'],'indicative')
+        self.assertEqual(indicative['portfolio_risk']['indicative_marks'][halted]['price'],'3.8')
+        self.assertFalse(indicative['events'])
+        quotes[halted].bid=None
+        no_notice=policy.assess(buy,{},account,quotes,now)
+        self.assertEqual(no_notice['portfolio_risk']['indicative_marks'][halted]['basis'],'last_price_without_valid_book')
+        resumed=policy.assess(buy,{},account,self.quotes(now),now)
+        self.assertEqual(resumed['portfolio_risk']['status'],'ready')
+        self.assertEqual(resumed['events'][0]['kind'],'PORTFOLIO_BUY')
+        sell,account,now=self.sell_setup()
+        account['holdings'][1]['quantity']=100
+        quotes=self.quotes(now)
+        quotes[halted].previous=3.8
+        sell_report=policy.assess(sell,{},account,quotes,now,opening_halts=notice)
+        self.assertEqual(sell_report['events'][0]['kind'],'PORTFOLIO_SELL')
 
     def test_floor_blocks_buy_and_records_real_off_policy_facts(self):
         account = deepcopy(self.account)
         account.update(cash='50000', other_assets='0')
         cfg = self.config(account=account)
         self.assertEqual(cfg['allocation']['action'], 'hold')
-        self.assertFalse(policy.assess(cfg, {}, account, self.quotes(self.now()), self.now())['events'])
+        self.assertEqual({event['kind'] for event in policy.assess(cfg, {}, account, self.quotes(self.now()), self.now())['events']},{'PORTFOLIO_RISK_REVIEW'})
         state = {}
         record = policy.record_fill(state, 'buy', 1000, 100, cfg, self.now(), account)
         self.assertIn('actual_buy_exceeds_frozen_cash_budget', record['policy_violations'])

@@ -1,26 +1,9 @@
 #!/usr/bin/env python3
-"""企业微信消息推送：让程序直接给你微信发消息。
+"""旧企业微信配置及通知入口。公开的发送函数现使用飞书。
 
-两种模式（自动选择，配置了哪种用哪种，Webhook 优先）:
-
-模式一：群机器人 Webhook —— 推荐，零门槛
-  无需可信IP、无需可信域名、无需企业认证、无需公网服务器。
-  消息发到一个企业微信内部群；开启「微信插件」后个人微信可直接收。
-  频率限制 20 条/分钟，支持文本/Markdown/图片/文件/图文。
-
-  配置（约 3 分钟）:
-  1. 手机企业微信 → 「消息」页右上角「+」→ 发起群聊 → 内部群
-     （群可以只有你一个人；若提示人数不足，先拉一个好友进企业通讯录）
-  2. 进群 → 右上角「…」→ 消息推送（旧版叫「群机器人」）→ 添加 → 创建
-  3. 复制 Webhook 地址:
-     https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=693axxxx-xxxx-...
-  4. .env 加一行（只填 key= 后面那串；直接贴整条 URL 也能识别）:
-     WECOM_WEBHOOK_KEY=693axxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-
-模式二：自建应用消息 —— 需要可信IP，个人未认证企业配置繁琐，不推荐
-  需先设置可信域名（ICP备案）或公网可达的接收消息服务器，才能配可信IP。
-  配置: WECOM_CORP_ID / WECOM_SECRET / WECOM_AGENT_ID
-  （个人未认证企业走不通时可回退到模式一）
+公开的发送函数读取 FEISHU_WEBHOOK_URL，兼容旧模块名和函数名。
+显式调用分发器的 wecom 通道时，使用 WECOM_WEBHOOK_KEY 或
+WECOM_CORP_ID / WECOM_SECRET / WECOM_AGENT_ID。
 
 用法（代码中）:
   from tools.wecom_notify import send_text, send_markdown, notify_signal
@@ -56,30 +39,24 @@ _CN_TZ = timezone(timedelta(hours=8))
 
 def _load_config() -> dict:
     """从 .env 与 os.environ 读取企业微信配置。"""
-    env_path = os.path.join(PROJECT_DIR, ".env")
-    if os.path.exists(env_path):
-        with open(env_path, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, _, value = line.partition("=")
-                key, value = key.strip(), value.strip().strip("\"'")
-                if key not in os.environ:
-                    os.environ[key] = value
+    try:
+        from tools.notification_config import load_environment
+    except ModuleNotFoundError:
+        from notification_config import load_environment
+    env = load_environment()
 
     # 用户可能整条 URL 粘进来，容错提取 key
-    webhook_key = os.environ.get("WECOM_WEBHOOK_KEY", "").strip()
+    webhook_key = env.get("WECOM_WEBHOOK_KEY", "").strip()
     if "key=" in webhook_key:
         webhook_key = webhook_key.split("key=", 1)[1].split("&", 1)[0].strip()
 
     return {
         "webhook_key": webhook_key,
-        "corp_id": os.environ.get("WECOM_CORP_ID", ""),
-        "secret": os.environ.get("WECOM_SECRET", ""),
-        "agent_id": os.environ.get("WECOM_AGENT_ID", ""),
+        "corp_id": env.get("WECOM_CORP_ID", ""),
+        "secret": env.get("WECOM_SECRET", ""),
+        "agent_id": env.get("WECOM_AGENT_ID", ""),
         # 自建应用模式的接收人 userid；@all = 企业内所有人
-        "to_user": os.environ.get("WECOM_TO_USER", "@all"),
+        "to_user": env.get("WECOM_TO_USER", "@all"),
     }
 
 
@@ -178,18 +155,21 @@ def _send(cfg: dict, msgtype: str, content: str, to_user: str | None) -> dict:
 
 
 def send_text(content: str, to_user: str | None = None) -> dict:
-    """发送纯文本消息（Webhook 模式最长 2048 字节）。"""
-    return _send(_load_config(), "text", content, to_user)
+    """通过兼容入口向飞书发送纯文本。"""
+    try:
+        from tools.notification_dispatch import send_text as dispatch
+    except ModuleNotFoundError:
+        from notification_dispatch import send_text as dispatch
+    return dispatch(content, to_user)
 
 
 def send_markdown(content: str, to_user: str | None = None) -> dict:
-    """发送 Markdown 消息（Webhook 模式最长 4096 字节）。
-
-    支持 # 标题、**加粗**、> 引用、[链接](url)、
-    <font color="info">绿</font>/<font color="warning">橙红</font>/
-    <font color="comment">灰</font>。不支持表格和列表语法。
-    """
-    return _send(_load_config(), "markdown", content, to_user)
+    """通过兼容入口向飞书发送 Markdown 卡片。"""
+    try:
+        from tools.notification_dispatch import send_markdown as dispatch
+    except ModuleNotFoundError:
+        from notification_dispatch import send_markdown as dispatch
+    return dispatch(content, to_user)
 
 
 # ============================================================
@@ -250,7 +230,7 @@ def notify_momentum_scan(ranking: list[tuple[str, str]], top_n: int = 3) -> dict
 # ============================================================
 
 def _main() -> None:
-    parser = argparse.ArgumentParser(description="企业微信消息推送")
+    parser = argparse.ArgumentParser(description="飞书消息推送（兼容旧命令）")
     parser.add_argument("-t", "--text", help="发送纯文本内容")
     parser.add_argument("-m", "--markdown", help="发送 Markdown 内容（\\n 表示换行）")
     args = parser.parse_args()
@@ -262,7 +242,7 @@ def _main() -> None:
         send_markdown(args.markdown.replace("\\n", "\n"))
         print("✅ Markdown 消息已发送")
     else:
-        send_text("✅ 企业微信推送配置成功！这条消息来自 ai-invest 程序。")
+        send_text("✅ 飞书推送配置成功！这条消息来自 ai-invest 程序。")
         send_markdown(
             "## 🎉 Markdown 消息测试\n"
             "> 支持标题、**加粗**、引用格式\n\n"
@@ -271,7 +251,7 @@ def _main() -> None:
             "2. 回测结果\n"
             "3. 动量扫描 / RSRS 状态"
         )
-        print("✅ 两条测试消息已发送，请查看企业微信或微信")
+        print("✅ 两条测试消息已发送，请查看飞书群")
 
 
 if __name__ == "__main__":

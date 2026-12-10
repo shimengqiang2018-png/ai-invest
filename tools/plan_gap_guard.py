@@ -1,7 +1,6 @@
 """Explicit price validity basis for original and causally rebuilt plans."""
 from datetime import datetime
 from decimal import Decimal
-import math
 
 VERSION='intraday-gap-replan-v1'
 

@@ -19,8 +19,7 @@ import argparse
 import ast
 import json
 import math
-import sys
-from decimal import Decimal, Context, ROUND_HALF_EVEN, InvalidOperation
+from decimal import Decimal, Context, ROUND_HALF_EVEN
 
 # ---------------------------------------------------------------------------
 # Exact Decimal Engine (no floating-point drift)

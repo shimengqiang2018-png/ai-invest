@@ -3,7 +3,6 @@
 from contextlib import nullcontext
 from datetime import datetime,timedelta
 from decimal import Decimal
-from pathlib import Path
 import argparse
 import copy
 import fcntl
@@ -13,10 +12,12 @@ from statistics import median
 import uuid
 try:
     from tools import daily_plan_generator as g, intraday_t_monitor as m, daily_plan_data as data, plan_gap_guard as gap
+    from tools import service_logging
     from tools.trading_workspace import PlanStore,fetch_plan_markets
     from tools.trading_account import account_view,nav_and_budget
 except ModuleNotFoundError:
     import daily_plan_generator as g, intraday_t_monitor as m, daily_plan_data as data, plan_gap_guard as gap
+    import service_logging
     from trading_workspace import PlanStore,fetch_plan_markets
     from trading_account import account_view,nav_and_budget
 
@@ -266,7 +267,7 @@ def run(store,preview=False,now=None):
             published=publish(store,plan,item,research,evidence,account_hash,model,job_id,datetime.now(m.CN))
             result.update(status='published',message='跳空后新计划已发布，等待发布后的闭合线及实时确认',revision=published['revision'],model=model,
                 prices={k:published['config'][k] for k in ('buy_zone','sell_zone','sell_floor','stop_loss','reverse_stop','take_profit')})
-            try:m.notify(f"{plan['config']['symbol']} 日内重规划已发布｜版本{published['revision']}\n{g.execution_summary([published])}\n旧开盘跳空已留档；新版本按已验证闭合价格基准及原1%偏离门槛校验，必须等待发布后闭合线。仅通知，不自动下单。",'wecom')
+            try:m.notify(f"{plan['config']['symbol']} 日内重规划已发布｜版本{published['revision']}\n{g.execution_summary([published])}\n旧开盘跳空已留档；新版本按已验证闭合价格基准及原1%偏离门槛校验，必须等待发布后闭合线。仅通知，不自动下单。",'feishu')
             except (Exception,SystemExit) as exc:result['notification_error']=type(exc).__name__
     except ValueError as exc:result.update(status='waiting' if result['status']=='waiting' else 'rejected',message=str(exc)[:240])
     except Exception as exc:result.update(status='failed',message=type(exc).__name__)
@@ -277,12 +278,22 @@ def run(store,preview=False,now=None):
     if not preview:g.atomic_json(status_path(store,plan),result)
     return result
 
-if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--runtime',default=str(m.DEFAULT_RUNTIME));parser.add_argument('--config',default=str(m.DEFAULT_CONFIG));parser.add_argument('--preview',action='store_true');args=parser.parse_args()
+def main(argv=None):
+    log=service_logging.setup('intraday-replan');started=time.monotonic()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--runtime',default=str(m.DEFAULT_RUNTIME));parser.add_argument('--config',default=str(m.DEFAULT_CONFIG));parser.add_argument('--preview',action='store_true');args=parser.parse_args(argv)
+    log.info('start preview=%s runtime=%s',args.preview,args.runtime)
     store=PlanStore(args.runtime,args.config);lock=(store.runtime/'intraday-replan.lock').open('a+')
     try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     except BlockingIOError:
+        log.info('skipped reason=replan_busy elapsed=%.2fs',time.monotonic()-started)
         print(json.dumps({'status':'replan_busy'}));raise SystemExit(0)
-    result=run(store,args.preview);g.atomic_json(store.runtime/'health/intraday-replan.json',{k:result.get(k) for k in ('status','at','started_at','finished_at','symbol','message')})
+    try:
+        result=run(store,args.preview)
+    except BaseException as exc:
+        log.exception('failed error=%s elapsed=%.2fs',service_logging.exception_text(exc),time.monotonic()-started);raise
+    g.atomic_json(store.runtime/'health/intraday-replan.json',{k:result.get(k) for k in ('status','at','started_at','finished_at','symbol','message')})
+    log.info('done status=%s symbol=%s revision=%s elapsed=%.2fs',result.get('status'),result.get('symbol'),result.get('revision'),time.monotonic()-started)
     print(json.dumps({k:result.get(k) for k in ('status','analysis_id','symbol','revision','message')},ensure_ascii=False),flush=True)
     if result['status']=='failed':raise SystemExit(1)
+
+if __name__=='__main__':main()

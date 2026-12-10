@@ -1,5 +1,7 @@
+import contextlib
 import copy
 from datetime import datetime, timedelta
+import io
 import json
 from pathlib import Path
 import sys
@@ -201,6 +203,14 @@ class MonitorTests(unittest.TestCase):
                 self.assertEqual(send.call_count, 0)
                 self.assertEqual(self.state["notified"], {})
 
+    def test_legacy_remote_channels_report_feishu_delivery(self):
+        for channel in ("feishu", "wecom", "all"):
+            with self.subTest(channel=channel), contextlib.redirect_stdout(io.StringIO()):
+                with patch.object(m.feishu_notify, "send_text", return_value={"errcode": 0}) as send:
+                    delivery = m.notify("交易工作台通知", channel)
+                send.assert_called_once_with("交易工作台通知")
+                self.assertEqual(delivery["accepted_channels"], ["feishu"])
+
     def test_dedup_survives_restart_and_failed_delivery_retries(self):
         with tempfile.TemporaryDirectory() as tmp:
             runtime = Path(tmp)
@@ -221,6 +231,87 @@ class MonitorTests(unittest.TestCase):
             (Path(tmp)/"state.json").write_text("{}")
             with self.assertRaises(ValueError):
                 m.load_state(Path(tmp))
+
+
+class ManualCliIdempotencyTests(unittest.TestCase):
+    """The legacy single-symbol CLI must share the idempotent registration core."""
+
+    REQ = 'cli-monitor-000001'
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.cfg = m.load_config(m.DEFAULT_CONFIG)
+        self.cfg['plan_date'] = datetime.now(m.CN).date().isoformat()
+        self.config = self.root / 'plan.json'
+        self.config.write_text(json.dumps(self.cfg))
+        self.runtime = self.root / 'state'
+
+    def run_cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            m.main(['--config', str(self.config), '--runtime', str(self.runtime), *args])
+        lines = out.getvalue().strip().splitlines()
+        return (json.loads(lines[-1]) if lines else None), err.getvalue()
+
+    def state(self):
+        return m.load_state(self.runtime)
+
+    def test_fill_retry_same_id_is_idempotent_and_conflict_rejected(self):
+        args = ('--fill', 'buy', '--quantity', '500', '--price', '3.67', '--request-id', self.REQ)
+        first, err = self.run_cli(*args)
+        second, _ = self.run_cli(*args)
+        self.assertEqual(err, '')
+        self.assertEqual(first['id'], second['id'])
+        self.assertEqual(len(self.state()['history']), 1)
+        with self.assertRaises(ValueError):
+            self.run_cli('--fill', 'buy', '--quantity', '500', '--price', '3.68', '--request-id', self.REQ)
+        self.assertEqual(len(self.state()['history']), 1)
+
+    def test_missing_id_warns_and_does_not_pretend_to_deduplicate(self):
+        record, err = self.run_cli('--fill', 'buy', '--quantity', '500', '--price', '3.67')
+        self.assertIn('未提供--request-id', err)
+        self.assertIn('重复执行会重复登记成交', err)
+        self.assertNotIn('request_id', record)
+        self.assertEqual(len(self.state()['history']), 1)
+
+    def test_invalid_request_id_is_rejected_before_any_change(self):
+        with self.assertRaises(ValueError):
+            self.run_cli('--fill', 'buy', '--quantity', '500', '--price', '3.67', '--request-id', 'short')
+        self.assertFalse(self.state().get('history'))
+
+    def test_keep_reduction_retry_and_conflict(self):
+        m.save_state(self.runtime, {'position': {'side': 'short', 'quantity': 100, 'entry': '4',
+                                                 'entry_fee': '.2', 'day': self.cfg['plan_date'],
+                                                 'entry_at': datetime.now(m.CN).isoformat()},
+                                    'completed': {}, 'notified': {}})
+        args = ('--keep-reduction', '--request-id', 'cli-reduce-0000001')
+        first, _ = self.run_cli(*args)
+        second, _ = self.run_cli(*args)
+        self.assertEqual(first['id'], second['id'])
+        state = self.state()
+        self.assertEqual(state['base_reduction'], 100)
+        self.assertEqual(len(state['history']), 1)
+        with self.assertRaises(ValueError):
+            self.run_cli('--fill', 'buy', '--quantity', '100', '--price', '4',
+                         '--request-id', 'cli-reduce-0000001')
+        self.assertEqual(self.state()['base_reduction'], 100)
+        self.assertEqual(len(self.state()['history']), 1)
+
+    def test_audit_failure_after_commit_returns_the_record_and_warns(self):
+        with patch.object(m, 'log_record', side_effect=OSError('audit disk full')):
+            record, err = self.run_cli('--fill', 'buy', '--quantity', '500', '--price', '3.67',
+                                       '--request-id', self.REQ)
+        self.assertIn('审计副本写入失败', err)
+        self.assertIsNotNone(record)
+        self.assertEqual(self.state()['position']['quantity'], 500)
+        self.assertEqual(len(self.state()['history']), 1)
+        # A retry after the warning returns the saved fact without a second fill.
+        again, _ = self.run_cli('--fill', 'buy', '--quantity', '500', '--price', '3.67',
+                                '--request-id', self.REQ)
+        self.assertEqual(again['id'], record['id'])
+        self.assertEqual(len(self.state()['history']), 1)
 
 
 if __name__ == "__main__":

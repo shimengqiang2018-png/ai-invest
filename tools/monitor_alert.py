@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""定时监测脚本：运行 strategy_monitor.py，格式化后推送微信（默认）或邮件。
+"""定时监测脚本：运行 strategy_monitor.py，格式化后推送飞书（默认）或邮件。
 
 用法:
-  python3 tools/monitor_alert.py             # 默认：运行监测 + 微信推送
+  python3 tools/monitor_alert.py             # 默认：运行监测 + 飞书推送
   python3 tools/monitor_alert.py --email     # 改用邮件通知（旧通道）
   python3 tools/monitor_alert.py --dry-run   # 只打印内容，不发送
 
-微信通道（默认，走 tools/wecom_notify.py）:
-  WECOM_WEBHOOK_KEY=群机器人 Webhook 的 key（配置见 wecom_notify.py docstring）
+飞书通道（默认，走 tools/wecom_notify.py）:
+  FEISHU_WEBHOOK_URL=群机器人的完整 Webhook 地址
 
 邮件通道（--email 时使用，写入 .env 文件或 export）:
   QQ_SMTP_AUTH_CODE=你的16位授权码
@@ -20,17 +20,16 @@ import os
 import smtplib
 import subprocess
 import sys
-import textwrap
 import time
 from datetime import datetime, timezone, timedelta
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
-# 微信推送：兼容包内导入与直接执行 tools/monitor_alert.py 两种方式
+# 飞书推送：兼容包内导入与直接执行 tools/monitor_alert.py 两种方式
 try:
-    from tools.wecom_notify import send_markdown
+    from tools.feishu_notify import send_markdown
 except ModuleNotFoundError:
-    from wecom_notify import send_markdown
+    from feishu_notify import send_markdown
 
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -409,12 +408,8 @@ def format_email_body(report, live_prices=None):
     return html
 
 
-def format_wecom_markdown(report, live_prices=None):
-    """渲染监测报告为企业微信 Markdown 消息（群机器人通道）。
-
-    企业微信 Markdown 是子集：不支持表格/列表语法，不支持代码块，
-    支持 # 标题、**加粗**、> 引用、<font color="info/warning/comment">。
-    涨跌着色遵循 A 股习惯：红涨（warning）绿跌（info）。
+def format_notification_markdown(report, live_prices=None):
+    """渲染监测报告为飞书卡片的 Markdown 内容。
     """
     now = datetime.now(_CN_TZ).strftime("%Y-%m-%d %H:%M")
     momentum = report.get("momentum")
@@ -561,7 +556,7 @@ def send_email(smtp_config, body, max_retries=3, retry_delay=5):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="双策略监测 + 微信/邮件通知")
+    parser = argparse.ArgumentParser(description="双策略监测 + 飞书/邮件通知")
     parser.add_argument("--dry-run", action="store_true", help="只打印内容，不发送")
     parser.add_argument("--email", action="store_true", help="改用邮件通知（旧通道）")
     args = parser.parse_args()
@@ -590,8 +585,8 @@ def main():
 
     if args.dry_run:
         if not args.email:
-            print("\n--- 微信 Markdown 内容 ---")
-            print(format_wecom_markdown(report, live_prices))
+            print("\n--- 飞书 Markdown 内容 ---")
+            print(format_notification_markdown(report, live_prices))
         print("\n--- dry-run 模式，未发送 ---")
         return
 
@@ -611,16 +606,16 @@ def main():
             sys.exit(1)
         return
 
-    # 默认：微信推送（群机器人 Webhook）
-    md = format_wecom_markdown(report, live_prices)
+    # 默认：飞书推送（群机器人 Webhook）
+    md = format_notification_markdown(report, live_prices)
     try:
         send_markdown(md)
-        print("  微信消息已发送")
+        print("  飞书消息已发送")
     except SystemExit as exc:
         print(f"  {exc}")
         sys.exit(1)
     except Exception as exc:
-        print(f"  微信发送失败: {exc}")
+        print(f"  飞书发送失败: {exc}")
         sys.exit(1)
 
 

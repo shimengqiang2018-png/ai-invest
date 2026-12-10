@@ -83,6 +83,12 @@ def phase_for(day, previous_report):
 
 
 def validate_config(cfg):
+    if cfg.get('portfolio_policy') == 'portfolio-us-reference-fixed60-v1':
+        try:
+            from tools.us_reference_fixed60 import validate_config as validate_new
+        except ModuleNotFoundError:
+            from us_reference_fixed60 import validate_config as validate_new
+        return validate_new(cfg)
     if cfg.get('portfolio_policy') != VERSION or cfg.get('rule_version') != VERSION:
         raise ValueError('核心组合策略版本无效')
     if cfg.get('symbol') not in SYMBOLS:
@@ -102,8 +108,8 @@ def validate_config(cfg):
         raise ValueError('价格截止日必须早于计划日')
     if type(allocation.get('account_revision')) is not int or allocation['account_revision'] < 0:
         raise ValueError('冻结账户版本无效')
-    if number(allocation['target_weight']) != WEIGHT:
-        raise ValueError('核心组合权重必须为20%')
+    if number(allocation['target_weight']) not in (WEIGHT, Decimal('.1')):
+        raise ValueError('核心组合权重必须为10%或20%')
     for key in ('planned_quantity', 'target_quantity'):
         lot(allocation[key])
     for key in ('base_quantity', 'trade_quantity', 'max_trade_quantity', 'planned_quantity'):
@@ -135,7 +141,15 @@ def validate_config(cfg):
     return cfg
 
 
-def build_records(account, inputs, template, target, analysis_id, previous_report=None):
+def build_records(account, inputs, template, target, analysis_id, previous_report=None, target_weights=None, buy_floor=None):
+    weight = WEIGHT
+    if target_weights is not None:
+        if set(target_weights) != set(SYMBOLS):
+            raise ValueError('目标权重须覆盖四只ETF')
+        values = {number(value) for value in target_weights.values()}
+        if values not in ({WEIGHT}, {Decimal('.1')}):
+            raise ValueError('仅支持每只10%或每只20%的等权组合')
+        weight = values.pop()
     target = date.fromisoformat(target) if isinstance(target, str) else target
     if not data.trading_day(target):
         raise ValueError('当日为非交易日')
@@ -159,10 +173,11 @@ def build_records(account, inputs, template, target, analysis_id, previous_repor
         prices[symbol] = number(last['close'], positive=True)
     risk = nav_and_floor(account, prices)
     nav = number(risk['nav'])
+    buy_floor = max(number(risk['floor']), number(buy_floor or 0))
     phase, phase_reasons = phase_for(target, previous_report)
     cash = number(account['cash'])
-    targets = {s: floor_lot(nav*WEIGHT/prices[s]) for s in SYMBOLS}
-    deficits = {s: max(Decimal(0), nav*WEIGHT-holdings.get(s, {}).get('quantity', 0)*prices[s]) for s in SYMBOLS}
+    targets = {s: floor_lot(nav*weight/prices[s]) for s in SYMBOLS}
+    deficits = {s: max(Decimal(0), nav*weight-holdings.get(s, {}).get('quantity', 0)*prices[s]) for s in SYMBOLS}
     total = sum(deficits.values(), Decimal(0))
     scale = min(Decimal(1), cash/total) if total else Decimal(0)
     budgets = {s: deficits[s]*scale for s in SYMBOLS}
@@ -181,16 +196,16 @@ def build_records(account, inputs, template, target, analysis_id, previous_repor
         reasons = list(phase_reasons)
         budget = budgets[symbol] if phase == 'buy' else Decimal(0)
         planned = max(0, quantity-targets[symbol]) if phase == 'sell' else floor_lot(budget/prices[symbol]) if phase == 'buy' else 0
-        if phase == 'buy' and nav <= number(risk['floor']):
+        if phase == 'buy' and nav <= buy_floor:
             reasons.append('账户权益达到初始本金亏损底线，禁止新增买入')
         action = phase if phase != 'hold' and not reasons and (planned or budget > 0) else 'hold'
         if action == 'hold':
             planned = 0
         allocation = {'phase': phase, 'action': action, 'planned_quantity': planned,
                       'cash_budget': str(budget), 'target_quantity': targets[symbol],
-                      'reference_close': str(prices[symbol]), 'price_cutoff': cutoff,
-                      'account_revision': account.get('revision', 0), 'target_weight': '.2',
-                      'target_notional': str(nav*WEIGHT), 'baseline_quantity': quantity,
+                      'reference_close': str(prices[symbol]), 'price_cutoff': cutoff, 'buy_floor': str(buy_floor),
+                      'account_revision': account.get('revision', 0), 'target_weight': str(weight),
+                      'target_notional': str(nav*weight), 'baseline_quantity': quantity,
                       'baseline_notional': str(prices[symbol]*quantity),
                       'blocked_reasons': reasons, 'portfolio_risk': risk,
                       'sell_session': data.previous_session(target).isoformat() if phase == 'buy' else target.isoformat() if phase == 'sell' else None}
@@ -206,6 +221,7 @@ def build_records(account, inputs, template, target, analysis_id, previous_repor
                    commission_rate=.00005, minimum_commission=.2)
         cfg.setdefault('quote_max_age_seconds', 120)
         cfg.setdefault('poll_seconds', 30)
+        cfg['rebalance_reminder_once'] = weight == Decimal('.1')
         cfg.setdefault('notification_cooldown_seconds', 900)
         validate_config(cfg)
         daily = inputs['daily'][symbol]
@@ -215,7 +231,7 @@ def build_records(account, inputs, template, target, analysis_id, previous_repor
             weekly[date.fromisoformat(row['date']).isocalendar()[:2]] = row
         prior_weeks = [row for week,row in weekly.items() if week < target.isocalendar()[:2]]
         news = inputs.get('news', {}).get(symbol, {}).get('items', [])
-        rationale = f'固定每ETF20%目标；阶段{phase}，前收盘{prices[symbol]}，目标{targets[symbol]}份，预计{planned}份；实时数量按独立预算和真实成交重算'
+        rationale = f'固定每ETF{weight:.0%}目标；阶段{phase}，前收盘{prices[symbol]}，目标{targets[symbol]}份，预计{planned}份；实时数量按独立预算和真实成交重算'
         research = {'strategy_policy': VERSION, 'rationale': rationale, 'enabled': action != 'hold',
                     'disabled_reasons': reasons, 'allocation': deepcopy(allocation),
                     'daily_summary': {'cutoff': cutoff, 'close': str(prices[symbol]), 'bars': len(history)},
@@ -233,7 +249,7 @@ def build_records(account, inputs, template, target, analysis_id, previous_repor
 
 def matching_fills(state, cfg):
     return [row for row in state.get('history', []) if row.get('purpose') == PURPOSE
-            and row.get('rule_version') == VERSION and row.get('symbol', cfg['symbol']) == cfg['symbol']
+            and row.get('rule_version') == cfg['portfolio_policy'] and row.get('symbol', cfg['symbol']) == cfg['symbol']
             and row.get('at', '')[:10] == cfg['plan_date']
             and row.get('analysis_id') in (None, cfg.get('analysis_id'))]
 
@@ -259,12 +275,54 @@ def quote_price(feed, now, cfg):
     return number(feed.price, positive=True)
 
 
-def assess(cfg, state, account, quotes, now, analysis_ready=True, open_t=False, sellable=None):
+def quote_book(feed):
+    bid = number(feed.bid, positive=True)
+    ask = number(feed.ask, positive=True)
+    if ask < bid:
+        raise ValueError('买一卖一价格顺序无效')
+    return bid, ask
+
+
+def assess(cfg, state, account, quotes, now, analysis_ready=True, open_t=False, sellable=None,
+           opening_halts=None):
     validate_config(cfg)
     allocation = remaining_allocation(cfg, state)
     allocation['remaining_quantity'] = 0
     report = {'status': 'portfolio_hold', 'events': [], 'reasons': [], 'allocation': allocation,
-              'portfolio_risk': {}, 'rule_version': VERSION, 'score': None}
+              'portfolio_risk': {}, 'rule_version': cfg['portfolio_policy'], 'score': None}
+    opening_halts = opening_halts or {}
+    prices, missing, indicative = {}, [], {}
+    for symbol,holding in holdings_of(account).items():
+        if not holding['quantity']:continue
+        feed = quotes.get(symbol)
+        halt = opening_halts.get(symbol)
+        try:
+            price = quote_price(feed,now,cfg)
+            if halt:
+                price = number(feed.previous, positive=True)
+        except (ValueError,AttributeError,TypeError):
+            missing.append(symbol)
+            continue
+        prices[symbol] = price
+        if halt:
+            indicative[symbol] = {'basis':'previous_close', 'price':str(price),
+                                  'source':feed.source, 'quote_at':feed.quote_at.isoformat(),
+                                  'resume_at':halt['verified_session_start'],
+                                  'notice_url':halt['verified_session_source']}
+        else:
+            try:
+                quote_book(feed)
+            except (ValueError,AttributeError,TypeError):
+                indicative[symbol] = {'basis':'last_price_without_valid_book', 'price':str(price),
+                                      'source':feed.source, 'quote_at':feed.quote_at.isoformat()}
+    if missing:
+        report['portfolio_risk']={'status':'unavailable','missing_symbols':missing,'indicative_marks':indicative}
+    else:
+        report['portfolio_risk']={'status':'indicative' if indicative else 'ready',
+                                  'indicative_marks':indicative,**nav_and_floor(account,prices)}
+        if monitor.market_open(now) and number(report['portfolio_risk']['nav'])<=number(report['portfolio_risk']['floor']):
+            label = '估算账户权益' if indicative else '账户权益'
+            report['events'].append(monitor.event('PORTFOLIO_RISK_REVIEW',f'{label}触及亏损底线，核对账户与持仓风险',0))
     reasons = report['reasons']
     if now.date().isoformat() != cfg['plan_date']:
         reasons.append('计划已经过期或尚未生效')
@@ -278,78 +336,101 @@ def assess(cfg, state, account, quotes, now, analysis_ready=True, open_t=False, 
         report['status'] = 'closed'
         return report
     reasons.extend(allocation['blocked_reasons'])
-    if allocation['phase'] == 'sell' and not week_first(now.date()):
+    if cfg['portfolio_policy'] == VERSION and allocation['phase'] == 'sell' and not week_first(now.date()):
         reasons.append('当前日期不属于周首卖出阶段')
-    if allocation['phase'] == 'buy' and (week_first(now.date()) or not week_first(data.previous_session(now.date()))):
+    if cfg['portfolio_policy'] == VERSION and allocation['phase'] == 'buy' and (week_first(now.date()) or not week_first(data.previous_session(now.date()))):
         reasons.append('当前日期不属于周首次交易日后的买入阶段')
     action = allocation['action']
     if action == 'buy' and account.get('pending_reconciliation_count', 0):
         reasons.append('存在待核对的真实成交，暂停新增核心买入')
+    if cfg['portfolio_policy'] == 'portfolio-us-reference-fixed60-v1':
+        confirmed = account.get('confirmed_at', '')[:10]
+        if confirmed < allocation.get('account_confirmation_not_before',allocation['price_cutoff']):
+            reasons.append('账户持仓及现金尚未按最新交易日确认，暂停新买卖建议')
+        if action == 'buy':
+            held = holdings_of(account)
+            if any(held.get(s, {}).get('quantity', 0) > q for s,q in allocation.get('required_sales', {}).items()):
+                reasons.append('先登记待减仓标的的真实卖出成交，再执行买入')
     if reasons:
         report['status'] = 'portfolio_blocked'
         return report
-    if action == 'hold':
-        report['reasons'] = ['当前为持有阶段或没有待调仓份额']
+    if cfg['symbol'] in opening_halts:
+        start = opening_halts[cfg['symbol']]['verified_session_start']
+        report.update(status='portfolio_blocked',reasons=[f'公告确认开盘停牌，等待 {start} 复牌及有效盘口'])
         return report
     feed = quotes.get(cfg['symbol'])
     try:
         price = quote_price(feed, now, cfg)
-        bid = number(feed.bid, positive=True)
-        ask = number(feed.ask, positive=True)
-        if ask < bid:
-            raise ValueError('买一卖一价格顺序无效')
+        bid, ask = quote_book(feed)
     except (ValueError, AttributeError, TypeError):
         report.update(status='portfolio_blocked', reasons=['标的实时价格或买一卖一缺失、无效、过期'])
         return report
     report.update(price=float(price), quote_at=feed.quote_at.isoformat())
-    prices = {}
-    missing = []
     holdings = holdings_of(account)
-    for symbol, holding in holdings.items():
-        if not holding['quantity']:
-            continue
-        try:
-            prices[symbol] = quote_price(quotes.get(symbol), now, cfg)
-        except (ValueError, AttributeError, TypeError):
-            missing.append(symbol)
-    if missing:
-        report['portfolio_risk'] = {'status': 'unavailable', 'missing_symbols': missing}
-    else:
-        report['portfolio_risk'] = {'status': 'ready', **nav_and_floor(account, prices)}
+    if action == 'hold':
+        if missing:
+            report.update(status='portfolio_blocked',reasons=['持仓实时价格不完整，账户净值待确认'])
+            return report
+        risk=report['portfolio_risk']
+        if number(risk['nav'])<=number(risk['floor']):
+            report.update(status='portfolio_blocked',reasons=[report['events'][0]['message']])
+        elif indicative:
+            report['reasons']=['持有阶段，部分持仓按参考价估值，组合实时权益待确认']
+        else:report['reasons']=['持有阶段，实时账户权益与亏损底线已核验']
+        return report
     limit = ask if action == 'buy' else bid
     current_quantity = holdings.get(cfg['symbol'], {}).get('quantity', 0)
     if action == 'sell':
-        available = current_quantity if sellable is None else lot(sellable.get(cfg['symbol'], 0))
+        raw = current_quantity if sellable is None else sellable.get(cfg['symbol'], 0)
+        if raw is None:
+            # Confirmed today without available_quantity: unknown, not zero.
+            # Keep the protective pause and surface the missing-data reason.
+            allocation.update(remaining_quantity=0, sellable_quantity=None, sellable_status='missing')
+            report.update(status='portfolio_blocked',
+                          reasons=['当日可卖份额数据缺失（账户已当日确认但未登记available_quantity）。待确认。保护性暂停卖出'])
+            return report
+        available = lot(raw)
+        allocation.update(sellable_quantity=available,
+                          sellable_status='zero' if available == 0 else 'available')
         quantity = min(allocation['forecast_remaining_quantity'], current_quantity, available)
         quantity = floor_lot(number(quantity))
     else:
-        if missing:
-            report.update(status='portfolio_blocked', reasons=['持仓实时价格不完整，无法核验账户净值与买入底线'])
+        if missing or indicative:
+            report.update(status='portfolio_blocked', reasons=['持仓实时价格或盘口不完整，无法核验账户净值与买入底线'])
             return report
         risk = report['portfolio_risk']
-        if number(risk['nav']) <= number(risk['floor']):
+        buy_floor = max(number(risk['floor']), number(allocation.get('buy_floor', 0)))
+        if number(risk['nav']) <= buy_floor:
             report.update(status='portfolio_blocked', reasons=['账户权益达到初始本金亏损底线，禁止新增买入'])
             return report
         budget = min(number(allocation['remaining_cash_budget']), number(account['cash']))
         quantity = floor_lot(budget/limit)
+        if cfg['portfolio_policy'] == 'portfolio-us-reference-fixed60-v1':
+            quantity = min(quantity, allocation['forecast_remaining_quantity'])
         while quantity >= 100:
             fee = monitor.commission(limit, quantity, cfg)
             cost = limit*quantity+fee
             marked_cost = max(Decimal(0), limit-price)*quantity+fee
-            if cost <= budget and number(risk['nav'])-marked_cost >= number(risk['floor']):
+            if cost <= budget and number(risk['nav'])-marked_cost >= buy_floor:
                 break
             quantity -= 100
     allocation['remaining_quantity'] = quantity
     if not quantity:
-        report.update(status='portfolio_completed' if allocation['completed_quantity'] else 'portfolio_hold',
-                      reasons=['已完成本计划调仓或剩余预算、可卖份额不足一手'])
+        if allocation['forecast_remaining_quantity'] == 0:
+            report.update(status='portfolio_completed', reasons=['已完成本计划冻结数量的调仓'])
+        elif action == 'sell' and allocation.get('sellable_status') == 'zero':
+            report.update(status='portfolio_hold',
+                          reasons=['当日可卖份额为0（T+1限制或已全部卖出），计划剩余尚未完成。不按已完成处理'])
+        else:
+            report.update(status='portfolio_hold', reasons=['剩余预算不足一手或可卖份额不足，计划尚未完成'])
         return report
     report['status'] = 'portfolio_ready'
-    message = f'核心组合{action}，冻结目标20%，本次建议{quantity}份，限价{limit}；根据真实成交更新剩余预算与份额'
-    report['events'] = [monitor.event('PORTFOLIO_BUY' if action == 'buy' else 'PORTFOLIO_SELL', message, quantity,
+    weight = number(allocation['target_weight'])
+    message = f'{cfg.get("strategy_name", "核心仓周度调仓")}，目标{weight:.0%}，本次{action}建议{quantity}份，限价{limit}；根据真实成交更新剩余预算与份额'
+    report['events'].append(monitor.event('PORTFOLIO_BUY' if action == 'buy' else 'PORTFOLIO_SELL', message, quantity,
                                       action=action, price_limit=str(limit), purpose=PURPOSE,
-                                      rule_version=VERSION, portfolio_policy=VERSION,
-                                      analysis_id=cfg.get('analysis_id'), account_revision=allocation['account_revision'])]
+                                      rule_version=cfg['portfolio_policy'], portfolio_policy=cfg['portfolio_policy'],
+                                      analysis_id=cfg.get('analysis_id'), account_revision=allocation['account_revision']))
     report['reasons'] = [message]
     return report
 
@@ -377,7 +458,7 @@ def record_fill(state, action, quantity, price, cfg, now, account):
         violations.append('old_T_position_pending_reconciliation')
     record = {'action': action, 'quantity': quantity, 'price': str(price), 'fee': str(fee),
               'purpose': PURPOSE, 'symbol': cfg['symbol'], 'name': cfg['name'],
-              'rule_version': VERSION, 'portfolio_policy': VERSION, 'analysis_id': cfg.get('analysis_id'),
+              'rule_version': cfg['portfolio_policy'], 'portfolio_policy': cfg['portfolio_policy'], 'analysis_id': cfg.get('analysis_id'),
               'plan_date': cfg['plan_date'], 'account_revision': account.get('revision', 0),
               'policy_violations': violations, 'pending_reconciliation': bool(violations),
               'meaning': '核心组合真实买卖成交事实，非T回转收益'}

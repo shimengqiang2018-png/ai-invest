@@ -178,3 +178,4 @@ CREATE INDEX IF NOT EXISTS ix_evaluation_day ON evaluations(context_key,trade_da
 CREATE INDEX IF NOT EXISTS ix_fills_context ON trade_fills(context_key,recorded_at);
 CREATE INDEX IF NOT EXISTS ix_signals_context ON signals(context_key,emitted_at);
 CREATE INDEX IF NOT EXISTS ix_news_date ON news_items(published_at);
+CREATE INDEX IF NOT EXISTS ix_event_context_time ON event_journal(context_key,recorded_at);

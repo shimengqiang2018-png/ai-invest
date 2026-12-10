@@ -27,7 +27,7 @@ import math
 import os
 import re
 import sys
-from decimal import Decimal, Context, ROUND_HALF_EVEN
+from decimal import Context, ROUND_HALF_EVEN
 from random import Random
 
 _CTX = Context(prec=28, rounding=ROUND_HALF_EVEN)
@@ -64,7 +64,7 @@ _TABLE_ROW_RE = re.compile(
 
 def _clean_num(s: str) -> float:
     """把带逗号、中文逗号的数字字符串转为 float。"""
-    s = s.replace(',', '').replace('，', '').strip()
+    s = s.replace(',', '').replace('，', '').replace('−', '-').strip()
     try:
         return float(s)
     except ValueError:
@@ -138,7 +138,7 @@ def _parse_md_tables(lines: list) -> list:
                         col_header = headers_raw[col_idx] if col_idx < len(headers_raw) else f'列{col_idx}'
                         # 提取 cell 中的数字+单位
                         m = re.search(
-                            r'[~约]?\$?([\d,，\.]+)\s*(亿[元美港]?元?|万亿|[xX倍]|%|[BMT])?',
+                            r'[~约]?\$?([+\-−]?[\d,，\.]+)\s*(亿[元美港]?元?|万亿|[xX倍]|%|[BMT])?',
                             cell
                         )
                         if m:

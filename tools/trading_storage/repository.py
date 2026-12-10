@@ -226,8 +226,10 @@ class TradingRepository:
             self._signal(c,context,{'kind':'SHADOW_'+candidate['kind'],'at':value['at'],
                                    'quantity':0,'price':report.get('price'),'message':'量价结构观察，非交易通知',
                                    'shadow':True,'candidate':candidate,'rule_version':cfg.get('rule_version','legacy-v1')},key)
-    def append_evaluation(self,context,value):
-        with self.backend.transaction(write=True) as c:self._evaluation(c,context,value)
+    def append_evaluation(self,context,value,documents=None):
+        with self.backend.transaction(write=True) as c:
+            self._evaluation(c,context,value)
+            for path,payload in (documents or {}).items():self._document(c,self.key(path),payload)
     def journal(self,path,limit=None):
         path=Path(path);args=[]
         if path.parent.name=='evaluations':

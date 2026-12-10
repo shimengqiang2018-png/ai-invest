@@ -407,7 +407,9 @@ class MultiSourceAPI:
                 time.sleep(wait+0.2)
         try:
             names,rows=self._primary('query_history_k_data_plus',code,fields,start,end,frequency,adjustflag=adjustflag)
-            if rows:
+            if rows or minute_only:
+                # A successful empty historical response is a source gap,
+                # not an outage. Recent-only backups cannot fill this window.
                 self._last_source='baostock'
                 return [*names,'source','quality'],[list(r)+['baostock',''] for r in rows]
         except SourceUnavailable:pass
@@ -454,7 +456,7 @@ def merge_rows(existing, incoming, frequency, stats=None):
     def bump(name):
         if stats is not None:
             stats[name] = stats.get(name, 0) + 1
-    if frequency == 'm':
+    if frequency in {'m', 'w'}:
         months = {}
         origins = {}
         if stats is not None:
@@ -469,7 +471,7 @@ def merge_rows(existing, incoming, frequency, stats=None):
         for origin, part in (('existing', existing), ('incoming', incoming)):
             for row in part.values():
                 at = date.fromisoformat(row['date'])
-                month = (at.year, at.month)
+                month = ((at.year, at.month) if frequency == 'm' else at.isocalendar()[:2])
                 previous = months.get(month)
                 if (previous is None
                         or (at.isoformat(), rank(row)) >= (previous['date'], rank(previous))):

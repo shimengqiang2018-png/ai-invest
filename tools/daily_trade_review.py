@@ -3,28 +3,33 @@
 from datetime import date, datetime, time, timedelta
 from concurrent.futures import ThreadPoolExecutor
 import re
-from decimal import Decimal
-from pathlib import Path
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 import copy
 import argparse
 import fcntl
 import json
+import sys
+from time import monotonic
 try:
     from tools import intraday_t_monitor as monitor
     from tools import model_skills, entry_risk_policy
+    from tools import service_logging
     from tools.trading_workspace import PlanStore
     from tools.trading_account import account_view, nav_and_budget
     from tools.daily_plan_generator import atomic_json, load_report, model_json, fingerprint
     from tools.daily_plan_data import trading_day
+    from tools.etf_session_notices import verified_opening_resume
     from tools.signal_research import performance,forward_signal_scores,rolling_performance,POLICY,SOURCES
 except ModuleNotFoundError:
     import intraday_t_monitor as monitor
     import model_skills
     import entry_risk_policy
+    import service_logging
     from trading_workspace import PlanStore
     from trading_account import account_view, nav_and_budget
     from daily_plan_generator import atomic_json, load_report, model_json, fingerprint
     from daily_plan_data import trading_day
+    from etf_session_notices import verified_opening_resume
     from signal_research import performance,forward_signal_scores,rolling_performance,POLICY,SOURCES
 
 
@@ -60,16 +65,21 @@ def actual_trades(history,day):
     return result
 
 
-def portfolio_asset_review(plan,rows,history,signals,bars,day,bar_error):
+def portfolio_asset_review(plan,rows,history,signals,bars,day,bar_error,coverage=None):
     cfg=plan['config']
     fills=[row for row in history if row.get('purpose')=='portfolio_rebalance' and row['at'][:10]==str(day)]
     notified=[row for row in signals if row['at'][:10]==str(day) and row['kind'] in ('PORTFOLIO_BUY','PORTFOLIO_SELL')]
     fees=sum((Decimal(row['fee']) for row in fills),Decimal(0))
     quantities={side:sum(row['quantity'] for row in fills if row['action']==side) for side in ('buy','sell')}
-    coverage=intraday_coverage(bars.values(),day)
+    if coverage is None:
+        coverage=intraday_coverage(bars.values(),day,cfg)
     conclusion='核心组合按冻结目标、独立预算和实际成交复盘，检查调仓执行与账户净值'
     alignment={'status':'portfolio_allocation','signals':[], 'retrospective_turns':[], 'retrospective_swings':[],
-               'unmatched_turns':[], 'summary':{'signal_count':len(notified)},'conclusion':conclusion}
+               'unmatched_turns':[],
+               'summary':{'signal_count':len(notified),'unmatched_turn_count':0,'retrospective_turn_count':0,
+                          'matched_turn_count':0,'signal_classifications':{},'blocker_counts':{},
+                          'replay_error_samples':0},
+               'conclusion':conclusion}
     return {'plan_id':plan['id'],'symbol':cfg['symbol'],'name':cfg.get('name'),
             'rule_version':cfg['portfolio_policy'],'samples':len(rows),'data_complete':coverage['complete'],
             'data_coverage':coverage,'bar_error':bar_error,'bars':sorted(bars.values(),key=lambda row:row['at']),
@@ -140,15 +150,23 @@ def hindsight_closes(bars):
     return {'long':best,'reverse':worst,'note':'事后按5分钟收盘价寻找先后有序的最大毛价差，未扣费用；含事后信息，不计入胜率，不是可实现的策略收益'}
 
 
-def intraday_coverage(bars,day):
-    expected=set()
+def intraday_coverage(bars,day,config=None,as_of=None):
+    scheduled=set()
     for hour,minute in ((9,35),(13,5)):
         start=datetime.combine(day,time(hour,minute),tzinfo=monitor.CN)
-        expected.update((start+timedelta(minutes=5*i)).isoformat() for i in range(24))
+        scheduled.update((start+timedelta(minutes=5*i)).isoformat() for i in range(24))
+    proof=verified_opening_resume(config or {},day,as_of or datetime.combine(day,time(15),tzinfo=monitor.CN))
+    halt_slots={at for at in scheduled if at[11:16]<='10:30'} if proof else set()
+    expected=scheduled-halt_slots
     observed={datetime.fromisoformat(b['at']).astimezone(monitor.CN).isoformat() for b in bars}
     missing=sorted(expected-observed)
-    return {'complete':not missing,'expected_count':48,'present_count':len(expected&observed),
-            'missing_bar_ends':missing,'note':'检查A股连续交易时段48个5分钟闭合点；缺失可能来自停牌或数据源，均不补造'}
+    unexpected=sorted(halt_slots&observed)
+    return {'complete':not (missing or unexpected),'expected_count':len(expected),
+            'present_count':len(expected&observed),'missing_bar_ends':missing,
+            'unexpected_halt_bar_ends':unexpected,'excluded_halt_bar_count':len(halt_slots),
+            'session_notice':proof,
+            'note':'按经核验的停复牌时段计算5分钟K线覆盖率' if proof else
+                   '按常规交易时段检查48个5分钟闭合点，未核实的缺失时段保留为待核对'}
 
 
 def backup_review(store,day,now):
@@ -187,9 +205,41 @@ def review(store,day=None,use_model=True):
                     for b in f.bars:bars[b.end.isoformat()]={'at':b.end.isoformat(),'open':b.open,'close':b.close,'high':b.high,'low':b.low,'volume':b.volume}
             except Exception as exc:bar_error=type(exc).__name__
         if quote:prices[plan['config']['symbol']]=quote['price']
+        cfg=plan['config']
+        reviewed_notice=monitor.storage.read_document(store.runtime/'reviews'/'session-notices'/str(day)/f"{cfg['symbol']}.json")
+        if reviewed_notice and not verified_opening_resume(cfg,day,now):
+            coverage=intraday_coverage(bars.values(),day,{**cfg,'session_notice':reviewed_notice},now)
+        else:
+            coverage=intraday_coverage(bars.values(),day,cfg,now)
         accepted_signals=monitor.storage.read_journal(context/'signals.jsonl')
         if plan['config'].get('portfolio_policy'):
-            results.append(portfolio_asset_review(plan,rows,history,accepted_signals,bars,day,bar_error))
+            asset=portfolio_asset_review(plan,rows,history,accepted_signals,bars,day,bar_error,coverage)
+            if plan['config'].get('intraday_observer'):
+                try:
+                    from tools.intraday_t_paper import review as paper_review
+                    from tools.daily_plan_data import previous_session
+                except ModuleNotFoundError:
+                    from intraday_t_paper import review as paper_review
+                    from daily_plan_data import previous_session
+                previous_reports=store.db.reviews(before=str(previous_session(day)),limit=30)
+                previous_state=None
+                for old in sorted(previous_reports,key=lambda value:value['date'],reverse=True):
+                    previous_asset=next((a for a in old.get('assets',[]) if a['symbol']==plan['config']['symbol']
+                                         and a.get('intraday_observer',{}).get('paper',{}).get('state')),None)
+                    if previous_asset:
+                        previous_state=previous_asset['intraday_observer']['paper']['state'];break
+                frozen_start=monitor.storage.read_document(context/'intraday-observer'/'paper-start-state.json')
+                if frozen_start is not None:previous_state=frozen_start['state']
+                paper=paper_review(rows,previous_state)
+                live=monitor.storage.read_document(context/'intraday-observer'/'paper-state.json',{})
+                matches=paper['state']==live.get('state') if live.get('at','')[:10]==str(day) else None
+                paper['validation_status']='matched_live_replay' if matches else 'replay_mismatch' if matches is False else 'no_live_state_for_comparison'
+                paper['valid_for_performance']=matches is True
+                asset['intraday_observer']={'version':plan['config']['intraday_observer']['version'],
+                                            'mode':'research_observation','paper':paper,
+                                            'candidate_ledger':monitor.storage.read_document(context/'intraday-observer'/f'{day}.json',{}),
+                                            'live_replay_state_matches':matches}
+            results.append(asset)
             continue
         accepted_keys={(e['at'],e['kind']) for e in accepted_signals}
         forward_rows=[{**r,'report':{**r['report'],'events':[e for e in r['report'].get('events',[]) if (r['at'],e['kind']) in accepted_keys]}} for r in rows]
@@ -211,7 +261,6 @@ def review(store,day=None,use_model=True):
         except ModuleNotFoundError:
             from signal_diagnostics import gate_summary
             from signal_chart_review import review_alignment
-        coverage=intraday_coverage(bars.values(),day)
         alignment=review_alignment(rows,list(bars.values()),{**plan['config'],'plan_date':str(day)},signals=accepted_signals)
         results.append({'plan_id':plan['id'],'name':plan['config'].get('name'), 'symbol':plan['config']['symbol'], 'samples':len(rows),'rule_version':plan['config'].get('rule_version','legacy-v1'),
                         'forward_signal_scores':forward_signal_scores(forward_rows,monitor.commission),'premium_observations':premium_review(rows),'signal_gate_summary':gate_summary(rows),'signal_alignment':alignment,
@@ -283,20 +332,104 @@ def review(store,day=None,use_model=True):
     return result
 
 
-def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runtime',default=str(monitor.DEFAULT_RUNTIME));p.add_argument('--config',default=str(monitor.DEFAULT_CONFIG));p.add_argument('--date',type=date.fromisoformat);p.add_argument('--no-model',action='store_true');p.add_argument('--notify',choices=['console','wecom'],default='console');a=p.parse_args()
+def _review_number(value):
+    """Return a finite Decimal for display, or None for missing/invalid values."""
+    if value is None or isinstance(value,bool):return None
+    try:
+        number=Decimal(str(value))
+    except (InvalidOperation,ValueError,TypeError):
+        return None
+    return number if number.is_finite() else None
+
+
+def _review_amount(value):
+    """Format CNY with thousands separators and two decimals; unknown stays unknown."""
+    number=_review_number(value)
+    if number is None:return '待确认'
+    try:
+        with localcontext() as context:
+            context.prec=max(28,len(number.as_tuple().digits)+4)
+            amount=number.quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)
+    except InvalidOperation:return '待确认'
+    if amount==0:amount=Decimal('0.00')
+    return f"{amount:,.2f}元"
+
+
+def _review_rate(value):
+    """Format a raw return ratio as a two-decimal percentage without float arithmetic."""
+    number=_review_number(value)
+    if number is None:return '待确认'
+    try:
+        with localcontext() as context:
+            context.prec=max(28,len(number.as_tuple().digits)+4)
+            percent=(number*Decimal(100)).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)
+    except InvalidOperation:return '待确认'
+    if percent==0:percent=Decimal('0.00')
+    return f"{percent:.2f}%"
+
+
+def notification_message(result):
+    """Build a plain-text after-close notification: account first, then assets and T."""
+    lines=[f"{result['date']} 收盘复盘",'','【账户表现】']
+    portfolio=result.get('portfolio') or {}
+    pnl=portfolio.get('daily_pnl');rate=portfolio.get('daily_return')
+    lines.append(f"日盈亏：{_review_amount(pnl)}")
+    lines.append(f"日收益率：{_review_rate(rate)}")
+    if _review_number(pnl) is None or _review_number(rate) is None:
+        lines.append("缺少完整收盘估值、账户或盘前净值基准。")
+    lines.append("账户净值口径，不等于T独立收益，也不是组合成交毛额。")
+    lines.extend(['','【逐标的调仓/复盘】'])
+    for asset in result.get('assets',[]):
+        name=asset.get('name') or asset.get('symbol')
+        summary=(asset.get('signal_alignment') or {}).get('summary') or {}
+        if asset.get('portfolio_rebalance') is not None:
+            rebalance=asset['portfolio_rebalance']
+            violations=rebalance.get('policy_violations') or []
+            lines.append(f"{name}（核心组合）：买入{rebalance.get('buy_quantity',0)}份，"
+                         f"卖出{rebalance.get('sell_quantity',0)}份，费用{_review_amount(rebalance.get('fees'))}，"
+                         f"违规{len(violations)}条；通知信号{summary.get('signal_count',0)}")
+        else:
+            lines.append(f"{name}：通知信号{summary.get('signal_count',0)}，"
+                         f"事后转折未对应{summary.get('unmatched_turn_count',0)}；已列明原因与待验证改进")
+    actual_stats=result.get('actual') or {}
+    rounds=actual_stats.get('completed_rounds',0)
+    rounds=0 if rounds is None else rounds
+    lines.extend(['','【T交易】'])
+    lines.append(f"完整回转 {rounds} 笔，净额 {_review_amount(actual_stats.get('net'))}")
+    lines.append("事后转折不是胜率")
+    lines.extend(['','https://8.133.225.219/workspace'])
+    return '\n'.join(lines)
+
+
+def _run_main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runtime',default=str(monitor.DEFAULT_RUNTIME));p.add_argument('--config',default=str(monitor.DEFAULT_CONFIG));p.add_argument('--date',type=date.fromisoformat);p.add_argument('--no-model',action='store_true');p.add_argument('--notify',choices=['console','wecom','feishu','all'],default=monitor.default_notification_channel('console'));a=p.parse_args()
     store=PlanStore(a.runtime,a.config);lock=(store.runtime/'review.lock').open('a+');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     result=review(store,a.date,not a.no_model)
     if result['status'] not in ('non_trading_day','no_data'):
         marker=store.runtime/'reviews'/f"{result['date']}.notified"
         if not marker.exists() and not monitor.storage.read_document(marker.with_suffix('.notification.json')):
             try:
-                lines=[f"{result['date']} 逐标的收盘复盘完成"]
-                for asset in result.get('assets',[]):
-                    s=asset['signal_alignment']['summary'];lines.append(f"{asset['name']}：通知信号{s['signal_count']}，事后转折未对应{s['unmatched_turn_count']}；已列明原因与待验证改进")
-                lines.append(f"实际完整回转 {result['actual']['completed_rounds']} 笔，净额 {result['actual']['net']} 元；事后转折不是胜率。\nhttps://8.133.225.219/workspace")
-                monitor.notify('\n'.join(lines),a.notify);atomic_json(marker.with_suffix('.notification.json'),{'at':result['generated_at'],'sent':True})
+                monitor.notify(notification_message(result),a.notify);atomic_json(marker.with_suffix('.notification.json'),{'at':result['generated_at'],'sent':True})
             except Exception:print('复盘通知失败，报告已保存')
     print(json.dumps({'status':result['status'],'date':result.get('date'),'assets':len(result.get('assets',[]))},ensure_ascii=False))
+
+
+def main():
+    """进程入口：安装按天日志，记录启动、退出和异常摘要。"""
+    log = service_logging.setup('daily-review')
+    started = monotonic()
+    log.info('start argv=%s', service_logging.redact(' '.join(sys.argv[1:]), 300))
+    try:
+        _run_main()
+    except SystemExit as exc:
+        log.info('exit code=%s elapsed=%.2fs', exc.code, monotonic() - started)
+        raise
+    except BaseException as exc:
+        log.exception('failed error=%s elapsed=%.2fs',
+                      service_logging.exception_text(exc), monotonic() - started)
+        raise
+    else:
+        log.info('done elapsed=%.2fs', monotonic() - started)
+
 
 if __name__=='__main__':main()

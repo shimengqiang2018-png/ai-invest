@@ -5,15 +5,16 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import copy
 import json
-import os
 from pathlib import Path
 
 try:
     from tools import intraday_t_monitor as monitor
+    from tools.intraday_reversal_observer import reference_bindings
     from tools.trading_storage import open_repository
     from tools.signal_research import POLICY,SOURCES
 except ModuleNotFoundError:
     import intraday_t_monitor as monitor
+    from intraday_reversal_observer import reference_bindings
     from trading_storage import open_repository
     from signal_research import POLICY,SOURCES
 
@@ -73,11 +74,11 @@ def fetch_plan_markets(plans, now):
     specs, bindings = {}, {}
     for plan in plans:
         cfg = plan["config"]
-        refs = {"etf": {"source": "tencent", "symbol": cfg["symbol"]}, **monitor.reference_specs(cfg)}
+        refs = {"etf": {"source": "tencent", "symbol": cfg["symbol"]},
+                **{name: spec for name, spec in monitor.reference_specs(cfg).items() if cfg['weights'][name]},
+                **reference_bindings(cfg)}
         bindings[plan["id"]] = {}
         for name, spec in refs.items():
-            if name != "etf" and not cfg["weights"][name]:
-                continue
             key = (spec["source"], spec["symbol"])
             specs[key] = spec
             bindings[plan["id"]][name] = key

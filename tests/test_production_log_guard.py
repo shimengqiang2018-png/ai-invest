@@ -79,7 +79,7 @@ class GuardTests(unittest.TestCase):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as d:
             args=SimpleNamespace(state=str(Path(d)/'guard.json'),runtime=str(Path(d)/'business'),app_root=str(Path(d)/'app'))
-            with patch.object(g,'collect_system',return_value=([],{})),patch.object(g,'collect_app',side_effect=OSError('private credential value')),patch('wecom_notify.send_text',return_value={'errcode':0}) as send,patch('builtins.print'):
+            with patch.object(g,'collect_system',return_value=([],{})),patch.object(g,'collect_app',side_effect=OSError('private credential value')),patch('feishu_notify.send_text',return_value={'errcode':0}) as send,patch('builtins.print'):
                 g.run(args)
             send.assert_called_once();self.assertNotIn('private credential',send.call_args.args[0])
             state=json.loads(Path(args.state).read_text());self.assertIn('database',state['incidents']);self.assertTrue(state['pending_events'])
@@ -89,7 +89,7 @@ class GuardTests(unittest.TestCase):
             args=SimpleNamespace(state=str(Path(d)/'guard.json'),runtime=str(Path(d)/'business'),app_root=str(Path(d)/'app'))
             g.atomic_file(Path(args.state),{'restart_counts':{'ai-invest-web.service':0}})
             repo=Mock();system={'units':{'ai-invest-web.service':{'NRestarts':'1'}}}
-            with patch.object(g,'collect_system',return_value=([],system)),patch.object(g,'collect_app',return_value=(repo,[],{})),patch('wecom_notify.send_text',return_value={'errcode':0}) as send,patch('builtins.print'):
+            with patch.object(g,'collect_system',return_value=([],system)),patch.object(g,'collect_app',return_value=(repo,[],{})),patch('feishu_notify.send_text',return_value={'errcode':0}) as send,patch('builtins.print'):
                 g.run(args)
             send.assert_called_once();self.assertIn('自动重启',send.call_args.args[0])
             self.assertTrue(all('/health/' in str(call.args[0]) for call in repo.write_document.call_args_list))

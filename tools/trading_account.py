@@ -76,20 +76,29 @@ def account_view(store, data=None):
 
 def project_account(snapshot,fills):
     a=copy.deepcopy(snapshot);cash=money(a['cash']);quantities={p['symbol']:p['quantity'] for p in a['holdings']};excluded=set(a['ledger_baseline'])
-    count=0;new_assets={};pending=0
-    for symbol,r in fills:
+    count=0;new_assets={};pending=0;new_costs={}
+    snapshot_symbols=set(quantities)
+    for symbol,r in sorted(fills,key=lambda item:item[1].get('at','')):
         if r['id'] in excluded:continue
         sign=1 if r['action']=='buy' else -1
         cash-=sign*Decimal(str(r['price']))*r['quantity']+Decimal(str(r['fee']))
-        quantities[symbol]=quantities.get(symbol,0)+sign*r['quantity'];count+=1
+        before=quantities.get(symbol,0)
+        quantities[symbol]=before+sign*r['quantity'];count+=1
         pending+=bool(r.get('pending_reconciliation'))
-        if r.get('purpose')=='portfolio_rebalance':new_assets[symbol]=r
+        if r.get('purpose')=='portfolio_rebalance':
+            new_assets[symbol]=r
+            if symbol not in snapshot_symbols:
+                basis=new_costs.get(symbol,Decimal(0))
+                if sign>0:basis+=Decimal(str(r['price']))*r['quantity']+Decimal(str(r['fee']))
+                elif before>0:basis*=Decimal(quantities[symbol])/before
+                new_costs[symbol]=basis
     for p in a['holdings']:p['quantity']=quantities.pop(p['symbol'])
     for symbol,quantity in quantities.items():
         record=new_assets.get(symbol)
         if not record:raise ValueError('成交涉及账户档案外标的，请先核对持仓档案')
         a['holdings'].append({'symbol':symbol,'name':record.get('name',symbol),'quantity':quantity,
-                              'cost':record['price'],'last_price':record['price']})
+                              'cost':str(new_costs.get(symbol,Decimal(0))/quantity) if quantity>0 else record['price'],
+                              'last_price':record['price']})
     if cash<0 or any(p['quantity']<0 for p in a['holdings']):
         raise ValueError('成交投影出现负现金或负持仓，请校准实际账户')
     a['cash']=str(cash);a['projected_fills']=count
@@ -100,7 +109,14 @@ def project_account(snapshot,fills):
 
 
 def sellable_quantities(store,data,now):
-    """T+1 availability keeps same-day acquisitions locked across rebasing."""
+    """T+1 availability keeps same-day acquisitions locked across rebasing.
+
+    ``sh512880`` is the only symbol whose brokerage sellable quantity is
+    confirmed separately. A value of ``None`` means the account was confirmed
+    today but ``available_quantity`` was not recorded: the quantity is unknown,
+    not zero. Callers must keep the sell/paper protection and report missing
+    data explicitly. An integer (including 0) is a known fact.
+    """
     account=account_view(store,data)
     snapshot=data.get('account',{})
     day=now.date().isoformat()
@@ -114,13 +130,23 @@ def sellable_quantities(store,data,now):
     result={}
     for holding in account['holdings']:
         symbol=holding['symbol'];quantity=holding['quantity']
-        if symbol!='sh512880':
+        if symbol not in ('sh512880','sz159915'):
             result[symbol]=quantity
             continue
         if snapshot.get('confirmed_at','')[:10]<day:
             available=quantity-known_buys.get(symbol,0)
         else:
-            available=originals.get(symbol,{}).get('available_quantity',0)-post_sells.get(symbol,0)
+            original=originals.get(symbol)
+            if original is None:
+                # Acquired after the confirmation snapshot: all of it came from
+                # same-day buys, so zero is a known T+1 fact.
+                available=0
+            elif original.get('available_quantity') is None:
+                # Absent and explicit null both mean unknown; explicit 0 is a fact.
+                result[symbol]=None
+                continue
+            else:
+                available=original['available_quantity']-post_sells.get(symbol,0)
         result[symbol]=max(0,min(quantity-known_buys.get(symbol,0),available))
     return result
 

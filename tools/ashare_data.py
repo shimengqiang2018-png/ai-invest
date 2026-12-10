@@ -27,9 +27,7 @@
 """
 
 import argparse
-import hashlib
 import json
-import math
 import os
 import random
 import re
@@ -37,7 +35,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_EVEN
+from decimal import Decimal
 from urllib.parse import urlencode
 
 _TIMEOUT = 15

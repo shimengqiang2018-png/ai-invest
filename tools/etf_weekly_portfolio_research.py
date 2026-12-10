@@ -176,7 +176,10 @@ def time_diagnostics(rows):
             'rolling_252': rolling, 'rolling_252_summary': rolling_summary}
 
 
-def simulate(source_prices, common, first, rebalances, model, slip):
+def simulate(source_prices, common, first, rebalances, model, slip, weight_adjustment=None,
+             buy_delay_sessions=1):
+    if type(buy_delay_sessions) is not int or buy_delay_sessions < 1:
+        raise ValueError('Buy delay must be a positive number of common sessions')
     cash = INITIAL
     holdings = {symbol: 0 for symbol in SYMBOLS}
     orders = []
@@ -206,10 +209,18 @@ def simulate(source_prices, common, first, rebalances, model, slip):
             if pending:
                 cancellations.append({'day': day, 'signal_day': pending['signal_day'], 'reason': 'new_week_sell_preempts_old_buy'})
             weights, diagnostics = target_weights(model, source_prices, common, index, rebalances[day])
+            if weight_adjustment is not None:
+                weights = weight_adjustment(prior_nav, dict(weights))
+                if (set(weights) != set(SYMBOLS) or any(not v.is_finite() or v < 0 for v in weights.values())
+                        or sum(weights.values(), D(0)) > D('.8')):
+                    raise ValueError('Adjusted weights must be finite, nonnegative and at most 80% in total')
+                diagnostics = {**diagnostics, 'weights': {s: str(v) for s, v in weights.items()}}
             targets = {s: int((prior_nav*weights[s]/prior_prices[s]/100).to_integral_value(rounding=ROUND_FLOOR))*100
                        for s in SYMBOLS}
             quantities = {s: max(0, holdings[s]-targets[s]) for s in SYMBOLS}
-            pending = {'signal_day': day, 'buy_day': common[index+1], 'weights': weights}
+            buy_index = index+buy_delay_sessions
+            buy_day = common[buy_index] if buy_index < len(common) else None
+            pending = {'signal_day': day, 'buy_day': buy_day, 'weights': weights}
             phase = 'weekly_sell'
             decision_rows.append({'day': day, 'kind': phase, 'model': model,
                                   'NAV_known_at_prior_close': str(prior_nav), 'price_cutoff': prior_day,

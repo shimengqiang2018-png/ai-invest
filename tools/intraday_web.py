@@ -10,26 +10,41 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 import hashlib
 import hmac
-from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.cookies import CookieError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import logging
 import os
 from pathlib import Path
 import secrets
+import sqlite3
 import threading
 import time
 from urllib.parse import urlsplit, parse_qs
+
+try:
+    from tools.overnight import runtime as overnight_runtime, strategy as overnight_strategy, five_minute as overnight_five, monitor_five as overnight_monitor, collect_one as overnight_collect_one, live_quotes as overnight_live_quotes
+except ModuleNotFoundError:
+    from overnight import runtime as overnight_runtime, strategy as overnight_strategy, five_minute as overnight_five, monitor_five as overnight_monitor, collect_one as overnight_collect_one, live_quotes as overnight_live_quotes
 
 try:
     from tools import intraday_t_monitor as monitor
 except ModuleNotFoundError:
     import intraday_t_monitor as monitor
 try:
+    from tools import service_logging
+except ModuleNotFoundError:
+    import service_logging
+try:
     from tools.trading_workspace import PlanStore, fetch_plan_markets
 except ModuleNotFoundError:
     from trading_workspace import PlanStore, fetch_plan_markets
+
+try:
+    from tools import stock_browser
+except ModuleNotFoundError:
+    import stock_browser
 
 STATIC = Path(__file__).resolve().parents[1] / "intraday-dashboard"
 
@@ -134,6 +149,11 @@ class Dashboard:
         self.stop = threading.Event()
         self.login_attempts = defaultdict(deque)
         self.revoked = {}
+        try:
+            from tools.overnight.scan_jobs import ScanJobs
+        except ModuleNotFoundError:
+            from overnight.scan_jobs import ScanJobs
+        self.overnight_scans = ScanJobs()
 
     def revocation_path(self,csrf):
         return self.runtime / "auth/revoked" / (hashlib.sha256(csrf.encode()).hexdigest()+".json")
@@ -221,64 +241,17 @@ class Dashboard:
                 "net": str(net), "read_only_broker": True}
 
     def apply_operation(self, payload):
-        request_id = payload.get("request_id", "")
-        if not isinstance(request_id, str) or not 16 <= len(request_id) <= 80:
-            raise ValueError("缺少有效操作编号")
-        action = payload.get("action")
-        selected = self.store.get(payload.get("plan_id"))
-        cfg = selected["config"]
-        runtime = self.store.context(selected)
-        canonical_values={k:payload.get(k) for k in ('action','quantity','price')}
-        if payload.get('purpose') is not None:canonical_values['purpose']=payload['purpose']
-        canonical=json.dumps(canonical_values,sort_keys=True)
-        now = datetime.now(monitor.CN)
-        with monitor.locked(self.runtime), (monitor.locked(runtime) if runtime != self.runtime else nullcontext()):
-            selected = next(p for p in self.store._read()["plans"] if p["id"] == selected["id"])
-            cfg = selected["config"]
-            state = monitor.load_state(runtime)
-            requests = state.setdefault("web_requests", {})
-            core=bool(cfg.get('portfolio_policy') and not state.get('position'))
-            prior_fill=next((r for r in state.get('history',[]) if r.get('request_id')==request_id),None)
-            if prior_fill:
-                if prior_fill.get('request_payload')!=canonical:raise ValueError('操作编号已用于不同成交')
-                return prior_fill
-            if request_id in requests:
-                prior = requests[request_id]
-                if prior["payload"] != canonical:
-                    raise ValueError("操作编号已用于不同成交，请勿重复提交")
-                return prior["result"]
-            if payload.get("plan_revision") is not None and payload["plan_revision"] != selected["revision"]:
-                raise ValueError("计划已更新，请刷新并重新核对成交登记")
-            if action == "keep_reduction":
-                result = monitor.keep_reduction(state, now)
-            elif action in {"buy", "sell"}:
-                if not state.get("position") and selected["status"] != "published":
-                    raise ValueError("草稿或归档计划不能登记新的T仓，请先发布计划")
-                quantity = payload.get("quantity")
-                if type(quantity) is not int:
-                    raise ValueError("份额必须是整数")
-                if core:
-                    try:
-                        from tools import portfolio_signal_policy as portfolio
-                    except ModuleNotFoundError:
-                        import portfolio_signal_policy as portfolio
-                    result=portfolio.record_fill(state,action,quantity,payload.get('price'),cfg,now,
-                                                  account_view(self.store,self.store._read()))
-                    result.update(request_id=request_id,request_payload=canonical)
-                else:
-                    result = monitor.record_fill(state, action, quantity, payload.get("price"), cfg, now)
-            else:
-                raise ValueError("不支持的操作")
-            requests[request_id] = {"payload": canonical, "result": result}
-            while len(requests) > 500:
-                requests.pop(next(iter(requests)))
-            # history和幂等结果与持仓原子保存；JSONL仅作为额外审计副本。
-            monitor.save_state(runtime, state)
-            try:
-                monitor.log_record(runtime, {"at": now.isoformat(), "manual": result, "source": "web", "plan_id": selected["id"]})
-            except OSError:
-                pass  # 原子状态内history已保留该成交，不回报虚假失败诱发重复登记。
-            return result
+        # Web and CLI share one locked, idempotent implementation; this wrapper
+        # adds the web-only source marker and keeps the original web contract:
+        # every browser request must carry a valid request id, even though the
+        # shared CLI path still supports legacy calls without one.
+        try:
+            from tools import trading_fills
+        except ModuleNotFoundError:
+            import trading_fills
+        if trading_fills.request_id_of(payload) is None:
+            raise ValueError('缺少有效操作编号（需16—80字符）')
+        return trading_fills.apply_fill(self.store, {**payload, '_source': 'web'})
 
 
 def handler_for(app):
@@ -287,8 +260,10 @@ def handler_for(app):
         sys_version = ""
 
         def log_message(self, fmt, *args):
-            # 不记录请求正文、Cookie、密码或查询参数。
-            print(f"web {self.command} {urlsplit(self.path).path} {args[1] if len(args)>1 else ''}", flush=True)
+            # 请求日志只保留方法、路径和状态码；查询参数可能带令牌，不写日志。
+            logging.getLogger("ai_invest.web").info(
+                "web %s %s %s", self.command, urlsplit(self.path).path,
+                args[1] if len(args) > 1 else "")
 
         def send(self, status, data, content_type="application/json; charset=utf-8", extra=None):
             raw = json.dumps(data, ensure_ascii=False, allow_nan=False).encode() if isinstance(data, dict) else data
@@ -340,10 +315,18 @@ def handler_for(app):
             path = urlsplit(self.path).path
             if path == "/healthz":
                 return self.send(200, {"ok": True})
-            if path == "/workspace" and not self.session():
+            if path in {"/workspace", "/etf", "/overnight", "/stocks"} and not self.session():
                 return self.send(302, b"", "text/plain", {"Location": "/"})
-            if path in {"/", "/workspace", "/app.js", "/landing.js", "/styles.css", "/favicon.svg"}:
-                name = "landing.html" if path == "/" else "index.html" if path == "/workspace" else path[1:]
+            if path in {"/stocks", "/stocks.js", "/stocks.css"}:
+                name = "stocks.html" if path == "/stocks" else path[1:]
+                mime = "text/html" if path == "/stocks" else "text/css" if path.endswith(".css") else "text/javascript"
+                return self.send(200, (STATIC / name).read_bytes(), mime + "; charset=utf-8")
+            if path in {"/overnight", "/overnight.js"}:
+                name = "overnight.html" if path == "/overnight" else "overnight.js"
+                content_type = "text/html; charset=utf-8" if path == "/overnight" else "text/javascript; charset=utf-8"
+                return self.send(200, (STATIC / name).read_bytes(), content_type)
+            if path in {"/", "/workspace", "/etf", "/app.js", "/landing.js", "/theme.js", "/styles.css", "/ui-shell.js", "/ui-v2.css", "/favicon.svg"}:
+                name = "landing.html" if path == "/" else "strategies.html" if path == "/workspace" else "index.html" if path == "/etf" else path[1:]
                 types = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "svg": "image/svg+xml"}
                 return self.send(200, (STATIC/name).read_bytes(), types[name.rsplit(".", 1)[1]])
             session = self.session()
@@ -351,6 +334,47 @@ def handler_for(app):
                 return self.send(401, {"error": "请先登录"})
             if path == "/api/session":
                 return self.send(200, {"csrf": session["csrf"], "username": app.username})
+            if path in {"/api/stocks", "/api/stocks/detail", "/api/stocks/bars"}:
+                try:
+                    params = {key: values[-1] for key, values in parse_qs(urlsplit(self.path).query).items()}
+                    method = {"/api/stocks": stock_browser.list_stocks,
+                              "/api/stocks/detail": stock_browser.stock_detail,
+                              "/api/stocks/bars": stock_browser.stock_bars}[path]
+                    return self.send(200, method(params))
+                except ValueError as exc:
+                    return self.send(400, {"error": str(exc)})
+                except (OSError, sqlite3.Error):
+                    return self.send(503, {"error": "股票数据暂不可读，请稍后重试"})
+            if path in {"/api/overnight/status", "/api/overnight/scan"}:
+                try:
+                    db = overnight_runtime.db_path(app.runtime)
+                    if path.endswith("/status"):
+                        with overnight_runtime.database(db) as conn:
+                            value = overnight_runtime.dashboard_status(conn)
+                        value['five_minute'] = overnight_five.status()
+                        value['five_monitor'] = overnight_monitor.read_status(app.runtime / 'overnight-monitor')
+                        value['recent_one'] = overnight_collect_one.read_status(app.runtime / 'recent-one')
+                        value['live_quotes'] = overnight_live_quotes.read_status(app.runtime / 'live-quotes')
+                        import importlib
+                        live_tail = importlib.import_module(overnight_five.__package__ + '.live_tail')
+                        value['live_tail'] = live_tail.read_status(app.runtime / 'live-tail')
+                        return self.send(200, value)
+                    query = parse_qs(urlsplit(self.path).query)
+                    mode = query.get('mode', ['1m'])[0]
+                    if mode not in {'1m', '5m'}:
+                        raise ValueError('策略版本无效')
+                    day = query.get("date", [overnight_runtime.selection_day()])[0]
+                    day = datetime.strptime(day, "%Y-%m-%d").date().isoformat()
+                    if mode == '5m':
+                        status, value = app.overnight_scans.request(day, query.get("job", [None])[0], profile=query.get("profile", ["baseline"])[0])
+                        return self.send(status, value)
+                    with overnight_runtime.database(db) as conn:
+                        conn.execute("BEGIN")
+                        return self.send(200, overnight_runtime.original_scan(conn, day))
+                except ValueError:
+                    return self.send(400, {"error": "日期无效"})
+                except (OSError, sqlite3.Error):
+                    return self.send(503, {"error": "隔夜策略数据暂不可读"})
             if path == "/api/state":
                 try:
                     return self.send(200, app.snapshot(parse_qs(urlsplit(self.path).query).get("plan_id", [None])[0]))
@@ -467,24 +491,30 @@ class DashboardHTTPServer(ThreadingHTTPServer):
 
 
 def main():
+    log = service_logging.setup("web")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=monitor.DEFAULT_CONFIG)
     parser.add_argument("--runtime", type=Path, default=monitor.DEFAULT_RUNTIME)
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--insecure-local", action="store_true", help="仅本地HTTP测试时关闭Secure Cookie")
     args = parser.parse_args()
+    log.info("start port=%s runtime=%s", args.port, args.runtime)
     app = Dashboard(args.config, args.runtime, os.environ.get("INTRADAY_WEB_SESSION_SECRET", ""),
                     os.environ.get("INTRADAY_WEB_PASSWORD_HASH", ""), not args.insecure_local,
                     username=os.environ.get("INTRADAY_WEB_USERNAME", "admin"))
     thread = threading.Thread(target=app.sample_market, daemon=True)
     thread.start()
     server = DashboardHTTPServer(("127.0.0.1", args.port), handler_for(app))
-    print(f"Dashboard listening 127.0.0.1:{args.port}; authentication required", flush=True)
+    log.info("dashboard listening 127.0.0.1:%s; authentication required", args.port)
     try:
         server.serve_forever()
+    except BaseException as exc:
+        log.exception("web server failed error=%s", service_logging.exception_text(exc))
+        raise
     finally:
         app.stop.set()
         server.server_close()
+        log.info("stopped")
 
 
 if __name__ == "__main__":

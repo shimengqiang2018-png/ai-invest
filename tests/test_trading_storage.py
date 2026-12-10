@@ -54,6 +54,23 @@ class StorageTests(unittest.TestCase):
         self.assertEqual([r['value'] for r in repo.journal(self.root/'events.jsonl',3)],[9,10,11])
         self.assertEqual(len(repo.journal(self.root/'events.jsonl')),12)
 
+    def test_event_journal_lookup_uses_index_on_existing_database(self):
+        repo = open_repository(self.root)
+        repo.initialize(self.seed())
+        repo.append_event(self.root, {'at': '2026-11-12T10:00:00+08:00', 'value': 1})
+        with sqlite3.connect(repo.path) as conn:
+            conn.execute('DROP INDEX ix_event_context_time')
+        repo.initialize(self.seed())
+        with sqlite3.connect(repo.path) as conn:
+            plan = conn.execute(
+                'EXPLAIN QUERY PLAN SELECT payload_json FROM event_journal '
+                'WHERE context_key=? ORDER BY recorded_at DESC LIMIT 250',
+                ('legacy',)).fetchall()
+        details = ' '.join(row[3] for row in plan)
+        self.assertIn('ix_event_context_time', details)
+        self.assertNotIn('TEMP B-TREE', details)
+        self.assertEqual(repo.journal(self.root/'events.jsonl', 1)[0]['value'], 1)
+
     def test_comments_cover_every_table_and_column(self):
         repo=open_repository(self.root);repo.initialize(self.seed());comments={(r['table_name'],r['column_name']) for r in repo.comments()}
         for t,(_,cols) in TABLES.items():

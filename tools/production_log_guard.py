@@ -9,6 +9,7 @@ import argparse
 from collections import Counter
 from datetime import datetime,timedelta
 import json
+import logging
 import os
 from pathlib import Path
 import pwd
@@ -18,6 +19,11 @@ import sys
 import urllib.request
 import uuid
 from zoneinfo import ZoneInfo
+
+try:
+    import service_logging
+except ImportError:  # ops release may load service_logging from the business tree
+    service_logging = None
 
 CN=ZoneInfo('Asia/Shanghai')
 VERSION='production-log-guard-v1'
@@ -175,6 +181,7 @@ def advance(state,issues,now,send):
 
 
 def run(args):
+    global service_logging
     now=datetime.now(CN)
     system_issues,system=collect_system(now)
     # Read privileged system logs first; all DB/state/network writes run as the
@@ -182,6 +189,13 @@ def run(args):
     if os.geteuid()==0:
         user=pwd.getpwnam('ai-invest-monitor');os.setgroups([]);os.setgid(user.pw_gid);os.setuid(user.pw_uid)
     sys.path.insert(0,str(Path(args.app_root).resolve()/'tools'))
+    if service_logging is None:
+        try:import service_logging
+        except ImportError:pass
+    log=logging.getLogger('ai_invest.production-guard')
+    if service_logging is not None:
+        log=service_logging.setup('production-guard',console=False)
+    log.info('start version=%s runtime=%s',VERSION,args.runtime)
     state_path=Path(args.state);runtime=Path(args.runtime)
     try:state=json.loads(state_path.read_text())
     except FileNotFoundError:state={}
@@ -196,7 +210,7 @@ def run(args):
         repo,app_issues,app=collect_app(runtime,now);system_issues.extend(app_issues)
         repo.write_document(runtime/'health/production-monitor.json',{'version':VERSION,'at':now.isoformat(),'phase':'checking'})
     except Exception as exc:system_issues.append(issue('database','生产数据库或应用证据无法读写',type(exc).__name__,0,'critical'))
-    from wecom_notify import send_text
+    from feishu_notify import send_text
     advance(state,system_issues,now,send_text)
     # The operational state file is a separate alarm dedup fallback if DB is
     # unavailable. It never substitutes for account/plan/signal business data.
@@ -209,13 +223,30 @@ def run(args):
             pending=state['pending_events']
             for event in pending:repo.write_document(runtime/'health/production-monitor-events'/f"{event['id']}.json",event)
             state['pending_events']=[];atomic_file(state_path,state)
-        except Exception as exc:print(json.dumps({'health_persistence_error':type(exc).__name__}),flush=True)
-    print(json.dumps({'at':now.isoformat(),'version':VERSION,'status':health['status'],'issue_keys':[i['key'] for i in system_issues],
-                      'pending_notifications':sum(bool(i.get('send_error')) for i in state['incidents'].values())}),flush=True)
+        except Exception as exc:
+            log.warning('health persistence failed error=%s',type(exc).__name__)
+            print(json.dumps({'health_persistence_error':type(exc).__name__}),flush=True)
+    summary={'at':now.isoformat(),'version':VERSION,'status':health['status'],'issue_keys':[i['key'] for i in system_issues],
+             'pending_notifications':sum(bool(i.get('send_error')) for i in state['incidents'].values())}
+    log.info('done status=%s issues=%s pending_notifications=%s',health['status'],len(system_issues),
+             summary['pending_notifications'])
+    print(json.dumps(summary),flush=True)
 
-if __name__=='__main__':
+
+def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--app-root',default='/opt/ai-invest-intraday/current')
     parser.add_argument('--runtime',default='/var/lib/ai-invest-intraday')
     parser.add_argument('--state',default='/var/lib/ai-invest-ops/guard-state.json')
-    run(parser.parse_args())
+    args=parser.parse_args()
+    started=datetime.now(CN)
+    try:run(args)
+    except BaseException as exc:
+        text='%s: %s'%(type(exc).__name__,exc)
+        if service_logging is not None:text=service_logging.exception_text(exc)
+        logging.getLogger('ai_invest.production-guard').exception('failed error=%s',text)
+        raise
+    logging.getLogger('ai_invest.production-guard').info('exit elapsed=%.2fs',(datetime.now(CN)-started).total_seconds())
+
+
+if __name__=='__main__':main()

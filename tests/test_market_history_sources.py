@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date,datetime
 from decimal import Decimal
 from pathlib import Path
 import sqlite3
@@ -49,6 +49,18 @@ class SourceTests(unittest.TestCase):
         with self.assertRaises(h.BaoStockQueryError):
             self.api.query_history_k_data_plus('sh.600000',h.MINUTE_FIELDS,date(2018,1,1),date(2018,12,31),'5')
         self.assertEqual(self.api._minute.call_count,0)
+
+    def test_successful_empty_historical_response_is_not_primary_outage(self):
+        self.primary.login.side_effect=None
+        self.api.login()
+        self.primary.query_history_k_data_plus.return_value=(list(h.MINUTE_FIELDS),[])
+        self.api._minute=Mock(side_effect=AssertionError('recent fallback not applicable'))
+        fields,rows=self.api.query_history_k_data_plus('sh.600000',h.MINUTE_FIELDS,
+                         date(2021,1,1),date(2021,12,31),'5')
+        self.assertEqual(rows,[])
+        self.assertEqual(self.api.last_history_source,'baostock')
+        self.assertEqual(self.api.health['baostock']['state'],'ok')
+        self.api._minute.assert_not_called()
 
     def test_transient_transport_error_uses_short_cooldown(self):
         self.api._fail('baostock',TimeoutError('Connection timed out'))
@@ -108,6 +120,13 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(merge_rows(repaired, {}, 'm'), repaired)
         self.assertEqual(len(merge_rows(existing, {}, 'd')), 3)
 
+    def test_weekly_updates_keep_one_snapshot_per_iso_week(self):
+        old=bar('2026-11-24');new=bar('2026-11-27');previous=bar('2026-11-20')
+        result=merge_rows({(r['date'],):r for r in [old,previous]},
+                          {(new['date'],):new},'w')
+        self.assertEqual(set(result),{('2026-11-20',),('2026-11-27',)})
+        self.assertEqual(merge_rows(result,{(old['date'],):old},'w'),result)
+
     def test_monthly_merge_reports_dropped_and_superseded_snapshots(self):
         october = bar('2026-10-30', source='baostock')
         old = bar('2026-11-20', source='baostock')
@@ -145,7 +164,9 @@ class SourceTests(unittest.TestCase):
         strict=h.read_bars(self.root,'d','sh.600000',start='2018-01-02',end='2018-01-02')
         self.assertEqual(strict,[])
 
-    def test_aggregate_uses_real_bars_and_omits_open_month(self):
+    @patch('tools.market_history_sources.datetime')
+    def test_aggregate_uses_real_bars_and_omits_open_month(self, clock):
+        clock.now.return_value=datetime(2026,11,20,16,0)
         self.api._calendar={'2026-11-19','2026-11-20','2026-11-30'}
         rows=[bar('2026-11-19'),bar('2026-11-20')]
         week=self.api._aggregate(rows,'w')

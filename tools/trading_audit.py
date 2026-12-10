@@ -101,7 +101,7 @@ def explain(feeds,state,cfg,report,now):
                                  'note':'VWAP作为观察特征留档，尚未验证，不作为新增买卖门槛'}}
 
 
-def archive_evaluation(runtime,cfg,report,feeds,state,now):
+def archive_evaluation(runtime,cfg,report,feeds,state,now,documents=None):
     evidence=explain(feeds,state,cfg,report,now);report.update(evidence)
     if cfg.get('premium_observation_enabled'):
         try:
@@ -114,4 +114,4 @@ def archive_evaluation(runtime,cfg,report,feeds,state,now):
     record={'at':now.isoformat(),'symbol':cfg['symbol'],'config':cfg,'report':report,
             'feeds':{k:{'price':f.price,'quote_at':f.quote_at.isoformat(),'source':f.source,'open':f.open,'previous':f.previous,'delay_seconds':f.delay_seconds,'bid':f.bid,'ask':f.ask,'vwap':f.vwap,'valuation':f.valuation,
                          'bars':[{'at':b.end.isoformat(),'open':b.open,'high':b.high,'low':b.low,'close':b.close,'volume':b.volume} for b in (f.bars if k=='etf' else f.bars[-18:])]} for k,f in feeds.items()}}
-    monitor.storage.append_evaluation(runtime,record)
+    monitor.storage.append_evaluation(runtime,record,documents=documents)

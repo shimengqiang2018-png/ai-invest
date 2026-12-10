@@ -39,9 +39,10 @@ def read_journal(path,limit=None):
     except FileNotFoundError:return []
     return rows[-limit:] if limit else rows
 
-def append_evaluation(context,value):
+def append_evaluation(context,value,documents=None):
     db=database_for(context)
-    if db:db.append_evaluation(context,value);return
+    if db:db.append_evaluation(context,value,documents=documents);return
+    if documents:raise ValueError('联合观察状态需要数据库原子归档')
     path=Path(context)/'evaluations'/f"{value['at'][:10]}.jsonl";path.parent.mkdir(parents=True,exist_ok=True)
     with path.open('a') as h:h.write(json.dumps(value,ensure_ascii=False,allow_nan=False)+'\n')
 

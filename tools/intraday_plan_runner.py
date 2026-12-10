@@ -5,19 +5,24 @@ from contextlib import nullcontext
 from datetime import datetime
 import fcntl
 import json
-import os
+import sys
 import time
 try:
-    from tools import intraday_t_monitor as monitor, entry_risk_policy
+    from tools import intraday_t_monitor as monitor, entry_risk_policy, intraday_reversal_observer
+    from tools import service_logging
     from tools.trading_workspace import PlanStore, fetch_plan_markets
     from tools.trading_audit import live_guard, archive_evaluation
     from tools.trading_account import account_view, sellable_quantities
+    from tools.etf_session_notices import verified_opening_resume
 except ModuleNotFoundError:
     import intraday_t_monitor as monitor
     import entry_risk_policy
+    import intraday_reversal_observer
+    import service_logging
     from trading_workspace import PlanStore, fetch_plan_markets
     from trading_audit import live_guard, archive_evaluation
     from trading_account import account_view, sellable_quantities
+    from etf_session_notices import verified_opening_resume
 
 
 def run_once(store, channel, now=None):
@@ -55,15 +60,22 @@ def run_once(store, channel, now=None):
                     from daily_plan_generator import load_report
                 registry=store._read()
                 quotes={p['config']['symbol']:markets.get(p['id'],({},{}))[0].get('etf') for p in active}
+                opening_halts={}
+                if now.strftime('%H:%M')<'10:30':
+                    for item in active:
+                        proof=verified_opening_resume(item['config'],now.date(),now)
+                        if proof:
+                            opening_halts[item['config']['symbol']]=proof
                 generated=load_report(store.runtime,now.date())
                 ready=generated.get('status')=='complete' and generated.get('analysis_id')==cfg.get('analysis_id')
                 open_t=any(monitor.load_state(store.context(p)).get('position') for p in registry['plans'])
                 report=portfolio.assess(cfg,state,account_view(store,registry),quotes,now,analysis_ready=ready,
-                                        open_t=open_t,sellable=sellable_quantities(store,registry,now))
+                                        open_t=open_t,sellable=sellable_quantities(store,registry,now),
+                                        opening_halts=opening_halts)
             else:
                 report = (monitor.assess(feeds, state, cfg, now) if plan in active else {"status": "plan_not_active", "events": []})
             if not state.get("position") and any(other.get("has_position") and other["id"] != plan["id"] and other["config"]["symbol"] == cfg["symbol"] for other in plans):
-                report = {"status": "older_position_open", "events": []}
+                report.update(status='older_position_open',events=[e for e in report.get('events',[]) if e['kind']=='PORTFOLIO_RISK_REVIEW'])
             guard=None
             if not core and not state.get("position") and plan in active and monitor.market_open(now):
                 try:
@@ -92,18 +104,39 @@ def run_once(store, channel, now=None):
             if state.get("position") and now.strftime("%H:%M") >= "15:00":
                 report["events"].append(monitor.event("UNRESOLVED_POSITION", "已闭市但仍有登记T仓，请人工核对", state["position"]["quantity"]))
             if monitor.market_open(now) and plan in active:
-                archive_evaluation(runtime, cfg, report, feeds, state, now)
+                observer_documents={}
+                if core:
+                    try:
+                        from tools.intraday_observer_coordinator import attach
+                    except ModuleNotFoundError:
+                        from intraday_observer_coordinator import attach
+                    try:observer_documents=attach(store,store._read(),latest,report,feeds.get('etf'),now)
+                    except (ValueError,KeyError,TypeError,OSError) as exc:
+                        report['intraday_observer']={'status':'failed','mode':'research_observation','candidates':[],
+                                                     'rejections':['observer_failed:'+type(exc).__name__]}
+                try:
+                    observer_documents.update(intraday_reversal_observer.attach(runtime, cfg, report, feeds, now))
+                except (ValueError, KeyError, TypeError, OSError) as exc:
+                    report['intraday_reversal'] = {'version': intraday_reversal_observer.VERSION,
+                                                  'status': 'failed', 'actionable': False,
+                                                  'error': type(exc).__name__}
+                archive_evaluation(runtime, cfg, report, feeds, state, now,documents=observer_documents)
             monitor.process_report(report, state, cfg, runtime, now, channel, False)
             monitor.save_state(runtime, state)
             monitor.storage.write_document(runtime / "snapshot.json", {"at":now.isoformat(), **report})
-    print(json.dumps({"at": now.isoformat(), "published_plans": len(plans), "market_open": monitor.market_open(now)}), flush=True)
+    summary = {"at": now.isoformat(), "published_plans": len(plans), "market_open": monitor.market_open(now)}
+    print(json.dumps(summary), flush=True)
+    return summary
 
 
 def main():
+    log = service_logging.setup("intraday")
+    log.info("start argv=%s", service_logging.redact(" ".join(sys.argv[1:]), 300))
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--config", default=str(monitor.DEFAULT_CONFIG))
     p.add_argument("--runtime", default=str(monitor.DEFAULT_RUNTIME))
-    p.add_argument("--notify", choices=["console", "desktop", "wecom"], default="console")
+    p.add_argument("--notify", choices=["console", "desktop", "wecom", "feishu", "all"],
+                   default=monitor.default_notification_channel("console"))
     p.add_argument("--once", action="store_true")
     p.add_argument("--status", action="store_true")
     p.add_argument("--plan")
@@ -111,6 +144,7 @@ def main():
     p.add_argument("--quantity", type=int)
     p.add_argument("--price", type=float)
     p.add_argument("--keep-reduction", action="store_true")
+    p.add_argument("--request-id", help="幂等操作编号（16—80字符）。重试同一成交时必须复用，相同编号不同参数会被拒绝")
     args = p.parse_args()
     store = PlanStore(args.runtime, args.config)
     if args.status:
@@ -125,38 +159,53 @@ def main():
         if not args.plan:
             raise ValueError("多标的登记必须使用--plan指定日期与标的，或使用网页登记")
         plan = store.get(args.plan)
-        context = store.context(plan)
-        with monitor.locked(store.runtime), (monitor.locked(context) if context != store.runtime else nullcontext()):
-            state = monitor.load_state(context)
-            if args.keep_reduction:
-                record = monitor.keep_reduction(state, datetime.now(monitor.CN))
-            else:
-                if not state.get("position") and plan["status"] != "published":
-                    raise ValueError("新T仓须对应已发布计划")
-                if args.quantity is None or args.price is None:
-                    raise ValueError("需提供实际成交价格和份额")
-                if plan['config'].get('portfolio_policy') and not state.get('position'):
-                    try:
-                        from tools import portfolio_signal_policy as portfolio
-                    except ModuleNotFoundError:
-                        import portfolio_signal_policy as portfolio
-                    record=portfolio.record_fill(state,args.fill,args.quantity,args.price,plan['config'],
-                                                 datetime.now(monitor.CN),account_view(store,store._read()))
-                else:
-                    record = monitor.record_fill(state, args.fill, args.quantity, args.price, plan["config"], datetime.now(monitor.CN))
-            monitor.save_state(context, state)
-            monitor.log_record(context, {"at": datetime.now(monitor.CN).isoformat(), "manual": record})
+        if not args.keep_reduction and (args.quantity is None or args.price is None):
+            raise ValueError("需提供实际成交价格和份额")
+        payload = {"plan_id": plan["id"], "action": "keep_reduction" if args.keep_reduction else args.fill,
+                   "_source": "cli"}
+        if not args.keep_reduction:
+            payload.update(quantity=args.quantity, price=args.price)
+        if args.request_id is not None:
+            payload["request_id"] = args.request_id
+        try:
+            from tools import trading_fills
+        except ModuleNotFoundError:
+            import trading_fills
+        # Same locked operation as the web dashboard: fact, idempotency record and
+        # position are committed together; a failed audit copy never fakes failure.
+        record = trading_fills.apply_fill(store, payload)
         print(json.dumps(record, ensure_ascii=False))
         return
     lock = (store.runtime / "runner.lock").open("a+")
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as exc:
+        log.warning("runner lock busy runtime=%s", store.runtime)
+        raise RuntimeError("此runtime目录已有计划监控进程，请勿重复启动") from exc
+    log.info("monitor start notify=%s runtime=%s", args.notify, store.runtime)
     print("AI Invest 多标的计划监控已启动", flush=True)
+    last_heartbeat = 0.0
     while True:
-        run_once(store, args.notify)
+        try:
+            summary = run_once(store, args.notify)
+        except BaseException as exc:
+            log.exception("cycle failed error=%s", service_logging.exception_text(exc))
+            raise
         if args.once:
+            log.info("once done %s", summary)
             return
+        if time.monotonic() - last_heartbeat >= 600:
+            log.info("heartbeat plans=%s market_open=%s", summary["published_plans"], summary["market_open"])
+            last_heartbeat = time.monotonic()
         time.sleep(30)
 
 
 if __name__ == "__main__":
-    main()
+    log = service_logging.setup("intraday")
+    try:
+        main()
+    except KeyboardInterrupt:
+        log.info("stopped by keyboard interrupt")
+    except BaseException as exc:
+        log.exception("runner failed error=%s", service_logging.exception_text(exc))
+        raise

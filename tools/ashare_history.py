@@ -1013,8 +1013,8 @@ class Downloader:
         self.manifest = Manifest(self.root)
         self._started_at = None
         self._disk_checked_at = 0.0
-        # Backfill-only request reduction.  ``update`` stays incremental and
-        # uses the native w/m/15 endpoints for its small merge windows.
+        # Backfill and optimized recent updates share local derivation;
+        # cross-year daily batching remains a backfill-only optimization.
         self._derive_active = False
         self._bulk_daily = False
         # The batch cache holds one security's daily range at a time.  Keeping
@@ -1023,6 +1023,8 @@ class Downloader:
         self._daily_cache_code: Optional[str] = None
         self._daily_range_cache: Dict[str, Dict[int, Dict[Tuple, Dict]]] = {}
         self._daily_range_failed = set()
+        self._history_queries = defaultdict(int)
+        self._derived_partitions = defaultdict(int)
 
     # -- setup -----------------------------------------------------------
     def close(self):
@@ -1255,10 +1257,14 @@ class Downloader:
         # its first trading days were in December. Include calendar context,
         # bounded by this run's real cutoff, rather than splitting at Dec 31.
         through = min(end + timedelta(days=6), self.end or end)
+        ref.update(self._daily_date_index(task['code'], start - timedelta(days=6), through))
+        if any(row.get('tradestatus') not in {'0', '1'} for row in ref.values()):
+            return None
         for day in self.manifest.trading_days(start - timedelta(days=6), through):
             iso = date.fromisoformat(day).isocalendar()
             groups[(iso[0], iso[1])] = day
-        ref_weeks = {date.fromisoformat(day).isocalendar()[:2] for day in ref}
+        ref_weeks = {date.fromisoformat(day).isocalendar()[:2]
+                     for day, row in ref.items() if row.get('tradestatus') == '1'}
         return sorted(day for week, day in groups.items() if week in ref_weeks
                       and start.isoformat() <= day <= end.isoformat())
 
@@ -1271,11 +1277,14 @@ class Downloader:
         ref = self._daily_date_index(task["code"], start, end)
         if not ref:
             return None
+        if any(row.get('tradestatus') not in {'0', '1'} for row in ref.values()):
+            return None
         groups: Dict[Tuple[int, int], str] = {}
         for day in sorted(ref):
             dt = date.fromisoformat(day)
-            groups[(dt.year, dt.month)] = day
-        return sorted(groups.values())
+            groups.setdefault((dt.year, dt.month), []).append(day)
+        return sorted(days[-1] for days in groups.values()
+                      if any(ref[day].get('tradestatus') == '1' for day in days))
 
     def _expected_minute_days(self, task) -> Optional[List[str]]:
         if not self._daily_reference_complete(task["code"], task["year"]):
@@ -1286,11 +1295,17 @@ class Downloader:
         ref = self._daily_date_index(task["code"], start, end)
         if not ref:
             return None
+        if any(row.get('tradestatus') not in {'0', '1'} for row in ref.values()):
+            return None
         return sorted(day for day, row in ref.items()
                       if str(row.get("tradestatus", "1")).strip() == "1")
 
     def _coverage(self, task, rows_by_key: Dict[Tuple, Dict]) -> Tuple[Optional[int], int, int, Optional[str]]:
         frequency = task["frequency"]
+        # Raw no-trade placeholders remain in the archive, but do not count
+        # as extra traded periods. Require complete daily evidence and zero
+        # turnover; conflicting trades on a suspended day remain a gap.
+        rows_by_key = self._coverage_rows(task, rows_by_key)
         observed_keys = sorted(rows_by_key)
         observed_days = len({key[0] for key in observed_keys})
         note = None
@@ -1335,6 +1350,39 @@ class Downloader:
             note = "missing trading days or incomplete intraday end-label coverage"
         return len(expected_days), observed_days, len(bad_days), note
 
+    def _coverage_rows(self, task, rows):
+        frequency = task['frequency']
+        if frequency == 'd' or not self._daily_reference_complete(task['code'], task['year']):
+            return rows
+        start, end = self._partition_bounds(task)
+        if start is None:
+            return rows
+        ref = self._daily_date_index(task['code'], start, end)
+        active_periods = set()
+        known_periods = set()
+        def period(day):
+            at = date.fromisoformat(day)
+            if frequency == 'w':return at.isocalendar()[:2]
+            if frequency == 'm':return (at.year, at.month)
+            return day
+        if frequency == 'w':
+            ref.update(self._daily_date_index(task['code'], start - timedelta(days=6),
+                                            min(end + timedelta(days=6), self.end or end)))
+        if any(row.get('tradestatus') not in {'0', '1'} for row in ref.values()):
+            return rows
+        for day, row in ref.items():
+            known_periods.add(period(day))
+            if row.get('tradestatus') == '1':active_periods.add(period(day))
+        output = {}
+        for key, row in rows.items():
+            p = period(row['date'])
+            zero = all(row.get(k) not in ('', None) and Decimal(row[k]) == 0
+                       for k in ('volume', 'amount'))
+            if p in known_periods and p not in active_periods and zero:
+                continue
+            output[key] = row
+        return output
+
     # -- fetching --------------------------------------------------------
     def _query_chunks(self, task):
         frequency = task["frequency"]
@@ -1346,7 +1394,7 @@ class Downloader:
     def _fetch_rows(self, task) -> Dict[Tuple, Dict]:
         """Return raw rows for one partition.
 
-        Backfill uses two request-saving paths:
+        Request-saving paths (daily batching is backfill-only):
 
         * daily bars are fetched once for the whole requested range and split
           into yearly partitions locally;
@@ -1370,6 +1418,7 @@ class Downloader:
                          % (frequency, task["code"], task["year"], _truncate(exc)))
                 derived = None
             if derived is not None:
+                self._derived_partitions[frequency] += 1
                 return derived
         if frequency == "15" and self._derive_active:
             try:
@@ -1381,6 +1430,7 @@ class Downloader:
                          % (task["code"], task["year"], _truncate(exc)))
                 derived = None
             if derived is not None:
+                self._derived_partitions[frequency] += 1
                 return derived
         return self._fetch_rows_chunked(task)
 
@@ -1390,6 +1440,7 @@ class Downloader:
         rows_by_key: Dict[Tuple, Dict] = {}
         for chunk_start, chunk_end in self._query_chunks(task):
             self._guard()
+            self._history_queries[frequency] += 1
             api_fields, raw_rows = self.api.query_history_k_data_plus(
                 task["code"], fields, chunk_start, chunk_end, frequency,
                 adjustflag=ADJUSTFLAG_RAW)
@@ -1556,6 +1607,9 @@ class Downloader:
         lo, hi = task["effective_start"], task["effective_end"]
         if lo is None or hi is None:
             return {}
+        required = self.manifest.trading_days(lo, hi)
+        if required and (not rows or rows[-1]['date'] < required[-1]):
+            return None
         if frequency == "w":
             context_lo = lo - timedelta(days=6)
             context_hi = min(hi + timedelta(days=6), self.end or hi)
@@ -1723,8 +1777,14 @@ class Downloader:
             return {}
         rows = [row for row in rows
                 if lo <= date.fromisoformat(row["date"]) <= hi]
+        required_days = self._expected_minute_days(task)
+        if required_days is None:
+            return None
+        required_days = {d for d in required_days if lo.isoformat() <= d <= hi.isoformat()}
         if not rows:
-            return {}
+            return None if required_days else {}
+        if not required_days.issubset({row['date'] for row in rows}):
+            return None
 
         groups: Dict[Tuple[str, str], List[Dict]] = defaultdict(list)
         for row in rows:
@@ -1845,9 +1905,29 @@ class Downloader:
                                         (task['frequency'],task['code'],task['year'])).fetchone()
         return bool(row and row[0] == policy)
 
+    def _truncated_minute_tail(self, task, record):
+        """Resume a missing tail (often an SDK page truncation), not internal holes."""
+        if (task['frequency'] not in {'5', '15'} or not record
+                or record['status'] != STATUS_GAP or record['rows'] <= 0
+                or not record['max_key']):
+            return None
+        expected = self._expected_minute_days(task)
+        if expected and record['max_key'] < expected[-1]:
+            # Include the last cached day: the page may end mid-session.
+            return dict(task, effective_start=max(task['effective_start'],
+                                                 parse_date(record['max_key'])))
+        return None
+
     def _fetch_partition(self, task, merge: bool = False) -> str:
         self._guard()
         frequency, code, year = task["frequency"], task["code"], task["year"]
+        if frequency != 'd' and not task['expected_empty_reason']:
+            expected = (self._expected_weekly_dates(task) if frequency == 'w' else
+                        self._expected_monthly_dates(task) if frequency == 'm' else
+                        self._expected_minute_days(task))
+            if expected == []:
+                task = dict(task, expected_empty_reason='fully_suspended')
+                return self._store(task, self._load_existing(task))
         if task["expected_empty_reason"] and not merge:
             self.manifest.record_partition(
                 frequency=frequency, code=code, year=year,
@@ -1883,7 +1963,17 @@ class Downloader:
                     from .market_history_sources import merge_rows
                 except ImportError:
                     from market_history_sources import merge_rows
-                rows = merge_rows(existing, rows, frequency)
+                # 月线增量合并会折叠同一月份的多个累计快照；只有真的丢弃
+                # 旧快照或被新快照取代时才记一行，正常增量不刷屏。
+                merge_stats = {} if frequency == 'm' else None
+                rows = merge_rows(existing, rows, frequency, stats=merge_stats)
+                if merge_stats and (merge_stats.get('duplicate_rows')
+                                    or merge_stats.get('superseded_existing')):
+                    self.log(
+                        "[merge] m %s %s rows=%d->%d duplicates=%d superseded=%d"
+                        % (code, year, merge_stats['input_rows'], merge_stats['output_rows'],
+                           merge_stats['duplicate_rows'],
+                           merge_stats['superseded_existing']))
             policy = getattr(self.api, 'policy_version', None)
             if isinstance(policy,str) and policy:
                 self.manifest.conn.execute('INSERT OR REPLACE INTO source_attempts VALUES (?,?,?,?)',
@@ -1892,17 +1982,17 @@ class Downloader:
         except GuardExceeded:
             self.manifest.record_partition(
                 frequency=frequency, code=code, year=year,
-                status=STATUS_FAILED, last_error="guard: max runtime/disk exceeded")
+                status=STATUS_FAILED, attempts=1, last_error="guard: max runtime/disk exceeded")
             raise
         except BaoStockFatal as exc:
             self.manifest.record_partition(
                 frequency=frequency, code=code, year=year,
-                status=STATUS_FAILED, last_error=_truncate(exc))
+                status=STATUS_FAILED, attempts=1, last_error=_truncate(exc))
             raise
         except Exception as exc:
             self.manifest.record_partition(
                 frequency=frequency, code=code, year=year,
-                status=STATUS_FAILED, last_error=_truncate(exc),
+                status=STATUS_FAILED, attempts=1, last_error=_truncate(exc),
                 expected_empty_reason=task["expected_empty_reason"])
             self.manifest.add_event(
                 "error", "partition_failed",
@@ -1968,10 +2058,11 @@ class Downloader:
                                 and 'daily_aggregate' in (record['source'] or '')
                                 and any(row.get('quality') != 'derived_from_daily_weekly_v2'
                                         for row in read_partition_rows(path)))
+                    tail = None if self.force else self._truncated_minute_tail(task, record)
                     if (not self.force and not self.retry_gaps and record
                             and record["status"] == STATUS_GAP and record["attempts"] > 0
                             and year < end.year and record["note"] != "daily_reference_missing"
-                            and self._source_policy_seen(task) and not old_week):
+                            and self._source_policy_seen(task) and not old_week and tail is None):
                         # Confirmed old source gaps remain visible; repeatedly
                         # re-querying them can starve new partitions after restarts.
                         gap += 1
@@ -1989,7 +2080,7 @@ class Downloader:
                         self._fetch_partition(task)
                         done += 1
                         continue
-                    result = self._fetch_partition(task, merge=False)
+                    result = self._fetch_partition(tail or task, merge=False)
                     done += 1
                     failed += int(result == STATUS_FAILED)
                     gap += int(result == STATUS_GAP)
@@ -2020,10 +2111,12 @@ class Downloader:
     def update(self) -> Dict:
         run_id = self.manifest.start_run("update", self._run_args())
         status = "completed"
-        # The update window is small; keep the original incremental behavior
-        # and avoid deriving from a partial period.
-        self._derive_active = False
+        # Daily/5m must be refreshed before their derived periods. Native-only
+        # and non-recent maintenance modes retain their existing semantics.
+        self._derive_active = self.recent_only and self.derive_periods
         self._bulk_daily = False
+        self._history_queries.clear()
+        self._derived_partitions.clear()
         self._daily_cache_code = None
         self._daily_range_cache.clear()
         self._daily_range_failed.clear()
@@ -2036,7 +2129,7 @@ class Downloader:
                 failed = 0
                 gap = 0
                 for security in securities:
-                    for frequency in self.frequencies:
+                    for frequency in self._task_frequencies():
                         result = self._update_one(security, frequency)
                         touched += result["touched"]
                         failed += result["failed"]
@@ -2046,6 +2139,8 @@ class Downloader:
                     "start": self.start.isoformat(), "end": end.isoformat(),
                     "securities": len(securities), "partitions_touched": touched,
                     "failed": failed, "coverage_gap": gap,
+                    "history_queries_by_frequency": dict(self._history_queries),
+                    "derived_partitions_by_frequency": dict(self._derived_partitions),
                 }
                 status = "partial_failed" if failed else "completed_with_gaps" if gap else "completed"
                 self.log(json.dumps(summary, ensure_ascii=False))
@@ -2064,9 +2159,76 @@ class Downloader:
         finally:
             self.manifest.finish_run(run_id, status)
 
+    def _update_recent_optimized(self, security, frequency):
+        end = self.end or _now_bj().date()
+        lookback = 7 if frequency in {'5', '15'} else 45
+        start = max(self.start, end - timedelta(days=lookback))
+        if frequency in {'d', 'w', 'm'}:
+            start = max(self.start, start.replace(day=1))
+        touched = failed = gap = 0
+        for year in range(start.year, end.year + 1):
+            # Full-year daily references make complete months/weeks. Their
+            # computation is local; never aggregate only the recent slice.
+            task = self._task_for(security, frequency, year,
+                                  tail_start=None if frequency in {'w', 'm'} else start)
+            if task is None or task['expected_empty_reason']:
+                continue
+            record = self.manifest.get_partition(frequency, security['code'], year)
+            path = partition_path(self.root, frequency, security['code'], year)
+            if not self.force and record and path.exists():
+                if record['status'] == STATUS_COMPLETE:
+                    if frequency == 'w' and year < end.year:
+                        # A December provisional week may move into January.
+                        expected, _, gaps, _ = self._coverage(task, self._load_existing(task))
+                        if expected is not None and gaps == 0:
+                            continue
+                    elif record['max_key'] and parse_date(record['max_key']) >= task['effective_end']:
+                        continue
+                    if frequency in {'5', '15'}:
+                        daily = self.manifest.get_partition('d', security['code'], year)
+                        expected = self._expected_minute_days(task)
+                        if (daily and daily['status'] == STATUS_COMPLETE and daily['max_key']
+                                and parse_date(daily['max_key']) >= task['effective_end']
+                                and expected is not None
+                                and (not expected or (record['max_key'] or '') >= expected[-1])):
+                            continue
+                    if frequency in {'w', 'm'}:
+                        expected = (self._expected_weekly_dates(task) if frequency == 'w'
+                                    else self._expected_monthly_dates(task))
+                        daily = self.manifest.get_partition('d', security['code'], year)
+                        daily_end = self.manifest.trading_days(
+                            max(self.start, date(year, 1, 1)), task['effective_end'])
+                        fresh_daily = (daily and daily['status'] == STATUS_COMPLETE
+                                       and (not daily_end or (daily['max_key'] or '') >= daily_end[-1]))
+                        if (fresh_daily and expected is not None
+                                and self._coverage(task, self._load_existing(task))[2] == 0):
+                            continue
+                elif record['status'] == STATUS_EXPECTED_EMPTY:
+                    # Recheck after daily refresh: suspended stocks can resume.
+                    expected = (self._expected_weekly_dates(task) if frequency == 'w' else
+                                self._expected_monthly_dates(task) if frequency == 'm' else
+                                self._expected_minute_days(task) if frequency in {'5', '15'} else None)
+                    if expected == []:
+                        continue
+            if (not self.force and frequency in {'d', '5', '15'} and record
+                    and record['status'] == STATUS_COMPLETE and record['max_key']
+                    and path.exists()):
+                full = self._task_for(security, frequency, year)
+                task = dict(task, effective_start=max(full['effective_start'],
+                            parse_date(record['max_key']) + timedelta(days=1)))
+                if task['effective_start'] > task['effective_end']:
+                    continue
+            result = self._fetch_partition(task, merge=True)
+            touched += 1
+            failed += result == STATUS_FAILED
+            gap += result == STATUS_GAP
+        return {'touched': touched, 'failed': failed, 'gap': gap}
+
     def _update_one(self, security, frequency: str) -> Dict:
+        if self.recent_only and self._derive_active:
+            return self._update_recent_optimized(security, frequency)
         if self.recent_only:
-            # Keep the global 2018 coverage bounds while querying only the
+            # Keep the full retained coverage bounds while querying only the
             # recent window. Merge every write so historical rows survive.
             end = self.end or _now_bj().date()
             lookback = 7 if frequency in {"5", "15"} else 45

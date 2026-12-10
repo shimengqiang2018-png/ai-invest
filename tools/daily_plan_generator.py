@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 import argparse
 import copy
@@ -11,12 +11,15 @@ import fcntl
 import hashlib
 import json
 import os
+import sys
+from time import monotonic
 import uuid
 import urllib.request
 import urllib.parse
 try:
     from tools import intraday_t_monitor as monitor
     from tools import daily_plan_data as data
+    from tools import service_logging
     from tools import wyckoff_methodology as methodology
     from tools import model_skills, entry_risk_policy
     from tools.trading_workspace import PlanStore
@@ -24,6 +27,7 @@ try:
 except ModuleNotFoundError:
     import intraday_t_monitor as monitor
     import daily_plan_data as data
+    import service_logging
     import wyckoff_methodology as methodology
     import model_skills
     import entry_risk_policy
@@ -371,7 +375,15 @@ def model_json(payload, purpose='plan', timeout=90):
 
 def collect_inputs(account,target,now,strategy_symbols=()):
     cutoff=data.previous_session(target).isoformat();jobs={};result={'daily':{},'news':{},'overnight':{},'valuation':{},'errors':{}}
+    if strategy_symbols:
+        try:
+            from tools.etf_session_notices import fetch_session_notice
+        except ModuleNotFoundError:
+            from etf_session_notices import fetch_session_notice
+        result['session_notices']={}
     with ThreadPoolExecutor(max_workers=8) as pool:
+        for symbol in strategy_symbols:
+            jobs[pool.submit(fetch_session_notice,symbol,target,datetime.now(monitor.CN))]=('session_notices',symbol)
         symbols=set(p['symbol'] for p in account['holdings'] if p['quantity'])|set(strategy_symbols)|{'sz399006','sh000300','sh000001'}
         for holding in account['holdings']:
             if not holding['quantity']:continue
@@ -589,11 +601,18 @@ def generate(store,target=None,now=None,preview=False):
 
 
 def generate_portfolio(store,target,now,preview,policy):
+    if policy.get('version') == 'portfolio-us-reference-fixed60-v1':
+        try:
+            from tools.us_reference_signal_generator import generate as generate_us_reference
+        except ModuleNotFoundError:
+            from us_reference_signal_generator import generate as generate_us_reference
+        return generate_us_reference(store,target,now,preview,policy)
     """Publish deterministic allocations through the existing atomic plan store."""
     try:
-        from tools import portfolio_signal_policy as portfolio
+        from tools import portfolio_signal_policy as portfolio, intraday_reversal_observer
     except ModuleNotFoundError:
         import portfolio_signal_policy as portfolio
+        import intraday_reversal_observer
     folder=store.runtime/'analysis'/str(target)
     analysis_id=uuid.uuid4().hex
     result={'status':'running','analysis_id':analysis_id,'plan_date':str(target),'started_at':now.isoformat(),
@@ -607,7 +626,33 @@ def generate_portfolio(store,target,now,preview,policy):
         atomic_json(folder/'runs'/f'{analysis_id}-inputs.json',inputs)
         template=monitor.load_config(store.seed_config)
         previous=load_report(store.runtime,data.previous_session(target))
-        records=portfolio.build_records(account,inputs,template,target,analysis_id,previous_report=previous)
+        records=portfolio.build_records(account,inputs,template,target,analysis_id,previous_report=previous,
+                                        target_weights=policy.get('target_weights'),
+                                        buy_floor=policy.get('buy_floor'))
+        for record in records:
+            symbol=record['config']['symbol']
+            record['config']['session_notice']=inputs.get('session_notices',{}).get(symbol,{'status':'unavailable'})
+            if symbol == intraday_reversal_observer.SYMBOL:
+                reversal = intraday_reversal_observer.preopen(target, inputs['daily'][symbol], candidates)
+                if reversal is not None:
+                    record['config']['reversal_observer'] = reversal
+        try:
+            from tools import intraday_t_observer
+        except ModuleNotFoundError:
+            import intraday_t_observer
+        if policy.get('intraday_observer_enabled',True):
+            for record in records:
+                symbol=record['config']['symbol']
+                metadata=intraday_t_observer.preopen(symbol,inputs['daily'][symbol],target)
+                notice=record['config']['session_notice']
+                metadata['session_notice']=notice
+                if notice.get('status')=='verified':
+                    proof=notice['evidence']
+                    if datetime.fromisoformat(proof['collected_at'])>datetime.now(monitor.CN):
+                        raise ValueError('停复牌证据采集时刻晚于决策时刻')
+                    metadata.update(proof)
+                record['config']['intraday_observer']=metadata
+                record['analysis']['intraday_observer']=metadata
         for record in records:monitor.validate_config(record['config'])
         finished=datetime.now(monitor.CN)
         if not preview and finished.time()>=time(9,10):raise ValueError('已超过09:10，保存分析并等待下一交易日')
@@ -618,6 +663,12 @@ def generate_portfolio(store,target,now,preview,policy):
                       plans=plans,account=account,budgets=budgets,summary=execution_summary(plans),
                       model={'model':'deterministic_equal_weight','provider':'local_rules','usage':{}},
                       source_errors=inputs['errors'],news=inputs['news'],overnight=inputs['overnight'],
+                      intraday_observer={'enabled':policy.get('intraday_observer_enabled',True),'mode':'research_observation',
+                                         'version':intraday_t_observer.VERSION,
+                                         'symbols':sorted(intraday_t_observer.ENABLED_SYMBOLS),
+                                         'profile_id':intraday_t_observer.PROFILE_ID,
+                                         'maximum_quantity':intraday_t_observer.MAXIMUM_QUANTITY,
+                                         'reason':'专注513310，按现金、底仓和止损距离确定份额，逐日记录成本、延迟、拒绝与纸面结果'},
                       limitations=['历史价格回测支持的研究选择，未来收益与亏损底线取决于实际行情及成交',
                                    '周首减仓、下一共同交易日按独立预算买入；通知后需登记真实成交',
                                    '组合调仓与日内T使用独立成交语义及收益归因'])
@@ -628,8 +679,8 @@ def generate_portfolio(store,target,now,preview,policy):
     atomic_json(folder/('preview.json' if preview else 'report.json'),result)
     return result
 
-def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runtime',default=str(monitor.DEFAULT_RUNTIME));p.add_argument('--config',default=str(monitor.DEFAULT_CONFIG));p.add_argument('--date',type=date.fromisoformat);p.add_argument('--preview',action='store_true');p.add_argument('--refresh-explanations',action='store_true');p.add_argument('--upgrade-confidence-policy',action='store_true');p.add_argument('--seed-account',type=Path);p.add_argument('--notify',choices=['console','wecom'],default='console');args=p.parse_args()
+def _run_main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runtime',default=str(monitor.DEFAULT_RUNTIME));p.add_argument('--config',default=str(monitor.DEFAULT_CONFIG));p.add_argument('--date',type=date.fromisoformat);p.add_argument('--preview',action='store_true');p.add_argument('--refresh-explanations',action='store_true');p.add_argument('--upgrade-confidence-policy',action='store_true');p.add_argument('--seed-account',type=Path);p.add_argument('--notify',choices=['console','wecom','feishu','all'],default=monitor.default_notification_channel('console'));args=p.parse_args()
     store=PlanStore(args.runtime,args.config);store.seed_config=args.config
     lock=(store.runtime/'analysis.lock').open('a+');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     if args.upgrade_confidence_policy:
@@ -649,5 +700,24 @@ def main():
             except Exception:print('盘前结果通知失败，可在页面查看',flush=True)
     print(json.dumps({k:result.get(k) for k in ('status','plan_date','analysis_id','message')},ensure_ascii=False))
     if result['status']=='failed':raise SystemExit(1)
+
+
+def main():
+    """进程入口：安装按天日志，记录启动、退出和异常摘要。"""
+    log = service_logging.setup('daily-plan')
+    started = monotonic()
+    log.info('start argv=%s', service_logging.redact(' '.join(sys.argv[1:]), 300))
+    try:
+        _run_main()
+    except SystemExit as exc:
+        log.info('exit code=%s elapsed=%.2fs', exc.code, monotonic() - started)
+        raise
+    except BaseException as exc:
+        log.exception('failed error=%s elapsed=%.2fs',
+                      service_logging.exception_text(exc), monotonic() - started)
+        raise
+    else:
+        log.info('done elapsed=%.2fs', monotonic() - started)
+
 
 if __name__=='__main__':main()

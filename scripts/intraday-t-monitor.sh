@@ -65,5 +65,5 @@ PY
         if running; then echo "运行中 PID=$pid"; else echo "未运行"; fi
         "${PYTHON:-python3}" "$ROOT/tools/intraday_t_monitor.py" --runtime "$RUNTIME" --status
         ;;
-    *) echo "用法：sh scripts/intraday-t-monitor.sh start [--notify desktop|console|wecom] | stop | status" >&2; exit 2 ;;
+    *) echo "用法：sh scripts/intraday-t-monitor.sh start [--notify desktop|console|wecom|feishu|all] | stop | status" >&2; exit 2 ;;
 esac

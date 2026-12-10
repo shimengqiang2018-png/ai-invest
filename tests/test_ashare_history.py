@@ -426,6 +426,77 @@ class DailyTests(DownloaderTestBase):
 # ---------------------------------------------------------------------------
 
 class WeeklyMonthlyTests(DownloaderTestBase):
+    def test_cross_year_week_includes_prior_december_trade_when_january_suspended(self):
+        code='sh.600000';self.api.add_security(code)
+        days=weekdays(date(2018,12,24),date(2019,1,4),holidays={date(2019,1,1)})
+        self.api.calendar.update(days)
+        self.api.set_daily(code,days,suspended_days=[d for d in days if d>='2019-01-01'])
+        for row in self.api.bars[(code,'d')]:
+            if row['tradestatus']=='0':row.update(volume='0',amount='0',turn='0',pctChg='0')
+        self.downloader(start='2018-12-24',end='2019-01-04',years=[2018,2019],
+                        frequencies=['d','w'],derive_periods=True,batch_daily=True).backfill()
+        saved=ah.read_partition_rows(ah.partition_path(self.root,'w',code,2019))
+        self.assertEqual([r['date'] for r in saved],['2019-01-04'])
+        self.assertEqual(saved[0]['volume'],'100000')
+        self.assertEqual(self.partition('w',code,2019)['status'],ah.STATUS_COMPLETE)
+
+    def test_unknown_daily_status_cannot_prove_no_trades(self):
+        code='sh.600000';self.api.add_security(code)
+        self.api.set_calendar(date(2018,1,1),date(2018,1,2))
+        self.api.set_daily(code,['2018-01-02'])
+        dl=self.downloader(end='2018-01-02');dl.backfill()
+        path=ah.partition_path(self.root,'d',code,2018)
+        row=ah.read_partition_rows(path)[0];row['tradestatus']=''
+        ah.write_partition_atomic(path,'d',{(row['date'],):row})
+        for frequency in ['w','m','5']:
+            task=dl._task_for(dl.manifest.security(code),frequency,2018)
+            expected=(dl._expected_weekly_dates(task) if frequency=='w' else
+                      dl._expected_monthly_dates(task) if frequency=='m' else
+                      dl._expected_minute_days(task))
+            self.assertIsNone(expected)
+
+    def test_fully_suspended_year_does_not_query_non_daily_bars(self):
+        code = 'sh.600000'
+        self.api.add_security(code)
+        self.api.set_calendar(date(2018, 1, 1), date(2018, 1, 5))
+        days = weekdays(date(2018, 1, 2), date(2018, 1, 5))
+        self.api.set_daily(code, days, suspended_days=days)
+        self.downloader(end='2018-01-05', frequencies=['d','w','m','5','15']).backfill()
+        self.assertEqual({x['frequency'] for x in self.kline_calls()}, {'d'})
+        for frequency in ['w','m','5','15']:
+            rec = self.partition(frequency, code, 2018)
+            self.assertEqual(rec['status'], ah.STATUS_EXPECTED_EMPTY)
+            self.assertEqual(rec['expected_empty_reason'], 'fully_suspended')
+
+    def test_fully_suspended_week_is_not_a_missing_week(self):
+        code = 'sh.600000'
+        self.api.add_security(code)
+        days = weekdays(date(2018, 1, 2), date(2018, 1, 12))
+        self.api.set_calendar(date(2018, 1, 1), date(2018, 1, 12))
+        self.api.set_daily(code, days, suspended_days=[d for d in days if d >= '2018-01-08'])
+        self.api.set_bars(code, 'w', ['2018-01-05'])
+        self.downloader(end='2018-01-12', frequencies=['d','w']).backfill()
+        self.assertEqual(self.partition('w',code,2018)['status'], ah.STATUS_COMPLETE)
+
+    def test_suspended_minute_placeholders_preserved_but_conflicting_trades_rejected(self):
+        code = 'sh.600000'; active = '2018-01-02'; suspended = '2018-01-03'
+        self.api.add_security(code)
+        self.api.set_calendar(date(2018, 1, 1), date(2018, 1, 3))
+        self.api.set_daily(code, [active, suspended], suspended_days=[suspended])
+        for frequency in ['5','15']:
+            marks = [f'{m//60:02d}{m%60:02d}00000' for b in [570,780]
+                     for m in range(b+int(frequency), b+121,int(frequency))]
+            self.api.set_minutes(code,frequency,[active,suspended],times=marks)
+            for row in self.api.bars[(code,frequency)]:
+                if row['date']==suspended:row.update(volume='0', amount='0')
+            self.downloader(end=suspended,frequencies=['d',frequency]).backfill()
+            self.assertEqual(self.partition(frequency,code,2018)['status'],ah.STATUS_COMPLETE)
+            saved=ah.read_partition_rows(ah.partition_path(self.root,frequency,code,2018))
+            self.assertEqual(len(saved),2*len(marks))
+            self.api.bars[(code,frequency)][-1]['volume']='1'
+            self.downloader(end=suspended,frequencies=[frequency],force=True).backfill()
+            self.assertEqual(self.partition(frequency,code,2018)['status'],ah.STATUS_GAP)
+
     def test_monthly_update_replaces_moving_date_and_repairs_cached_duplicates(self):
         code = 'sh.600000'
         self.api.add_security(code, ipo='1999-11-10')

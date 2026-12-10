@@ -25,9 +25,13 @@ import uuid
 from zoneinfo import ZoneInfo
 
 try:
+    from tools import feishu_notify
+    from tools import service_logging
     from tools import trading_storage as storage
     from tools import wyckoff_signal as wyckoff
 except ModuleNotFoundError:
+    import feishu_notify
+    import service_logging
     import trading_storage as storage
     import wyckoff_signal as wyckoff
 
@@ -872,6 +876,10 @@ def log_record(runtime, record):
         handle.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
 
 
+def default_notification_channel(fallback):
+    return "feishu" if feishu_notify.is_configured() else fallback
+
+
 def notify(message, channel):
     print(message, flush=True)
     if channel == "desktop":
@@ -880,12 +888,9 @@ def notify(message, channel):
         # 文本通过argv传递，不把内容拼进AppleScript代码。
         script = 'on run argv\ndisplay notification (item 1 of argv) with title "AI Invest 交易工作台" sound name "Glass"\nend run'
         subprocess.run(["osascript", "-e", script, message], check=True, timeout=10, capture_output=True)
-    elif channel == "wecom":
-        try:
-            from wecom_notify import send_text
-        except ModuleNotFoundError:
-            from tools.wecom_notify import send_text
-        send_text(message)
+    elif channel in ("wecom", "all", "feishu"):
+        # Old launch arguments continue working after the Feishu migration.
+        return {**feishu_notify.send_text(message), "accepted_channels": ["feishu"]}
 
 
 def process_report(report, state, cfg, runtime, now, channel, dry_run):
@@ -901,13 +906,16 @@ def process_report(report, state, cfg, runtime, now, channel, dry_run):
         last = state["notified"].get(key)
         # 风险/退出信号冷却60秒，其他提醒15分钟，跨轮询/重启保持。
         cooldown = 60 if state.get("position") else cfg["notification_cooldown_seconds"]
+        if (last and e['kind'] in ('PORTFOLIO_BUY', 'PORTFOLIO_SELL')
+                and cfg.get('rebalance_reminder_once')):
+            continue  # One accepted order reminder per plan and side. Live quotes remain on the dashboard.
         if last and now.timestamp() - last < cooldown:
             continue
         if cfg.get('portfolio_policy'):
             message = (f"{now:%m-%d %H:%M:%S} | {e['kind']}\n{e['message']}\n"
                        f"{cfg.get('name', cfg['symbol'])} {cfg['symbol']}｜计划 {cfg['plan_date']}\n"
                        f"参考限价={e.get('price_limit',report.get('price','未知'))}，份额={e['quantity']}\n"
-                       f"策略={cfg['portfolio_policy']}；实际成交后登记核心调仓。")
+                       f"按周调整仓位；请核对最新盘口，成交后登记核心调仓。")
         else:
             message = (f"{now:%m-%d %H:%M:%S} | {e['kind']}\n{e['message']}\n"
                    f"{cfg.get('name', cfg['symbol'])} {cfg['symbol']}｜计划 {cfg['plan_date']}\n"
@@ -917,7 +925,7 @@ def process_report(report, state, cfg, runtime, now, channel, dry_run):
             print("[DRY-RUN] " + message, flush=True)
             continue
         try:
-            notify(message, channel)
+            delivery = notify(message, channel)
         except (Exception, SystemExit) as exc:
             print(f"通知失败: {type(exc).__name__}；未标记送达，下轮重试", file=sys.stderr)
             continue
@@ -928,16 +936,20 @@ def process_report(report, state, cfg, runtime, now, channel, dry_run):
             state['last_sell_anchor']=e['anchor_high']
         try:
             storage.append_signal(runtime, {**e, "at":now.isoformat(), "price":report.get("price"),
-                                            "score":report.get("score"), "notification":"accepted"})
+                                            "score":report.get("score"), "notification":"accepted",
+                                            "delivery":delivery if isinstance(delivery,dict) else {'accepted_channels':[channel]}})
         except OSError:
             print("信号审计文件暂不可写；通知去重状态仍保留", file=sys.stderr)
 
 
 def main(argv=None):
+    log = service_logging.setup("intraday")
+    log.info("start argv=%s", service_logging.redact(" ".join(sys.argv[1:]), 300))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--runtime", type=Path, default=DEFAULT_RUNTIME)
-    parser.add_argument("--notify", choices=["console", "desktop", "wecom"], default="desktop")
+    parser.add_argument("--notify", choices=["console", "desktop", "wecom", "feishu", "all"],
+                        default=default_notification_channel("desktop"))
     parser.add_argument("--once", action="store_true", help="读取一次行情后退出（闭市也可检查取数）")
     parser.add_argument("--dry-run", action="store_true", help="不发送通知、不改变成交状态或提醒去重状态")
     parser.add_argument("--test-notification", action="store_true")
@@ -946,6 +958,7 @@ def main(argv=None):
     parser.add_argument("--quantity", type=int)
     parser.add_argument("--price", type=float)
     parser.add_argument("--keep-reduction", action="store_true", help="确认反T未买回，转为减仓并结束当日轮次")
+    parser.add_argument("--request-id", help="幂等操作编号（16—80字符）。重试同一成交必须复用，相同编号不同参数会被拒绝")
     args = parser.parse_args(argv)
     cfg = load_config(args.config)
     if args.test_notification:
@@ -962,37 +975,63 @@ def main(argv=None):
             if args.fill and args.keep_reduction:
                 raise ValueError("成交登记与确认减仓不能同时执行")
             now = datetime.now(CN)
+            if args.request_id is None:
+                print("警告：未提供--request-id。重复执行会重复登记成交。重试同一成交请复用操作编号。",
+                      file=sys.stderr)
+            payload = {"action": "keep_reduction" if args.keep_reduction else args.fill}
             if args.fill:
                 if args.quantity is None or args.price is None:
                     raise ValueError("--fill必须同时提供--quantity与--price")
-                record = record_fill(state, args.fill, args.quantity, args.price, cfg, now)
-            else:
-                record = keep_reduction(state, now)
+                payload.update(quantity=args.quantity, price=args.price)
+            if args.request_id is not None:
+                payload["request_id"] = args.request_id
+            try:
+                from tools import trading_fills
+            except ModuleNotFoundError:
+                import trading_fills
+            prior = trading_fills.saved_result(state, payload)
+            if prior is not None:
+                print(json.dumps(prior, ensure_ascii=False))
+                return 0
+            # Same registration core as the web dashboard and multi-plan CLI.
+            record = trading_fills.register(state, cfg, payload, now)
             save_state(args.runtime, state)
-            log_record(args.runtime, {"at": now.isoformat(), "manual": record})
+            try:
+                log_record(args.runtime, {"at": now.isoformat(), "manual": record,
+                                          "request_id": trading_fills.request_id_of(payload)})
+            except OSError as exc:
+                trading_fills.warn_audit_failure(exc)
             print(json.dumps(record, ensure_ascii=False))
             return 0
     print(f"只提醒不交易 | 计划日 {cfg['plan_date']} | 通道 {args.notify} | 状态 {args.runtime}", flush=True)
+    log.info("monitor start plan_day=%s notify=%s runtime=%s once=%s dry_run=%s",
+             cfg["plan_date"], args.notify, args.runtime, args.once, args.dry_run)
     # 与短时state锁分开：只允许一个采集进程，成交登记仍可同时运行。
     import fcntl
     monitor_lock = (args.runtime / "monitor.lock").open("a+")
     try:
         fcntl.flock(monitor_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError as exc:
+        log.warning("monitor lock busy runtime=%s", args.runtime)
         raise RuntimeError("此runtime目录已有监控进程，请勿重复启动") from exc
     monitor_lock.seek(0)
     monitor_lock.truncate()
     monitor_lock.write(str(os.getpid()))
     monitor_lock.flush()
     (args.runtime / "monitor.pid").write_text(str(os.getpid()))
+    last_fetch_errors = None
     while True:
         stop_file = args.runtime / "stop.request"
         if stop_file.exists():
             stop_file.unlink()
+            log.info("stop requested")
             print("已收到停止请求；成交状态保留。", flush=True)
             return 0
         started = datetime.now(CN)
         feeds, errors = fetch_snapshot(started, cfg) if args.once or market_open(started) else ({}, {})
+        if errors and errors != last_fetch_errors:
+            log.warning("fetch errors=%s", service_logging.redact(errors, 400))
+        last_fetch_errors = errors or None
         now = datetime.now(CN)
         with locked(args.runtime):
             state = load_state(args.runtime)  # 每轮重读，支持另一个终端登记成交。
@@ -1014,15 +1053,19 @@ def main(argv=None):
                 save_state(args.runtime, state)
                 storage.write_document(args.runtime / "snapshot.json", {"at":now.isoformat(), **report})
         if args.once:
+            log.info("once done plan_day=%s errors=%s", cfg["plan_date"], len(errors))
             return 0
         time.sleep(max(5, cfg["poll_seconds"]))
 
 
 if __name__ == "__main__":
+    log = service_logging.setup("intraday")
     try:
         raise SystemExit(main())
     except KeyboardInterrupt:
+        log.info("stopped by keyboard interrupt")
         print("监控已停止；登记持仓已保留。")
     except Exception as exc:
+        log.exception("monitor failed error=%s", service_logging.exception_text(exc))
         print(f"监控停止: {type(exc).__name__}: {exc}", file=sys.stderr)
         raise SystemExit(1)

@@ -144,7 +144,7 @@ export ANTHROPIC_API_KEY=sk-ant-xxx  # Claude
 - **调度规则**：每个交易日（周一至周五）09:07-11:57、13:07-14:27 每 10 分钟一次；
   14:30-15:27 每 5 分钟一次（用当天实时价做盘中信号预测）；
 - **任务内容**：刷新信号（联网运行 `strategy_monitor.py` 并更新信号页缓存）
-  + 发送企业微信通知（`tools/wecom_notify.py`，webhook 或自建应用，配置见该文件）；
+  + 发送飞书通知（`tools/feishu_notify.py`，在本地 `.env` 中设置 `FEISHU_WEBHOOK_URL`）；
   + 收盘后归档分钟价、盘前 08:40 补近期 5 分钟数据（`etf_intraday_prices` 表）；
 - **默认启用**，可用 `--no-scheduler` 或环境变量 `MOMENTUM_SCHEDULER=0` 关闭；
 - **接口**：`GET /api/scheduler` 查看状态与下次调度时间；
@@ -367,7 +367,7 @@ flowchart TB
     SCH[scheduler 定时任务] --> SCAN[momentum_signal.scan → 仓位建议]
     SCAN --> OV[首页 /api/overview]
     SCAN --> SG[信号扫描 /api/signals]
-    SCAN --> MA[企业微信通知 wecom_notify]
+    SCAN --> MA[飞书通知 feishu_notify]
     SCAN --> SH[(signal_history)]
   end
   K --> E

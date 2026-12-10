@@ -362,20 +362,20 @@ def run_intraday_prediction() -> dict:
     return envelope
 
 
-def _wecom_notify(text: str) -> bool:
-    """发送企业微信通知（失败只记日志，不影响主流程）。"""
+def _notify_feishu(text: str) -> bool:
+    """发送飞书通知（失败只记日志，不影响主流程）。"""
     try:
-        from tools import wecom_notify as wn
+        from tools.feishu_notify import send_markdown
 
-        wn.send_markdown(text)
+        send_markdown(text)
         return True
     except Exception as exc:  # noqa: BLE001 - 通知失败不影响调度主流程
-        _log(f"SCHED 企业微信通知发送失败: {exc}", "WARN")
+        _log(f"SCHED 飞书通知发送失败: {exc}", "WARN")
         return False
 
 
 def _signal_markdown(data: dict, momentum_type: str, intraday: bool = False) -> str:
-    """把一次信号结果转成企业微信 markdown 摘要（webhook 兼容：标题/加粗/列表）。
+    """把一次信号结果转成飞书 markdown 摘要（webhook 兼容：标题/加粗/列表）。
 
     内容包含：时间、动量版本、状态、决策（目标/仓位/轮动理由）、
     候选标的评分明细（本地实现：斜率动量按 momentum_calcs 口径计算，
@@ -437,16 +437,16 @@ def _signal_markdown(data: dict, momentum_type: str, intraday: bool = False) -> 
 
 
 def scheduled_job() -> None:
-    """定时任务：14:30 后用当天实时价做盘中信号预测 + 企业微信通知；
-    其余时段跑 strategy_monitor 全量报告 + 企业微信通知。"""
+    """定时任务：14:30 后用当天实时价做盘中信号预测 + 飞书通知；
+    其余时段跑 strategy_monitor 全量报告 + 飞书通知。"""
     from zoneinfo import ZoneInfo
 
     started = time.time()
     started_at = datetime.now().astimezone().isoformat(timespec="seconds")
-    _log("SCHED 定时任务开始：刷新信号 + 企业微信通知")
+    _log("SCHED 定时任务开始：刷新信号 + 飞书通知")
     result = "error"
     detail = {}
-    wecom_sent = False
+    feishu_sent = False
     cfg_pool = "best4"  # 兜底默认：失败告警需要，可能因 DB 读取失败而未赋值
     cfg_momentum = 25
     try:
@@ -493,8 +493,8 @@ def scheduled_job() -> None:
                     "WARN",
                 )
 
-            # 企业微信通知（即使行情部分失败也通知，标注不完整）
-            wecom_sent = _wecom_notify(
+            # 飞书通知（即使行情部分失败也通知，标注不完整）
+            feishu_sent = _notify_feishu(
                 _signal_markdown(envelope, cfg_momentum_type, intraday=True)
             )
             _log(
@@ -538,7 +538,7 @@ def scheduled_job() -> None:
                 switch_buffer=cfg_sb,
             )
             record_signal_history(cfg_pool, cfg_momentum, momentum)
-        wecom_sent = _wecom_notify(_signal_markdown(momentum, cfg_momentum_type))
+        feishu_sent = _notify_feishu(_signal_markdown(momentum, cfg_momentum_type))
         result = "ok"
         detail = {
             "as_of": momentum.get("as_of"),
@@ -547,17 +547,17 @@ def scheduled_job() -> None:
         }
         _biz(
             "SCHED",
-            f"信号刷新 as_of={momentum.get('as_of')} 企业微信已发送 "
+            f"信号刷新 as_of={momentum.get('as_of')} 飞书已发送 "
             f"耗时 {time.time() - started:.1f}s",
         )
     except Exception as exc:  # noqa: BLE001 - 任务失败记录后不再向上抛
         detail = {"error": str(exc)}
         _log(f"SCHED 定时任务失败: {exc}", "ERROR")
-        # 主流程失败发企业微信兜底告警，避免静默无通知（如 strategy_monitor 超时）
-        wecom_sent = _wecom_notify(f"## ⚠️ 策略信号生成失败\n> {exc}")
+        # 主流程失败发飞书兜底告警，避免静默无通知（如 strategy_monitor 超时）
+        feishu_sent = _notify_feishu(f"## ⚠️ 策略信号生成失败\n> {exc}")
     finally:
         try:
-            # email_sent 列兼容旧表结构，实际记录的是企业微信通知是否发出
+            # email_sent 列兼容旧表结构，实际记录的是飞书通知是否发出
             db.append_scheduler_run(
                 "schedule",
                 started_at,
@@ -565,7 +565,7 @@ def scheduled_job() -> None:
                 int((time.time() - started) * 1000),
                 result,
                 detail,
-                int(wecom_sent),
+                int(feishu_sent),
             )
         except Exception as exc:  # noqa: BLE001
             _log(f"DB 调度记录写入失败: {exc}", "WARN")

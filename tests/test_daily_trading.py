@@ -265,6 +265,25 @@ class DailyTests(unittest.TestCase):
         self.assertFalse(missing['complete']);self.assertEqual(missing['missing_bar_ends'],[values[8]['at']])
         self.assertFalse(any('12:' in at for at in missing['missing_bar_ends']))
 
+    def test_verified_halt_excludes_only_pre_resume_slots(self):
+        day=date(2026,11,10);values=self.review_rows(day)
+        proof={'verified_session_date':str(day),'verified_session_start':'10:30',
+               'verified_session_source':'https://example.test/notice',
+               'published_at':'2026-11-09T19:00:00+08:00','collected_at':'2026-11-10T08:55:00+08:00'}
+        notice={'status':'verified','symbol':self.cfg['symbol'],'evidence':proof}
+        cfg={**self.cfg,'intraday_observer':{'session_notice':notice}}
+        coverage=review.intraday_coverage(values[12:],day,cfg)
+        self.assertTrue(coverage['complete'])
+        self.assertEqual((coverage['expected_count'],coverage['present_count']), (36,36))
+        self.assertEqual(coverage['excluded_halt_bar_count'],12)
+        missing=review.intraday_coverage(values[13:],day,cfg)
+        self.assertEqual(missing['missing_bar_ends'],[values[12]['at']])
+        conflicting=review.intraday_coverage(values[11:],day,cfg)
+        self.assertFalse(conflicting['complete'])
+        self.assertEqual(conflicting['unexpected_halt_bar_ends'],[values[11]['at']])
+        proof['verified_session_date']='2026-11-09'
+        self.assertEqual(review.intraday_coverage(values[12:],day,cfg)['expected_count'],48)
+
     def test_late_fills_invalidate_completed_review_cache(self):
         day=date(2026,11,10);self.review_rows(day)
         first=review.review(self.store,day,use_model=False)
@@ -349,5 +368,38 @@ class DailyTests(unittest.TestCase):
         self.assertEqual(first['review_model_audit'][0]['status'],'rejected')
         self.assertIn('1.919',first['review_model_audit'][0]['response']['assets'][0]['summary'])
         self.assertTrue(second['model_error'])
+
+    def test_portfolio_asset_review_summary_has_unmatched_turn_count(self):
+        plan={'id':'p','config':{'symbol':'sh512880','name':'证券ETF','portfolio_policy':'v','allocation':{}}}
+        asset=review.portfolio_asset_review(plan,[],[],[],{},date(2026,11,16),None)
+        summary=asset['signal_alignment']['summary']
+        self.assertEqual(summary['unmatched_turn_count'],0)
+        self.assertEqual(summary['signal_count'],0)
+
+    def test_notification_separates_core_t_and_account_daily_pnl(self):
+        result={'date':'2026-11-16','assets':[
+                    {'name':'证券ETF','portfolio_rebalance':{'buy_quantity':100,'sell_quantity':200,'fees':'0.60',
+                     'policy_violations':[{'fill_id':'x','reasons':['a']}]},'signal_alignment':{'summary':{'signal_count':1}}},
+                    {'name':'中韩半导体','signal_alignment':{'summary':{'signal_count':2,'unmatched_turn_count':3}}}],
+                'actual':{'completed_rounds':2,'net':'14.60'},
+                'portfolio':{'daily_pnl':'123.45','daily_return':'.0016'}}
+        message=review.notification_message(result)
+        self.assertIn('证券ETF（核心组合）：买入100份，卖出200份，费用0.60元，违规1条',message)
+        self.assertIn('中韩半导体：通知信号2，事后转折未对应3',message)
+        self.assertIn('完整回转 2 笔，净额 14.60元',message)
+        self.assertIn('日盈亏：123.45元',message)
+        self.assertIn('日收益率：0.16%',message)
+        self.assertIn('不是组合成交毛额',message)
+        self.assertIn('事后转折不是胜率',message)
+
+    def test_notification_missing_pnl_and_legacy_summary_do_not_raise(self):
+        result={'date':'2026-11-16','assets':[{'name':'中韩半导体','signal_alignment':{'summary':{'signal_count':1}}}],
+                'actual':{'completed_rounds':0,'net':'0'},'portfolio':None}
+        message=review.notification_message(result)
+        self.assertIn('事后转折未对应0',message)
+        self.assertIn('日盈亏：待确认',message)
+        self.assertIn('日收益率：待确认',message)
+        self.assertIn('缺少完整收盘估值、账户或盘前净值基准',message)
+
 
 if __name__=='__main__':unittest.main()

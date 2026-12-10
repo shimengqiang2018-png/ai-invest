@@ -12,7 +12,7 @@
 用法: python3 tools/etf_screener.py
 """
 
-import json, math, os, subprocess, sys, time
+import json, math, os, subprocess, time
 from datetime import datetime
 
 _TIMEOUT = 15

@@ -117,3 +117,41 @@ class HistoryIntegrityTests(unittest.TestCase):
         self.assertEqual(result["coverage_gap"], 1)
         run(retry=True)
         self.assertGreater(len(self.api.kline_calls), calls)
+
+    def test_page_truncated_old_year_resumes_from_last_cached_day(self):
+        days=['2018-01-02','2018-01-03','2018-01-04']
+        self.api.calendar.update(days)
+        self.api.set_daily(self.code,days)
+        marks=[f'{m//60:02d}{m%60:02d}00000' for b in (570,780)
+               for m in range(b+5,b+121,5)]
+        self.api.set_minutes(self.code,'5',days,times=marks)
+        dl=ah.Downloader(self.root,api=self.api,start='2018-01-01',end='2026-11-20',
+                         years=[2018],frequencies=['d','5'],log=lambda *a:None)
+        try:
+            dl.backfill()
+            path=ah.partition_path(self.root,'5',self.code,2018)
+            rows=ah.read_partition_rows(path)[:60]
+            ah.write_partition_atomic(path,'5',{ah.partition_key('5',r):r for r in rows})
+            dl.manifest.record_partition(frequency='5',code=self.code,year=2018,
+                status=ah.STATUS_GAP,rows=60,max_key='2018-01-03',gap_days=2,attempts=1)
+            previous=len(self.api.kline_calls)
+            dl.backfill()
+            fetched=[r for r in self.api.kline_calls[previous:] if r['frequency']=='5']
+            self.assertEqual(len(fetched),1)
+            self.assertEqual(fetched[0]['start'],'2018-01-03')
+            self.assertEqual(len(ah.read_partition_rows(path)),144)
+            self.assertEqual(dl.manifest.get_partition('5',self.code,2018)['status'],ah.STATUS_COMPLETE)
+        finally:dl.close()
+
+    def test_invalid_provider_response_counts_a_failed_partition_attempt(self):
+        row=bar_row(self.code,'2018-01-02',time='20180102093500000')
+        row.update(low='11',high='12',close='10')
+        self.api.bars[(self.code,'5')]=[row]
+        dl=ah.Downloader(self.root,api=self.api,start='2018-01-01',end='2018-01-03',
+                         frequencies=['5'],log=lambda *a:None)
+        try:
+            dl.backfill()
+            rec=dl.manifest.get_partition('5',self.code,2018)
+            self.assertEqual(rec['status'],ah.STATUS_FAILED)
+            self.assertEqual(rec['attempts'],1)
+        finally:dl.close()
