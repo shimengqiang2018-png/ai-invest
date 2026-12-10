@@ -164,6 +164,8 @@ def main():
                         '--property=PrivateTmp=yes', '--property=ProtectSystem=strict',
                         '--property=InaccessiblePaths=-/var/lib/ai-invest-intraday -/var/lib/ai-invest-market-history -/etc/ai-invest-web.env -/etc/ai-invest-analysis.env -/etc/ai-invest-intraday.env',
                         '--setenv=AI_INVEST_RUN_MYSQL_TESTS=0',
+                        '--setenv=HOME=/tmp/ai-invest-test-home',
+                        '--setenv=AI_INVEST_NOTIFICATION_ENV=/tmp/ai-invest-test-notifications.env',
                         '--setenv=AI_INVEST_LOG_ROOT=/tmp/ai-invest-test-logs',
                         '--setenv=AI_INVEST_MOMENTUM_LOG_ROOT=/tmp/ai-invest-test-momentum-logs',
                         '--setenv=PYTHONPATH=/opt/ai-invest-live-tail-deps:' + str(release),

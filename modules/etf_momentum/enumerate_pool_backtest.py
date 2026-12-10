@@ -23,8 +23,6 @@ import argparse, itertools, json, os, sys, time
 from datetime import datetime
 
 # 复用现有回测引擎
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from modules.etf_momentum.momentum_etf_backtest import run_backtest, ETF_POOL, fetch_kline
 from tools.multiple_testing import deflated_sharpe_ratio, return_stats, returns_from_nav
 

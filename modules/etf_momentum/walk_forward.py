@@ -36,8 +36,6 @@ import os
 import sys
 from datetime import datetime, timedelta
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from modules.etf_momentum.momentum_etf_backtest import ETF_POOL, _add_months, fetch_kline, run_backtest
 from tools.multiple_testing import return_stats, returns_from_nav
 
