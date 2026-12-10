@@ -11,7 +11,7 @@ Alibaba Cloud Linux 3；运行时 `/usr/bin/python3.11`（3.11.13）；服务用
 | --- | --- |
 | 当前生效代码（符号链接） | `/opt/ai-invest-intraday/current` |
 | 独立发布版本 | `/opt/ai-invest-intraday/releases/` |
-| 本次发布的版本 | `/opt/ai-invest-intraday/releases/20261112-wyckoff-v6c-weekly`；实际生效路径以`readlink -f current`为准 |
+| 本次发布的版本 | `/opt/ai-invest-intraday/releases/20261114-513310-capacity-v1`，实际生效路径以`readlink -f current`为准 |
 | 前端页面 / 脚本 / 样式 | `/opt/ai-invest-intraday/current/intraday-dashboard/` |
 | Web 后端 | `/opt/ai-invest-intraday/current/tools/intraday_web.py` |
 | 实时监控入口 | `/opt/ai-invest-intraday/current/tools/intraday_plan_runner.py` |
@@ -35,7 +35,7 @@ SQLite 使用 WAL；运行中的数据库不要只复制主文件，应使用下
 | --- | --- |
 | Web 登录配置 | `/etc/ai-invest-web.env`：用户名、密码哈希、会话密钥 |
 | 模型配置 | `/etc/ai-invest-analysis.env`：主备模型、接口地址、API Key |
-| 企业微信通知配置 | `/etc/ai-invest-intraday.env`：通知方式、机器人密钥 |
+| 飞书通知配置 | `/etc/ai-invest-intraday.env`：`INTRADAY_NOTIFY=feishu`、`FEISHU_WEBHOOK_URL`（机器人完整地址），启用签名校验时设置 `FEISHU_SIGN_SECRET` |
 | systemd 服务和定时器 | `/etc/systemd/system/ai-invest-*.service`、`ai-invest-*.timer` |
 | Nginx 主配置 | `/etc/nginx/nginx.conf` |
 | 本站 Nginx 配置 | `/etc/nginx/conf.d/ai-invest-web.conf` |
@@ -45,11 +45,32 @@ SQLite 使用 WAL；运行中的数据库不要只复制主文件，应使用下
 | ACME 验证目录 | `/var/lib/letsencrypt/` |
 | 自动续期脚本 | `/opt/ai-invest-intraday/current/scripts/intraday-web-tls.sh` |
 
+## 按天服务日志
+
+| 用途 | 路径 / 说明 |
+| --- | --- |
+| 业务日志目录 | `/data/log/ai-invest/`，属主 `ai-invest-monitor`，权限 0750 |
+| 文件命名 | `<service>-YYYY-MM-DD.log`，按北京时间自然日切换 |
+| 保留策略 | 每个服务保留最近 3 个日期文件，进程内自动清理 |
+| 目录与权限配置 | `scripts/configure-service-logging.sh`、`config/systemd/ai-invest-logs.conf` |
+
+常驻服务需重启一次以加载新的 drop-in；盘中重规划、盘前分析、盘后复盘、行情采集和巡检等
+oneshot 任务在下一次启动时自动生效。
+
+```sh
+ls -lh /data/log/ai-invest
+tail -f /data/log/ai-invest/web-$(TZ=Asia/Shanghai date +%F).log
+cd /opt/ai-invest-intraday/current
+python3 -m tools.service_logging --root /data/log/ai-invest --keep-days 3
+python3 -m tools.service_logging --root /data/log/ai-invest --keep-days 3 --apply
+```
+
 Web与监控环境文件另设 `TRADING_DB_REQUIRE_EXISTING=1`，防止数据库或运行目录丢失后自动重建空账本。
 三个 `.env` 均为 root 独占权限600，不在本文保存真实凭证，也不要把内容贴进日志、Git或聊天。
 当前 DeepSeek 为首选，OpenAI 为备选；OpenAI 从服务器直连曾超时，不能认为备选必定可用。
 模型变量：`PLAN_MODEL_BASE_URL`、`PLAN_MODEL`、`PLAN_MODEL_API_KEY`，备选为 `PLAN_FALLBACK_BASE_URL`、`PLAN_FALLBACK_MODEL`、`PLAN_FALLBACK_API_KEY`。
 修改环境文件后需重启相关常驻服务；模型配置在下次分析/复盘启动时加载。
+飞书迁移时，发布业务目录中的两个飞书模块，并同步更新独立巡检目录中的 `production_log_guard.py`。监控重启后读取新环境，盘前分析、盘中重规划、盘后复盘和巡检在下一次启动时读取。
 
 Nginx 的80端口用于证书验证及跳转HTTPS，443代理到 `127.0.0.1:8766`。
 修改仓库模板不会自动改变正在运行的 Nginx，必须安装到 `/etc/nginx/conf.d/` 后先检查再重载。
@@ -66,7 +87,7 @@ ss -lntp
 | 服务 | 用途 / 执行时间（北京时间） |
 | --- | --- |
 | `ai-invest-web.service` | 页面、登录和私有API；常驻 |
-| `ai-invest-intraday.service` | 实时行情与信号、企业微信通知；常驻 |
+| `ai-invest-intraday.service` | 实时行情与信号、飞书通知；常驻 |
 | `ai-invest-analysis.service` / `.timer` | 08:55、09:00、09:05重试；09:10前生成当日自动计划 |
 | `ai-invest-review.service` / `.timer` | 15:15、15:25、16:00收盘复盘 |
 | `ai-invest-web-tls.service` / `.timer` | 约每30分钟检查证书续期 |
@@ -110,7 +131,9 @@ runuser -u ai-invest-monitor -- /usr/bin/python3.11 /opt/ai-invest-intraday/curr
   --config /opt/ai-invest-intraday/current/config/intraday_513310.json
 ```
 
-不要用虚构成交、手动触发当日发布或企业微信测试消息来检查部署。真实成交登记见 `ai-invest-t buy|sell`，仅登记已经成交的事实。
+部署健康检查使用上面的接口和数据库状态。验证飞书时可单独发送标明用途的测试消息。真实成交登记见 `ai-invest-t buy|sell`，仅登记已经成交的事实。
+
+成交登记支持可选的操作编号：`ai-invest-t buy 3.670 500 2026-11-12_sh513310 20261112-buy-0001`。编号需为16—80字符，重试同一笔成交时必须复用；相同编号提交不同参数会被拒绝。未提供编号的旧命令仍可执行，但会在stderr提示重复登记风险，脚本不会按价格和数量自动去重不同成交。`keep-reduction` 同样接受第二个可选参数作为操作编号。
 
 ## 如何从本机上传并部署
 
@@ -126,7 +149,7 @@ runuser -u ai-invest-monitor -- /usr/bin/python3.11 /opt/ai-invest-intraday/curr
 ```sh
 cd /Users/shimengqiang/IdeaProjects/public/ai-invest
 set -eu
-for suite in intraday_t_monitor intraday_web trading_workspace daily_trading trading_storage signal_quality intraday_chart_data market_context signal_alignment signal_chart_review wyckoff_signal wyckoff_methodology model_skills plan_explanations entry_risk_policy feed_freshness intraday_replan; do
+for suite in trading_account trading_fills intraday_server_script intraday_t_monitor intraday_web trading_workspace daily_trading trading_storage signal_quality intraday_chart_data market_context signal_alignment signal_chart_review wyckoff_signal wyckoff_methodology model_skills plan_explanations entry_risk_policy feed_freshness intraday_replan; do
   python3 -m unittest discover -s tests -p "test_${suite}.py"
 done
 node --check intraday-dashboard/app.js
@@ -141,13 +164,15 @@ STAGING_DIR=$(mktemp -d /tmp/ai-invest-release.XXXXXX)
 COPYFILE_DISABLE=1 tar --exclude='__pycache__' --exclude='*.pyc' -czf "$STAGING_DIR/release.tar.gz" \
   intraday-dashboard config model-skills \
   tools/intraday_web.py tools/intraday_t_monitor.py tools/intraday_plan_runner.py \
-  tools/trading_workspace.py tools/trading_account.py tools/trading_audit.py \
+  tools/trading_workspace.py tools/trading_account.py tools/trading_fills.py tools/trading_audit.py \
   tools/trading_db_admin.py tools/trading_storage tools/signal_research.py tools/signal_diagnostics.py tools/signal_chart_review.py tools/market_context.py tools/wyckoff_signal.py tools/wyckoff_replay.py tools/wyckoff_methodology.py \
-  tools/daily_plan_generator.py tools/daily_plan_data.py tools/daily_trade_review.py tools/wecom_notify.py tools/model_skills.py tools/entry_risk_policy.py tools/intraday_replan.py tools/plan_gap_guard.py \
-  scripts/intraday-t-server.sh scripts/intraday-web-tls.sh scripts/package-model-skills.py \
+  tools/daily_plan_generator.py tools/daily_plan_data.py tools/daily_trade_review.py tools/feishu_notify.py tools/notification_config.py tools/model_skills.py tools/entry_risk_policy.py tools/intraday_replan.py tools/plan_gap_guard.py \
+  tools/service_logging.py tools/ashare_history.py tools/baostock_transport.py tools/production_log_guard.py \
+  scripts/intraday-t-server.sh scripts/intraday-web-tls.sh scripts/package-model-skills.py scripts/configure-service-logging.sh \
   tests/test_intraday_t_monitor.py tests/test_intraday_web.py tests/test_trading_workspace.py \
-  tests/test_daily_trading.py tests/test_trading_storage.py tests/test_signal_quality.py tests/test_model_skills.py tests/test_plan_explanations.py tests/test_entry_risk_policy.py tests/test_feed_freshness.py tests/test_intraday_replan.py \
+  tests/test_daily_trading.py tests/test_trading_storage.py tests/test_trading_account.py tests/test_trading_fills.py tests/test_intraday_server_script.py tests/test_signal_quality.py tests/test_model_skills.py tests/test_plan_explanations.py tests/test_entry_risk_policy.py tests/test_feed_freshness.py tests/test_intraday_replan.py \
   tests/test_intraday_chart_data.py tests/test_market_context.py tests/test_signal_alignment.py tests/test_signal_chart_review.py tests/test_wyckoff_signal.py tests/test_wyckoff_methodology.py tests/check_signal_review.cjs tests/fixtures/signal_20261112_135313.json tests/check_intraday_chart.cjs tests/check_intraday_research.cjs tests/check_market_context.cjs \
+  tests/test_service_logging.py \
   docs/intraday-t-server.md docs/intraday-web.md docs/daily-trading-analysis.md \
   docs/trading-database.md docs/signal-methodology.md docs/wyckoff-v6-implementation.md docs/wyckoff-shared-weekly-method.md docs/server-model-skills.md docs/plan-execution-explanations.md docs/live-risk-confirmation.md docs/intraday-gap-replan.md
 (cd "$STAGING_DIR" && shasum -a 256 release.tar.gz > SHA256SUMS)
@@ -179,7 +204,7 @@ chown -R root:ai-invest-monitor "$RELEASE_DIR"
 find "$RELEASE_DIR" -type d -exec chmod 750 {} +
 find "$RELEASE_DIR" -type f -exec chmod 640 {} +
 cd "$RELEASE_DIR"
-for suite in intraday_t_monitor intraday_web trading_workspace daily_trading trading_storage signal_quality intraday_chart_data market_context signal_alignment signal_chart_review wyckoff_signal wyckoff_methodology model_skills plan_explanations entry_risk_policy feed_freshness intraday_replan; do
+for suite in trading_account trading_fills intraday_server_script intraday_t_monitor intraday_web trading_workspace daily_trading trading_storage signal_quality intraday_chart_data market_context signal_alignment signal_chart_review wyckoff_signal wyckoff_methodology model_skills plan_explanations entry_risk_policy feed_freshness intraday_replan; do
   runuser -u ai-invest-monitor -- /usr/bin/python3.11 -m unittest discover -s tests -p "test_${suite}.py"
 done
 ```
@@ -340,7 +365,7 @@ HTTPS、登录、同源与CSRF校验、请求限流、非root及文件权限已�
 ## 持续生产日志巡检
 
 独立运维服务 `ai-invest-production-guard.timer` 每60秒巡检，程序位于
-`/opt/ai-invest-ops/current/production_log_guard.py`，日志与企业微信告警策略、
+`/opt/ai-invest-ops/current/production_log_guard.py`，日志与飞书告警策略、
 数据库记录和停用方式见[生产巡检说明](production-log-monitor.md)。此服务不会自动重启或修改交易服务。
 
 ## 跳空后日内自动重规划
@@ -348,3 +373,20 @@ HTTPS、登录、同源与CSRF校验、请求限流、非root及文件权限已�
 `ai-invest-intraday-replan.timer`独立生成经过校验的新版本，保留原失效门槛和旧版证据；
 服务、配置、数据库字段及回滚注意事项见[重规划说明](intraday-gap-replan.md)。
 发布包需包含对应 `config/systemd/ai-invest-intraday-replan.*`；安装或变更unit后运行daemon-reload。
+
+## 按天日志启用与历史清理
+
+代码和 `tools/service_logging.py` 发布到 `/opt/ai-invest-intraday/current` 后，以 root 执行：
+
+```sh
+# 先配置目录、权限和 drop-in，并预览将被删除的旧日期文件
+ssh root@8.133.225.219 'sh -s' < scripts/configure-service-logging.sh
+# 确认列表后实际清理超过 3 天的文件
+ssh root@8.133.225.219 'sh -s -- --apply' < scripts/configure-service-logging.sh
+# 需要让 Web/实时行情常驻服务立即写入新目录时再加 --restart
+ssh root@8.133.225.219 'sh -s -- --apply --restart' < scripts/configure-service-logging.sh
+```
+
+`--vacuum-journal` 会额外执行 `journalctl --vacuum-time=3d`，只有明确需要收缩
+journald 时才使用。脚本只删除 `/data/log/ai-invest` 下符合
+`<service>-YYYY-MM-DD.log` 的旧文件，不删除业务数据库、运行目录或无限定日期的日志。

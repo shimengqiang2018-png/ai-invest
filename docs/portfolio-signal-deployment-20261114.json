@@ -1,0 +1,23 @@
+{
+  "checked_at": "2026-11-14T12:50:45.333363+08:00",
+  "release": "20261114-portfolio-equal20-v1",
+  "policy": "portfolio-equal20-weekly-v1",
+  "effective_date": "2026-11-16",
+  "local_full_tests": 150,
+  "server_full_tests": 117,
+  "final_core_regression_tests": 19,
+  "health": "HTTPS healthz ok; web and monitor active",
+  "preview": "2026-11-16 strategy preview completed with four assets; 513310 sell200 othershold, preview only",
+  "independent_review": "Subagents supplied module/UI and initial review findings; quota interruptions followed by root integration and testing",
+  "sha256": {
+    "tools/portfolio_signal_policy.py": "0633ff19f5df4a560504897ca37068de0c769cd33ff99ef8d7f3a033bdd7f705",
+    "tools/activate_portfolio_strategy.py": "a4ae5608e2820a30ec39ee348b7764d2c05c4f3e8b1fdedb876d5224031b5464",
+    "tools/daily_plan_generator.py": "8dc4d310096bcfd16cb8f76c125b5af15b55a6c29ba651462dd42f542aa428a6",
+    "tools/intraday_plan_runner.py": "b8aea55ea806efbfa1d7f7f77407f918f0fa2a8b460387d821c7de42c4b80a36",
+    "tools/intraday_web.py": "fc9c40b1651f0dadb30ad8227b42006185fe9104454181c32cb15f39a9e5a7c9",
+    "tools/trading_account.py": "ba989822c73cd65d6bfc430dc78d9e636bd9e604f1ef11c0eda85ccac3a78856",
+    "tools/daily_trade_review.py": "d6a3ebb7fda8e0e9d3ee357305510f4b0d3c623584681da6f8f776b3c32d4cf5",
+    "intraday-dashboard/app.js": "e9c6931825234ba7bb0666393b62fcb821e314a7b80c437d43202db461efc60b",
+    "intraday-dashboard/index.html": "c280d55d7811ac81680634beaa80e2157d3aaa55f8bb20d33cf493d424df3c3b"
+  }
+}

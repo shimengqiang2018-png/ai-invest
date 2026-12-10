@@ -1,0 +1,42 @@
+{
+  "release": "/opt/ai-invest-intraday/releases/20261114-513310-capacity-v1",
+  "previous": "/opt/ai-invest-intraday/releases/20261114-reviewed-fixes-v1",
+  "backup": "/var/lib/ai-invest-intraday/backups/pre-20261114-513310-capacity-v1.sqlite3",
+  "local_health": true,
+  "status": "deployed",
+  "date": "2026-11-14",
+  "profile_id": "sh513310-orb30-q1500-c3750-r95-v1",
+  "T_entry_symbols": [
+    "sh513310"
+  ],
+  "maximum_quantity": 1500,
+  "cash_limit_yuan": "3750",
+  "risk_limit_yuan": "95",
+  "rounds_per_day": 1,
+  "mode": "research_observation",
+  "actionable": false,
+  "local_related_tests": 314,
+  "server_related_tests": 277,
+  "preview_scope_verified": true,
+  "preview_plan_date": "2026-11-16",
+  "public_health": {
+    "/healthz": {
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    "/api/state": {
+      "status": 401
+    }
+  },
+  "recent_journal_errors": 0,
+  "wecom_notification_sent": true,
+  "runtime_sha256": {
+    "tools/daily_plan_generator.py": "b60871fe6bd7ab6c74ab81ff430f1519370c7b24c4054241c53cefb61e65fa41",
+    "tools/intraday_observer_coordinator.py": "2efe66925d7b3191eb49f1230d06ef07facd33abafa8939200b8df6a7399af39",
+    "tools/intraday_t_observer.py": "dc6c8a65dff5eb72e8e3d5475d1edb7222bb53f79312256d8d59ca7d70113457",
+    "tools/intraday_t_paper.py": "8f59aaf36792ad540a87bd745341f4ea98e5ae51ba975d9be680d1729cd2e6c4"
+  },
+  "research_evidence": "research/20261114-513310-capacity/report.md"
+}

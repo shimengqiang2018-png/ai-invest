@@ -22,14 +22,13 @@ sh scripts/intraday-t-monitor.sh status
 sh scripts/intraday-t-monitor.sh stop
 ```
 
-默认Mac桌面通知和Glass提示音，同时输出终端与JSONL日志。仅日志可用`start --notify console`。
+配置飞书机器人后，监控默认发到飞书群。可用 `start --notify desktop` 启用 Mac 桌面通知和 Glass 提示音，或用 `start --notify console` 仅输出日志。
 不会强制唤醒电脑，也不会突破勿扰模式；命令成功不等于用户已看到通知。
 后台日志、去重状态和成交登记均在已被git忽略的`local/intraday-513310/`。
 若在受限代理环境中出现无法停止旧测试进程的提示，请在你自己的终端运行stop/start。
 新版支持`stop.request`协作停止；旧版本需要由同一用户在普通终端发送停止信号。
 
-企业微信是可选项，默认不会向群或他人发送。若确认现有Webhook/接收人就是希望收到提醒的对象，
-先按`tools/wecom_notify.py`说明设置`.env`，再使用`start --notify wecom`。
+在本地 `.env` 中将 `FEISHU_WEBHOOK_URL` 设为飞书群机器人的完整地址。若机器人启用了签名校验，同时设置 `FEISHU_SIGN_SECRET`。也可以用 `start --notify feishu` 显式选择飞书。
 不要把密钥写入策略JSON或日志；通知失败保留错误类型并在下轮重试。
 
 ## 必须手动登记真实成交
@@ -39,18 +38,23 @@ sh scripts/intraday-t-monitor.sh stop
 
 ```sh
 # 收到买点后，你已在券商完成买入500份：
-python3 tools/intraday_t_monitor.py --fill buy --quantity 500 --price 3.670
+python3 tools/intraday_t_monitor.py --fill buy --quantity 500 --price 3.670 \
+  --request-id 20261112-buy-0001
 # 后续已卖出这500份：
-python3 tools/intraday_t_monitor.py --fill sell --quantity 500 --price 3.705
+python3 tools/intraday_t_monitor.py --fill sell --quantity 500 --price 3.705 \
+  --request-id 20261112-sell-0001
 
 # 反T：先登记卖出底仓，再登记同样数量的实际买回：
-python3 tools/intraday_t_monitor.py --fill sell --quantity 500 --price 3.705
-python3 tools/intraday_t_monitor.py --fill buy --quantity 500 --price 3.670
+python3 tools/intraday_t_monitor.py --fill sell --quantity 500 --price 3.705 \
+  --request-id 20261112-sell-0002
+python3 tools/intraday_t_monitor.py --fill buy --quantity 500 --price 3.670 \
+  --request-id 20261112-buy-0002
 
 # 若反T未买回，且你确认转为减仓（没有产生一笔完整T利润）：
-python3 tools/intraday_t_monitor.py --keep-reduction
+python3 tools/intraday_t_monitor.py --keep-reduction --request-id 20261112-reduce-0001
 ```
 
+`--request-id` 为16—80字符的幂等操作编号。网络中断或结果不确定时，请用相同编号重试同一笔成交，脚本会返回已保存的记录而不会重复扣减现金或库存。相同编号提交不同价格或数量会被拒绝。不带编号的旧命令仍然可用，但脚本会在stderr提示：重复执行会重复登记成交，重试时必须自行复用编号。
 同一轮只支持一次入场和同数量完整出场，不支持加码、拆单、跨轮混记。
 成交登记会计算双边佣金`max(金额×0.00005, 0.20)`，不计算其他费用或原底仓浮亏。
 请勿在真实runtime中用虚构成交测试；测试使用`--runtime /tmp/自选目录`。
@@ -76,6 +80,12 @@ python3 tools/intraday_t_monitor.py --keep-reduction
   若显示reference_unavailable，需接入可靠实时韩股数据，不能直接放宽时效阈值冒充实时。
 - 没有可靠自动核实重大新闻、IOPV/溢价和停复牌公告，开盘前仍需人工检查。
   周末跳过；交易所节假日/停牌依靠当天新鲜报价和成交K线拦截，不内置完整节假日日历。
+
+## 工作台的 513310 盘中反转观测
+
+组合盘前计划根据上一交易日高低收和 ATR 冻结当天的回踩买区、卖区和最低卖价。盘中复用闭合 5 分钟线的缩量回踩突破与双峰缩量跌破形态。在组合调仓监控中，形态一经观察就保存，价格区、创业板与韩股联动、盘口等条件分别留档。价格和联动条件随后第一次同时通过时，保留该次报价与观察时刻。同一确认形态的重复轮询按信号编号去重。
+
+记录只进入研究观察账本，键为计划上下文下的 `intraday-reversal/YYYY-MM-DD.json`。其中保留方向、形态、确认时间和价位、首次观察报价、条件首次通过时的买一/卖一，以及参照数据缺失原因。原始盘中行情仍在每日评估档案，后续可据此衡量触发后的价格表现。观测没有交易通知、纸面委托或持仓变动。
 
 提醒包含类型、时间、价格、份额、三个方向、评分；完整数据时间戳见`events.jsonl`。
 非买卖提醒包括`REFERENCE_UNAVAILABLE`、`PLAN_INVALIDATED`、`BREAKOUT_HOLD`。

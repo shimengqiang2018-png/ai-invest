@@ -1,0 +1,36 @@
+{
+  "local_tests": 196,
+  "staging_tests": 196,
+  "independent_evidence": [
+    "research/20261114-pipeline-audit/fix-verification.json",
+    "research/20261114-pipeline-audit/atomic-archive-verification.json",
+    "research/20261114-pipeline-audit/paper-contract-fix-verification.json"
+  ],
+  "workbuddy": {
+    "server": "workbuddy-mcp",
+    "tool": "run_workbuddy_task",
+    "attempts": 2,
+    "received_successful_results": 1,
+    "task": "Pure-text terminology and operational documentation review",
+    "sdk_response_handling_retry": true
+  },
+  "release": "20261114-hybrid-observer-v1",
+  "core_policy": "portfolio-equal20-weekly-v1",
+  "effective_date": "2026-11-16",
+  "T_mode": "research_observation",
+  "actual_broker_connected": false,
+  "sha256": {
+    "tools/intraday_t_observer.py": "0ef5706bed5436d543cdd1478854bc8acc50f49d7f1c7119bcff3f225a026b72",
+    "tools/intraday_t_paper.py": "626926f12441c6a3d5b3388fc7fbcaceed049f616376ec7912db020f6478c8e1",
+    "tools/intraday_observer_coordinator.py": "56f650d2a80ba385bfcb9edcbbae2a792c546e372d758bf495936d89126598ac",
+    "tools/etf_session_notices.py": "a662340b5ea924b57d7c8ea9f2e7e33ae8773f1734d6da18e8272e0e565461c9",
+    "tools/portfolio_signal_policy.py": "6d3b9ae779ae01d5e6e7a606e87b28c3e04391ef9469699e98003dd30c5c2201",
+    "tools/trading_account.py": "d352db9638d3d69532170056ecdba1995040b7121efb044dadd3fcb7f8925d49",
+    "tools/daily_plan_generator.py": "ef0c917b3c7ea8a5398947f1ea51820d33aba9391eea73b9a1efca63738cb96d",
+    "tools/daily_trade_review.py": "877987daa6c8d567e9a018f80e8edc113d399d0a5df95ef3cc493d8cd33a3295",
+    "tools/trading_storage/repository.py": "e788941d0fc5490d9f03df152c997dc9a4eabb95513169226130849a7fd8b3b6"
+  },
+  "production_health": "passed",
+  "production_preview": "2026-11-16 four plans complete with research_observation metadata",
+  "notice_evidence": "no matching 10:30 resumption evidence for next session in current bounded scan; live collection repeats preopen"
+}

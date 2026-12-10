@@ -1,0 +1,63 @@
+{
+  "status": "deployed",
+  "release": "/opt/ai-invest-intraday/releases/20261114-reviewed-fixes-v1",
+  "previous_release": "/opt/ai-invest-intraday/releases/20261114-hybrid-observer-v1",
+  "database_backup": "/var/lib/ai-invest-intraday/backups/pre-20261114-reviewed-fixes-v1.sqlite3",
+  "local_health": true,
+  "cli_entry_updated": true,
+  "verification_date": "2026-11-14",
+  "local_related_tests": 303,
+  "server_related_tests": 266,
+  "independent_checks": {
+    "concurrent_duplicate_single_fill": true,
+    "web_missing_id_rejected": true,
+    "explicit_null_sellable_unknown": true,
+    "failed_save_did_not_add_fact": true,
+    "retry_after_failed_save_once": true,
+    "pre_observation_quote_rejected": true,
+    "strict_later_quote_enters": true
+  },
+  "workbuddy_final_review": "passed_static_review",
+  "workbuddy_attempts": 2,
+  "workbuddy_first_attempt": "timeout_900_seconds",
+  "claude_implementation_calls": 2,
+  "claude_cli_model": "default (reported deepseek-v4-flash)",
+  "claude_completion_note": "Main agent completed verification after bridge timeout and model turn limit",
+  "public_health": {
+    "/healthz": {
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    "/api/state": {
+      "status": 401
+    },
+    "/": {
+      "status": 200
+    }
+  },
+  "services": {
+    "ai-invest-web": "active",
+    "ai-invest-intraday": "active"
+  },
+  "post_restart_journal_errors": 0,
+  "wecom_completion_notification": "sent",
+  "runtime_source_sha256": {
+    "tools/daily_trade_review.py": "731484220b13588b699603f61a97aa506b3ae8ecc9521035fb6b81fe469bb1e7",
+    "tools/intraday_observer_coordinator.py": "cc603e322c5678561725dc04ac90ad0a5d650b7bac23ee60df331ceaee277745",
+    "tools/intraday_plan_runner.py": "4b0d7649c30510a89f259737684251207bf843741b8928a6388ab9b21459d82f",
+    "tools/intraday_t_monitor.py": "cdf45d420e8052844f6fad907b8d5c98a568e909658d69f567ed9ee4a3a80091",
+    "tools/intraday_t_observer.py": "c0567b64eca3af521033edafb5d2e53388bdd674f956dc1d22eb2c7233bdba7f",
+    "tools/intraday_t_paper.py": "8046c40c91694fed7d8196012ef6271f36b98c7b2aeb5a56db785b40e12b07d6",
+    "tools/intraday_web.py": "4ae054b501e446d179781e10a525afecb898505b600f30daf8d696e5478147f1",
+    "tools/portfolio_signal_policy.py": "d4ae1adb8b00308e7f6aefc4c063fcea06e9e123f1ce433a5b7ecff96debf5ee",
+    "tools/trading_account.py": "f0d4ab31d5559f1dd13e5ad48b79e7960bc1957667e238e304ccd043479b6c7a",
+    "tools/trading_fills.py": "f3b5d463da551498c690cf707ada3f99e4870eb79e20e7759da88e3353b8b08a"
+  },
+  "core_policy": "portfolio-equal20-weekly-v1",
+  "T_mode": "research_observation",
+  "T_actionable": false,
+  "legacy_cli_without_request_id": "supported with warning; repeat-safe calls must reuse request_id",
+  "preexisting_full_suite_issues": "3 missing sqlalchemy imports and 1 positions_parser assertion failure"
+}

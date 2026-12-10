@@ -1,7 +1,7 @@
 # 持续生产巡检
 
 `production-log-guard-v1`，每60秒运行一次独立巡检，不修改计划、成交和风控，不自动重启业务。
-异常通过现有企业微信渠道报告，最多每轮一条汇总告警和一条汇总恢复，限制消息长度。
+异常通过飞书群机器人报告，最多每轮一条汇总告警和一条汇总恢复，限制消息长度。
 
 ## 范围与阈值
 
@@ -29,11 +29,11 @@
 
 独立运维目录 `/opt/ai-invest-ops/current` 指向 `/opt/ai-invest-ops/releases/<版本>`。
 其中 `production_log_guard.py`来自仓库 `tools/production_log_guard.py`，
-`wecom_notify.py`为通知模块副本，测试放于 `tests/test_production_log_guard.py`。
+飞书发送使用业务发布目录中的 `tools/feishu_notify.py` 和 `tools/notification_config.py`，测试放于 `tests/test_production_log_guard.py`。
 业务服务继续使用 `/opt/ai-invest-intraday/current`，部署巡检不切换或重启交易服务。
 
 unit和timer源文件在 `config/systemd/ai-invest-production-guard.*`，安装位置 `/etc/systemd/system/`。
-通知沿用 `/etc/ai-invest-intraday.env`，不包含模型密钥配置，不打印环境文件。
+从 `/etc/ai-invest-intraday.env` 加载 `FEISHU_WEBHOOK_URL` 和可选的 `FEISHU_SIGN_SECRET`，不包含模型密钥配置，不打印环境文件。
 进程启动阶段以root只读系统服务和journal，随后永久移除附加组并切换为ai-invest-monitor；
 数据库、去重状态和网络通知均以该非root账号处理。代码目录root所有、业务账号只读。
 
@@ -49,6 +49,28 @@ unit和timer源文件在 `config/systemd/ai-invest-production-guard.*`，安装�
 - 执行日志：`journalctl -u ai-invest-production-guard.service`。
 - 定时器：`systemctl list-timers ai-invest-production-guard.timer --all`。
 
+### 按天文件日志
+
+所有业务服务同时写入 `/data/log/ai-invest/<service>-YYYY-MM-DD.log`，按北京时间
+自然日分割，每个服务只保留最近 3 个日期文件。目录由
+`config/systemd/ai-invest-logs.conf` 创建，属主为 `ai-invest-monitor`；
+systemd 单元通过 `AI_INVEST_LOG_ROOT` 和 `ReadWritePaths` 放行该目录。
+
+```sh
+ls -lh /data/log/ai-invest
+tail -n 50 /data/log/ai-invest/overnight-$(TZ=Asia/Shanghai date +%F).log
+# 仅预览将被清理的文件
+cd /opt/ai-invest-intraday/current
+python3 -m tools.service_logging --root /data/log/ai-invest --keep-days 3
+# 实际删除超过 3 天的日期文件
+python3 -m tools.service_logging --root /data/log/ai-invest --keep-days 3 --apply
+```
+
+服务器首次启用或调整权限时，以 root 执行
+`scripts/configure-service-logging.sh`；加 `--apply` 才会清理旧日期文件，
+加 `--vacuum-journal` 才会额外收缩 journald 到 3 天，加 `--restart` 才会重启
+Web 与实时行情常驻服务。文件日志写盘失败时进程自动退回 stderr，不阻塞业务。
+
 ```sh
 systemctl status ai-invest-production-guard.timer
 systemctl start ai-invest-production-guard.service
@@ -57,5 +79,5 @@ journalctl -u ai-invest-production-guard.service -n 30 --no-pager
 systemctl disable --now ai-invest-production-guard.timer
 ```
 
-系统仅部署在被检查的服务器本机。整机停机或出网完全中断时，无法从本机发出微信；
+系统仅部署在被检查的服务器本机。整机停机或出网完全中断时，无法从本机发出飞书通知；
 该情形需另设外部探活才能覆盖。该限制不影响本机日志、应用停滞和数据质量持续巡检。

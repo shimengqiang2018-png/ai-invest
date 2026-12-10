@@ -25,7 +25,7 @@
 ## 访问配置
 
 `/etc/ai-invest-web.env`保存登录用户名（`INTRADAY_WEB_USERNAME`）、PBKDF2访问密码哈希、随机会话密钥，不保存明文登录密码。
-独立于SSH密码和企业微信密钥。服务账号为`ai-invest-monitor`。
+独立于SSH密码和飞书密钥。服务账号为`ai-invest-monitor`。
 部署时的一次性交付密码只保存在本地已忽略的`local/intraday-web-access.txt`，请妥善保存。
 
 会话Cookie为HttpOnly、Secure、SameSite=Strict；写入需要CSRF令牌和同源检查。
