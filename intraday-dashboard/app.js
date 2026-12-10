@@ -13,8 +13,9 @@ function toast(text){$("toast").textContent=text;$("toast").hidden=false;setTime
 async function api(path,body){const res=await fetch(path,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json","X-CSRF-Token":csrf}:{},body:body?JSON.stringify(body):undefined,cache:"no-store",signal:AbortSignal.timeout(12000)});let data;try{data=await res.json();}catch{throw new Error("服务器响应异常，请稍后重试");}if(!res.ok){if(res.status===401)showLogin();throw new Error(data.error||"请求失败");}return data;}
 function showLogin(){csrf="";window.location.assign("/");}
 function showApp(){$("app").hidden=false;}
-function isPortfolioPlan(plan){return plan?.portfolio_policy==="portfolio-equal20-weekly-v1";}
-function portfolioAllocation(data){return {...(data.plan?.allocation||{}),...(data.report?.allocation||{})};}
+function isPortfolioPlan(plan){return ["portfolio-equal20-weekly-v1","portfolio-us-reference-fixed60-v1"].includes(plan?.portfolio_policy);}
+function portfolioName(plan){return plan?.strategy_name||"四ETF等权周再平衡";}
+function portfolioAllocation(data){const allocation={...(data.plan?.allocation||{}),...(data.report?.allocation||{})};if(data.report?.status==="portfolio_blocked")allocation.blocked_reasons=[...(allocation.blocked_reasons||[]),...(data.report.reasons||[]).map(r=>typeof r==="string"?r:r.label||r.reason||"等待核验")];return allocation;}
 function portfolioEvent(data){
  const action=portfolioAllocation(data).action;
  const kind=action==="buy"?"PORTFOLIO_BUY":action==="sell"?"PORTFOLIO_SELL":"";
@@ -30,7 +31,7 @@ function configurePortfolioView(data){
  $("portfolio-plan-levels").hidden=!core;$("allocation-reason").hidden=!core;
  $("position-panel-title").textContent="已登记T仓";
  $("position-entry-label").textContent="本轮成交价";$("position-net-label").textContent="已完成T净额";
- $("execution-note").textContent=core?"每周首个共同交易日卖出，下一共同交易日买入。实际分批成交后逐笔登记。":"成交后手动登记，系统才会跟踪该笔T仓的退出条件。";
+ $("execution-note").textContent=core?(data.plan.strategy_name?"海外参考动量：先卖后买，实际成交后逐笔登记；风险目标60%，国债条件满足时总仓位最高95%。":"每周首个共同交易日卖出，下一共同交易日买入。实际分批成交后逐笔登记。"):"成交后手动登记，系统才会跟踪该笔T仓的退出条件。";
  if(core&&chartMode!=="price")setChart("price");
 }
 function renderPortfolioSummary(data){
@@ -47,7 +48,7 @@ function renderPortfolioSummary(data){
  $("allocation-reason").textContent=[allocation.reason||allocation.rationale,progress,...blocked].filter(Boolean).join("。 ");
  $("signal-quantity").textContent=`${portfolioAction(allocation)} · 剩余 ${remaining}份`;
  if(position){$("execution-note").textContent="已有登记T仓继续按原退出条件处理。核心组合按每周首日卖出、次日买入安排。";return;}
- $("position-panel-title").textContent="实际核心持仓";$("position-tag").textContent="目标20%";
+ $("position-panel-title").textContent="实际核心持仓";$("position-tag").textContent=`目标${fmt(Number(allocation.target_weight)*100,0)}%`;
  const holding=(data.account?.holdings||[]).find(item=>item.symbol===data.plan.symbol);
  $("position-quantity").textContent=Number(holding?.quantity??0).toLocaleString();
  $("position-entry-label").textContent="计划参考价";$("position-entry").textContent=fmt(allocation.reference_close);
@@ -58,9 +59,9 @@ function renderPortfolioSummary(data){
  $("round-status").textContent="核心成交（无T利润）";$("keep-reduction").hidden=true;
  const age=data.report.at?(new Date(data.now)-new Date(data.report.at))/1000:Infinity;
  if(!data.plan_active)return;
- if(!data.market_open){$("notice").textContent="当前休市。四ETF等权周再平衡按当日阶段继续同步计划与成交记录。";}
+ if(!data.market_open){$("notice").textContent=`当前休市。${portfolioName(data.plan)}按当日计划同步成交记录。`;}
  else if(age>120){$("notice").textContent="监控状态超过120秒未更新，核心调仓信号等待核验。";}
- else{$("notice").textContent=blocked.length?blocked.join("。 "):"四ETF等权周再平衡监控中。实际分批成交登记后更新剩余计划与账户。";}
+ else{$("notice").textContent=blocked.length?blocked.join("。 "):`${portfolioName(data.plan)}监控中。实际分批成交登记后更新剩余计划与账户。`;}
  $("notice").className="notice"+(age>120&&data.market_open||blocked.length?" warning":"");
  $("signal-title").textContent=age>120&&data.market_open?"监控待检查":blocked.length?"核心调仓待确认":event?(labels[event.kind]||event.kind):allocation.action==="hold"?"今日持有":`${portfolioAction(allocation)} · 等待实时信号`;
  $("signal-symbol").textContent=event?.kind==="PORTFOLIO_BUY"?"↗":event?.kind==="PORTFOLIO_SELL"?"↘":"·";
@@ -68,7 +69,7 @@ function renderPortfolioSummary(data){
 }
 function renderPortfolioResearch(data){
  const root=$("research-content"),allocation=portfolioAllocation(data),analysis=data.selected_analysis;
- const strategy=node("article");strategy.append(node("h3","四ETF等权周再平衡"),node("p","四只ETF各目标20%，其余为现金。每周首个共同交易日卖出，下一共同交易日买入；各标的买入预算独立冻结。"));root.append(strategy);
+ const strategy=node("article");strategy.append(node("h3",portfolioName(data.plan)),node("p",data.plan.strategy_name?"风险ETF按海外参考动量择一，目标60%；国债条件满足时使用剩余仓位至总仓位95%。先卖后买，只使用已确认现金。":`四只ETF各目标${fmt(Number(allocation.target_weight)*100,0)}%，其余为现金。每周首个共同交易日卖出，下一共同交易日买入；各标的买入预算独立冻结。`));root.append(strategy);
  const execution=node("article");execution.append(node("h3",portfolioAction(allocation)),node("p",allocation.reason||allocation.rationale||"依据已核对持仓、账户净值与前收盘价确定调仓数量。"),node("p",`目标 ${fmt(Number(allocation.target_weight??.2)*100,0)}% · 价格截至 ${allocation.price_cutoff||"等待核验"} · 前收盘 ${fmt(allocation.reference_close)} · 剩余 ${portfolioRemaining(allocation)}份`));
  for(const reason of portfolioBlocked(allocation))execution.append(node("p",reason));root.append(execution);
  if(analysis?.news){const item=node("article");item.append(node("h3","消息与执行风险"),node("p",analysis.news));root.append(item);}
@@ -78,13 +79,22 @@ function renderPortfolioResearch(data){
 function renderPortfolioDecision(data){
  const allocation=portfolioAllocation(data),root=$("decision-reasons");root.replaceChildren();
  $("decision-at").textContent=`本轮 ${clock(data.report.at)}`;
- root.append(node("span",`四ETF等权周再平衡 · ${portfolioAction(allocation)} · 目标20%`,"condition"));
+ root.append(node("span",`四ETF等权周再平衡 · ${portfolioAction(allocation)} · 目标${fmt(Number(allocation.target_weight)*100,0)}%`,"condition"));
  root.append(node("span",`冻结预算 ¥${fmt(allocation.cash_budget,2)} · 剩余 ${portfolioRemaining(allocation)}份 · 价格截至 ${allocation.price_cutoff||"等待核验"}`,"condition"));
  for(const reason of portfolioBlocked(allocation))root.append(node("span",reason,"condition pending"));
  for(const event of data.report.events||[])root.append(node("span",event.message||labels[event.kind]||event.kind,"condition"));
  if(data.report.position_evidence)root.append(node("span",data.report.position_evidence.reason,"condition"));
- if(data.report.allocation)for(const reason of data.report.reasons||[])root.append(node("span",`${reason.passed?"✓":"·"} ${reason.label||reason.reason}`,"condition "+(reason.passed?"passed":"pending")));
- $("decision-risk").textContent=allocation.reason||allocation.rationale||"实际成交逐笔更新现金与份额，并保留与计划不一致的成交事实。";
+ if(data.report.allocation)for(const reason of data.report.reasons||[])root.append(node("span",typeof reason==="string"?reason:`${reason.passed?"✓":"·"} ${reason.label||reason.reason}`,"condition "+(reason.passed?"passed":"pending")));
+ const observation=data.report.intraday_observer;
+ if(observation){root.append(node("span",`日内T研究观察 · ${observation.status} · 已观察候选 ${observation.unique_candidates_observed??0}条`,"condition"));for(const c of observation.candidates||[])root.append(node("span",`${c.side==="long"?"正T":"反T"}研究候选 · ${clock(c.confirmed_at)} · 预算数量${c.quantity} · 估计扣费目标¥${fmt(c.estimated_target_net,2)}`,"condition pending"));for(const reason of observation.rejections||[])root.append(node("span",`T观察校验 ${reason}`,"condition pending"));if(observation.paper)root.append(node("span",`纸面回转 ${observation.paper.completed_rounds}轮 · 纸面净额¥${fmt(observation.paper.net,2)} · 未结束${observation.paper.unresolved_count}笔`,"condition"));}
+ const risk=data.report.portfolio_risk;
+ const marks=Object.entries(risk?.indicative_marks||{}).map(([symbol,mark])=>
+  `${symbol.slice(2)} ${mark.resume_at?`停牌至 ${mark.resume_at}，前收盘价`:"盘口待核对，最近报价"} ${fmt(mark.price)}`);
+ $("decision-risk").textContent=risk?.status==="indicative"
+  ?`组合估算权益 ¥${fmt(risk.nav,2)} · ${marks.join("；")}`
+  : risk?.status==="unavailable" ? `组合权益待核对${risk.missing_symbols?.length?" · 缺少 "+risk.missing_symbols.map(s=>s.slice(2)).join("、"):""}${marks.length?" · "+marks.join("；"):""}`
+  : risk?.status==="ready" ? `组合实时权益 ¥${fmt(risk.nav,2)} · 距亏损底线 ¥${fmt(risk.remaining_loss_budget,2)}`
+  : allocation.reason||allocation.rationale||"实际成交逐笔更新现金与份额，并保留与计划不一致的成交事实。";
 }
 $("logout").addEventListener("click",async()=>{try{await api("/api/logout",{});}finally{showLogin();}});
 $("refresh").addEventListener("click",()=>refresh());
@@ -101,7 +111,7 @@ function render(data){renderAutomation(data);if(!renderPlanSelection(data))retur
  renderReferences(data);renderPremium(data);renderChart(data);renderRecords(data);$("signal-count").textContent=data.signals.length;$("history-count").textContent=data.history.length;$("market-updated").textContent=`采集 ${clock(market.at)}`;$("chart-date").textContent=`${etf?.bars?.at(-1)?.at?.slice(0,10)||today} · 北京时间`;renderPortfolioSummary(data);
 }
 function renderPremium(data){
- if(data.plan?.portfolio_policy==="portfolio-equal20-weekly-v1"){$("premium-panel").hidden=true;return;}
+ if(isPortfolioPlan(data.plan)){$("premium-panel").hidden=true;return;}
  const enabled=data.plan.premium_observation_enabled||data.plan.background_factors?.sox;$("premium-panel").hidden=!enabled;if(!enabled)return;
  const v=data.market.feeds?.etf?.valuation,c=data.report.premium_context;
  const age=v&&data.now?(new Date(data.now)-new Date(v.quote_at))/1000:Infinity;const quoteStatus=!data.market_open?"休市参考":age>=-30&&age<=data.plan.quote_max_age_seconds?"报价时效通过":"报价已过期";
@@ -215,8 +225,8 @@ function researchKey(data){return `${data.plan_id}/${data.plan.plan_date}/${data
 const pct=v=>v===null||v===undefined?"—":`${(Number(v)*100).toFixed(2)}%`;
 function renderAutomation(data){
  const g=data.generation||{},a=data.account;
- const policy=data.strategy_policy;$("strategy-policy-note").hidden=!policy?.version||isPortfolioPlan(data.plan);
- $("strategy-policy-note").textContent=policy?.version?`四ETF等权周再平衡自 ${policy.effective_date||"生效日待确认"} 启用，所选历史计划按其当日规则展示。`:"";
+ const policy=data.strategy_policy;$("strategy-policy-note").hidden=!policy?.version;
+ $("strategy-policy-note").textContent=policy?.version?`${policy.name||"四ETF等权周再平衡"}自 ${policy.effective_date||"生效日待确认"} 启用。所选计划按其当日规则展示；新策略等待当日数据和账户核验。`:"";
  $("generation-status").textContent=({complete:"分析完成",failed:"分析失败 · 暂停新入场",running:"正在分析",not_generated:"等待盘前分析"})[g.status]||g.status||"等待分析";
  $("generation-summary").textContent=g.summary||g.message||"每天从实际持仓与可用资金出发，获取前一交易日行情、最新消息和海外市场，再由模型分析并经过资金风控校验。";
  $("generation-time").textContent=g.finished_at?`生成 ${shortTime(g.finished_at)} · 数据截至 ${g.data_cutoff||"—"}${g.model?.model?" · 模型 "+g.model.model+(g.model.fallback_used?"（备用）":""):""}`:"08:55 开始，09:00 / 09:05 失败重试";
@@ -227,7 +237,7 @@ function renderAutomation(data){
 }
 function renderResearch(data){
  const a=data.selected_analysis,root=$("research-content");root.replaceChildren();$("research-sources").replaceChildren();
- if(data.plan?.portfolio_policy==="portfolio-equal20-weekly-v1"){renderPortfolioResearch(data);return;}
+ if(isPortfolioPlan(data.plan)){renderPortfolioResearch(data);return;}
  if(!a){root.append(node("p","该计划尚无自动分析依据。盘前任务完成后会显示技术、消息、行业驱动与交易理由。","muted"));return;}
  if(a.execution_status){const e=a.execution_status,box=node("article");box.append(node("h3","最终执行状态 · 程序核验"),node("p",e.entry_enabled?`允许条件入场，每笔${e.planned_quantity}份；仍须通过实时信号确认。`:`观望：禁止新增T仓。${e.disabled_reasons.join("；")}。模型条件场景不代表已取得入场许可。`));const d=e.candidate_constraints,last=d?.evaluated_lots?.at(-1);if(last)box.append(node("p",`已核验${last.quantity}份：现金${last.checks.cash?"通过":"未通过"}，压力损失${last.checks.risk?"通过":"未通过"}，扣费后目标收益${last.checks.net_reward?"为正":"不为正"}；净收益风险比 ${fmt(last.reward_risk,3)}，要求至少 ${d.limits.minimum_reward_risk}。`));root.append(box);}
  if(data.plan.intraday_replan){const r=data.plan.intraday_replan,box=node("article");box.append(node("h3","跳空后日内重规划"),node("p",`新基准 ${r.basis_price}，双源闭合线截至 ${shortTime(r.cutoff)}，发布 ${shortTime(r.published_at)}；旧开盘跳空记录保留。新版本必须等待发布后闭合线，并继续执行1%基准偏离及原资金/费用门槛。`));root.append(box);}
@@ -245,7 +255,7 @@ function renderNewsSources(data,analysis){
  const root=$("research-sources");for(const n of Object.values(analysis?.news||{})){for(const item of n.items||[]){if(!data.selected_analysis?.evidence_ids?.includes(item.id))continue;const link=node("a",`${item.id} · ${item.title} · ${shortTime(item.at)}`);try{const u=new URL(item.url);if(!["http:","https:"].includes(u.protocol))continue;link.href=u.href;}catch{continue;}link.target="_blank";link.rel="noopener noreferrer";root.append(link);}}
 }
 function renderDecision(data){
- if(data.plan?.portfolio_policy==="portfolio-equal20-weekly-v1"){renderPortfolioDecision(data);return;}
+ if(isPortfolioPlan(data.plan)){renderPortfolioDecision(data);return;}
  const report=data.report,root=$("decision-reasons");root.replaceChildren();$("decision-at").textContent=`本轮 ${clock(report.at)} · 原始记录保留`;
  const pv=report.wyckoff;if(pv){const names={demand:"需求占优",supply:"供应占优",range:"区间/分歧",unknown:"证据不足"};root.append(node("span",`标的量价：${names[pv.background]||pv.background} · 闭合线 ${clock(pv.as_of)} · 新结构${pv.new_structures_mode==="active"?"启用":"影子观察"}`,"condition"));for(const c of pv.candidates||[])root.append(node("span",`观察 ${c.kind} · 确认 ${clock(c.confirmed_at)} · 非买卖通知 · ${c.blocked_by?.length?"仍有校验未通过":"等待最终风控"}`,"condition pending"));}
  if(report.position_evidence)root.append(node("span",`持仓依据：${report.position_evidence.reason}`,"condition"));
@@ -269,15 +279,15 @@ async function refreshResearch(data){
   const [review,evaluations,analysis]=await Promise.all([api('/api/review?date='+data.plan.plan_date),api('/api/evaluations?date='+data.plan.plan_date+'&plan_id='+encodeURIComponent(data.plan_id)),api('/api/analysis?date='+data.plan.plan_date)]);
   if(!snapshot||researchKey(snapshot)!==key)return;
   renderReview(review,data.plan_id);
-  const rows=$("decision-history");rows.replaceChildren();for(const r of (evaluations.items||[]).slice(0,30)){const tr=node("tr"),report=r.report;tr.append(node("td",clock(r.at)),node("td",statuses[report.status]||report.status),node("td",`${fmt(report.price)} / ${report.score??"—"}`),node("td",report.portfolio_risk&&!report.portfolio_risk.allowed?report.portfolio_risk.reason:(report.events||[]).map(e=>e.message).join("；")||(report.reasons||[]).filter(x=>!x.passed).map(x=>x.label+"未满足").join("；")));rows.append(tr);}
+  const rows=$("decision-history");rows.replaceChildren();for(const r of (evaluations.items||[]).slice(0,30)){const tr=node("tr"),report=r.report;const reason=report.portfolio_risk?.reason||(report.events||[]).map(e=>e.message).join("；")||(report.reasons||[]).filter(x=>!x.passed).map(x=>typeof x==="string"?x:x.label+"未满足").join("；");tr.append(node("td",clock(r.at)),node("td",statuses[report.status]||report.status),node("td",`${fmt(report.price)} / ${report.score??"—"}`),node("td",reason));rows.append(tr);}
   analysisCache.set(key,analysis);if(analysisCache.size>20)analysisCache.delete(analysisCache.keys().next().value);
   renderResearch(snapshot);
  }catch(err){researchFetchAt=0;$("review-status").textContent="复盘记录读取失败";}finally{researchLoading=false;}
 }
 function renderReview(review,planId){
- $("review-status").textContent=review.status==="complete"?`已生成 ${clock(review.generated_at)}`:review.status==="no_data"?"当日暂无采样":"等待15:15复盘";
+ $("review-status").textContent=review.status==="complete"?`已生成 ${clock(review.generated_at)}${review.coverage_corrected_at?` · 覆盖率复核 ${clock(review.coverage_corrected_at)}`:""}`:review.status==="no_data"?"当日暂无采样":"等待15:15复盘";
  const root=$("review-metrics");root.replaceChildren();const asset=(review.assets||[]).find(a=>a.plan_id===planId);
- if(asset?.portfolio_rebalance||(typeof snapshot!=="undefined"&&snapshot?.plan?.portfolio_policy==="portfolio-equal20-weekly-v1"&&snapshot?.plan_id===planId&&!snapshot.state?.position)){renderPortfolioReview(review,asset);return;}
+ if(asset?.portfolio_rebalance||(typeof snapshot!=="undefined"&&isPortfolioPlan(snapshot?.plan)&&snapshot?.plan_id===planId&&!snapshot.state?.position)){renderPortfolioReview(review,asset);return;}
  const assetOpinion=(review.model_review?.assets||[]).find(a=>a.symbol===asset?.symbol);renderSignalAlignment(asset);
  for(const [label,s]of [["真实成交",asset?.actual],["信号模拟（含假设）",asset?.simulated]]){const box=node("article");box.append(node("h3",label),node("strong",s?`¥${fmt(s.net,2)}`:"—"),node("p",s?`${s.completed_rounds}笔完整回转 · 胜率 ${pct(s.win_rate)} · 入场金额收益率 ${pct(s.return_on_entry_notional)}`:"尚无完整数据"));root.append(box);}
  $("review-summary").textContent=asset?.signal_alignment?.conclusion||assetOpinion?.summary||review.summary||"收盘后根据当天分时与留档信号自动生成；未成交信号不计入真实收益。";
@@ -299,7 +309,10 @@ function renderPortfolioReview(review,asset){
  for(const [title,value]of [["核心调仓成交",`${core.recorded_fill_count??fills.length}笔`],["调仓佣金",`¥${fmt(fees,2)}`]]){const box=node("article");box.append(node("h3",title),node("strong",value));root.append(box);}
  $("review-summary").textContent=`核心组合复盘 · 调仓通知 ${core.notified_count??core.signals?.length??0}条 · 已登记 ${core.recorded_fill_count??fills.length}笔核心成交（无T利润）。`;
  const allocation=core.allocation||portfolioAllocation(snapshot||{});
+ const observation=asset?.intraday_observer;if(observation?.paper){const paper=observation.paper;detail.append(node("h3","日内T纸面复盘"),node("p",`回转 ${paper.completed_rounds}轮 · 扣费净额 ¥${fmt(paper.net,2)} · 未结束 ${paper.unresolved_count}笔 · 现金和仓位延续至下一交易日`));for(const trade of paper.paper_trades||[])detail.append(node("p",`${shortTime(trade.entry_at)} → ${shortTime(trade.exit_at)} · ${trade.side==="long"?"正T":"反T"} ${trade.quantity}份 · 纸面净额 ¥${fmt(trade.net,2)}`));detail.append(node("p",`增量账本与盘后重放 ${observation.live_replay_state_matches==null?"待完整数据核对":observation.live_replay_state_matches?"一致":"存在差异，需核查采样与状态"}`));}
  detail.append(node("p",`${portfolioAction(allocation)} · 目标 ${fmt(Number(allocation.target_weight??.2)*100,0)}% · 前收盘参考 ${fmt(allocation.reference_close)} · 价格截至 ${allocation.price_cutoff||"等待核验"}`));
+ const coverage=asset?.data_coverage;
+ if(coverage)detail.append(node("p",`5分钟K线 ${coverage.present_count}/${coverage.expected_count} 根 · ${coverage.complete?"齐全":"待核对"}${coverage.session_notice?` · ${coverage.session_notice.retrospective?"盘后复核公告":"公告确认"} ${coverage.session_notice.verified_session_start} 复牌，已扣除 ${coverage.excluded_halt_bar_count} 个停牌时段闭合点`:""}`,"small muted"));
  for(const fill of fills)detail.append(node("p",`${shortTime(fill.at)} · 核心调仓${fill.action==="buy"?"买入":"卖出"} ${fill.quantity}份 · 实际成交 ${fmt(fill.price)} · 佣金 ¥${fmt(fill.fee,2)}`));
  if(!fills.length)detail.append(node("p","当前没有已登记的核心调仓成交。","small muted"));
  if(review.portfolio)detail.append(node("p",`账户当日估值变动 ¥${fmt(review.portfolio.daily_pnl,2)} / ${pct(review.portfolio.daily_return)}。${review.portfolio.note||""}`,"small muted"));

@@ -1,0 +1,23 @@
+[Unit]
+Description=AI Invest bounded recent 1-minute archive (no signals)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ai-invest-monitor
+Group=ai-invest-monitor
+WorkingDirectory=/opt/ai-invest-intraday/current
+Environment=AI_INVEST_MARKET_HISTORY_ROOT=/var/lib/ai-invest-market-history
+Environment=AI_INVEST_OVERNIGHT_DB=/var/lib/ai-invest-intraday/overnight.sqlite3
+Environment=AI_INVEST_COLLECT_ONE_ROOT=/var/lib/ai-invest-intraday/recent-one
+Environment=AI_INVEST_LOG_ROOT=/data/log/ai-invest
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3.11 -m tools.overnight collect-one --sync-strategy --prefer-amount
+TimeoutStartSec=90
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ai-invest-intraday /data/log/ai-invest

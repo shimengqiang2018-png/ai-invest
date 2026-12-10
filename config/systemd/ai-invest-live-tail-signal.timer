@@ -1,0 +1,14 @@
+[Unit]
+Description=AI Invest live tail signal schedule in Shanghai
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 14:50:25 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 14:51:10 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 14:53:00 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 14:56:00 Asia/Shanghai
+AccuracySec=1s
+Persistent=false
+Unit=ai-invest-live-tail-signal.service
+
+[Install]
+WantedBy=timers.target

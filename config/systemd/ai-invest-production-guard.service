@@ -10,6 +10,7 @@ WorkingDirectory=/opt/ai-invest-ops/current
 EnvironmentFile=/etc/ai-invest-intraday.env
 Environment=TRADING_DB_REQUIRE_EXISTING=1
 Environment=PYTHONUNBUFFERED=1
+Environment=AI_INVEST_LOG_ROOT=/data/log/ai-invest
 ExecStart=/usr/bin/python3.11 /opt/ai-invest-ops/current/production_log_guard.py
 UMask=0077
 TimeoutStartSec=90
@@ -17,4 +18,4 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/ai-invest-intraday /var/lib/ai-invest-ops
+ReadWritePaths=/var/lib/ai-invest-intraday /var/lib/ai-invest-ops /data/log/ai-invest

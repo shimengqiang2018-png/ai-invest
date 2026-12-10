@@ -1,0 +1,28 @@
+[Unit]
+Description=AI Invest bounded multi-source live snapshots (5-second polling target)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=ai-invest-monitor
+Group=ai-invest-monitor
+WorkingDirectory=/opt/ai-invest-intraday/current
+Environment=AI_INVEST_MARKET_HISTORY_ROOT=/var/lib/ai-invest-market-history
+Environment=AI_INVEST_LIVE_QUOTES_ROOT=/var/lib/ai-invest-intraday/live-quotes
+Environment=AI_INVEST_LOG_ROOT=/data/log/ai-invest
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3.11 -m tools.overnight quotes-live
+Restart=on-failure
+RestartSec=60
+TimeoutStopSec=15
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ai-invest-intraday /data/log/ai-invest
+
+[Install]
+WantedBy=multi-user.target

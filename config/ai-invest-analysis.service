@@ -9,7 +9,9 @@ Group=ai-invest-monitor
 WorkingDirectory=/opt/ai-invest-intraday/current
 Environment=PYTHONUNBUFFERED=1
 Environment=TZ=Asia/Shanghai
+Environment=INTRADAY_NOTIFY=feishu
 Environment=TRADING_DB_REQUIRE_EXISTING=1
+Environment=AI_INVEST_LOG_ROOT=/data/log/ai-invest
 EnvironmentFile=/etc/ai-invest-analysis.env
 EnvironmentFile=-/etc/ai-invest-intraday.env
 ExecStart=/usr/bin/python3.11 /opt/ai-invest-intraday/current/tools/daily_plan_generator.py --runtime /var/lib/ai-invest-intraday --config /opt/ai-invest-intraday/current/config/intraday_513310.json --notify ${INTRADAY_NOTIFY}
@@ -19,6 +21,6 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/ai-invest-intraday
+ReadWritePaths=/var/lib/ai-invest-intraday /data/log/ai-invest
 MemoryMax=384M
 CPUQuota=50%

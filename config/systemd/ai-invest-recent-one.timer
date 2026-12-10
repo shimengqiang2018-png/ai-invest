@@ -1,0 +1,13 @@
+[Unit]
+Description=Archive rolling 1-minute bars every half-hour, staggered from 5m monitor
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:32:45 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 10,11:02,32:45 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 13,14:02,32:45 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 15:02:45 Asia/Shanghai
+AccuracySec=1s
+Unit=ai-invest-recent-one.service
+
+[Install]
+WantedBy=timers.target

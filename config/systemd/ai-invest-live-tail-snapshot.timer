@@ -1,0 +1,12 @@
+[Unit]
+Description=AI Invest live tail capture schedule in Shanghai
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 14:30:25 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 14:31:10 Asia/Shanghai
+AccuracySec=1s
+Persistent=false
+Unit=ai-invest-live-tail-snapshot.service
+
+[Install]
+WantedBy=timers.target

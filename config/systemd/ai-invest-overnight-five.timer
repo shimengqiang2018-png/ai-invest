@@ -1,0 +1,15 @@
+[Unit]
+Description=Observe completed 5-minute bars with 25-second publication grace
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:35,40,45,50,55:25 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 10:00/5:25 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 11:00,05,10,15,20,25,30:25 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 13:05,10,15,20,25,30,35,40,45,50,55:25 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 14:00/5:25 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 15:00:25 Asia/Shanghai
+AccuracySec=1s
+Unit=ai-invest-overnight-five.service
+
+[Install]
+WantedBy=timers.target

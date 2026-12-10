@@ -1,16 +1,16 @@
 <!doctype html>
 <html lang="zh-CN" data-type="software"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="AI Invest交易工作台：自动分析每日多标的计划，跟踪信号与实际成交。">
+<meta name="description" content="AI Invest 策略工作台：在一个工作空间里，管理 ETF 交易计划，观察尾盘候选，回看真实行情与每次成交。">
 <meta name="page-type" content="software"><meta name="site-kind" content="software"><meta name="theme-color" content="#f5f6f8">
-<title>AI Invest · 每日交易工作台</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/styles.css"><script src="/landing.js" defer></script>
+<title>AI Invest · 策略工作台</title><link rel="icon" href="/favicon.svg"><script src="/theme.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/ui-v2.css"><script src="/landing.js" defer></script>
 </head><body class="landing-page">
-<header class="landing-header"><a class="brand" href="/"><span class="brand-mark">AI</span><strong>AI INVEST</strong></a><span class="landing-private"><span class="dot"></span> 私人交易工作空间</span></header>
+<header class="landing-header"><a class="brand" href="/"><span class="brand-mark">AI</span><strong>AI INVEST</strong></a><div class="header-tools"><div class="theme-control"><label for="theme-mode">外观</label><select id="theme-mode" data-theme-select aria-label="显示模式"><option value="auto">跟随系统</option><option value="light">日间</option><option value="dark">夜间</option></select></div><span class="landing-private"><span class="dot"></span> 私人交易工作空间</span></div></header>
 <main class="landing-main">
-<section class="landing-story"><span class="eyebrow">PLAN · MONITOR · REVIEW</span><h1>每日交易工作台</h1><p class="landing-lead">把不同标的的每日计划、实时信号与实际成交，放在同一个工作空间。</p>
+<section class="landing-story"><span class="eyebrow">YOUR INVESTMENT WORKSPACE</span><h1>让每一步决策，<br>都有据可循。</h1><p class="landing-lead">在一个工作空间里，管理 ETF 交易计划，观察尾盘候选，回看真实行情与每次成交。</p>
 <div class="landing-flow" aria-label="计划、信号、成交、复盘流程"><span><b>01</b>自动分析</span><i aria-hidden="true">→</i><span><b>02</b>跟踪信号</span><i aria-hidden="true">→</i><span><b>03</b>登记成交</span></div>
-<div class="landing-features"><article><h2>每日盘前生成计划</h2><p>每日09:10前，结合持仓、资金、行情与消息生成多个ETF的交易计划。</p></article><article><h2>让记录可追溯</h2><p>记录每次信号的判断原因，收盘分析胜率与扣费后的收益。</p></article><article><h2>提醒留给你决策</h2><p>页面与企业微信同步提醒，所有成交由你确认登记。</p></article></div>
+<div class="landing-features"><article><h2>每日盘前生成计划</h2><p>每日09:10前，结合持仓、资金、行情与消息生成多个ETF的交易计划。</p></article><article><h2>让记录可追溯</h2><p>记录每次信号的判断原因，收盘分析胜率与扣费后的收益。</p></article><article><h2>提醒留给你决策</h2><p>页面与飞书同步提醒，所有成交由你确认登记。</p></article></div>
 </section>
-<section class="landing-auth"><form id="login-form" class="login-box"><span class="eyebrow">WELCOME BACK</span><h2>登录你的工作台</h2><p class="auth-intro">使用独立账户访问交易计划。</p><label for="username">用户名</label><input id="username" name="username" autocomplete="username" required maxlength="64" value="admin"><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256"><button id="login-submit" class="button primary" type="submit">登录工作台 <span aria-hidden="true">↗</span></button><p id="login-error" class="form-status" role="alert"></p><a id="enter-workspace" class="button primary" href="/workspace" hidden>进入工作台 ↗</a><p class="login-foot">HTTPS加密连接 · 不使用证券账户密码</p></form></section>
+<section class="landing-auth"><form id="login-form" class="login-box"><span class="eyebrow">WELCOME BACK</span><h2>登录策略工作台</h2><p class="auth-intro">使用独立账户访问两项交易策略。</p><label for="username">用户名</label><input id="username" name="username" autocomplete="username" required maxlength="64" value="admin"><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256"><button id="login-submit" class="button primary" type="submit">登录策略工作台 <span aria-hidden="true">↗</span></button><p id="login-error" class="form-status" role="alert"></p><a id="enter-workspace" class="button primary" href="/workspace" hidden>进入策略工作台 ↗</a><p class="login-foot">独立工作台账户 · 不使用证券账户密码</p></form></section>
 </main><footer class="landing-footer"><span>AI Invest · 私人投资研究与交易记录</span><span>不自动下单 · 策略试行不保证收益</span></footer>
 </body></html>

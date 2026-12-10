@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="AI Invest 尾盘选股：实时行情、5分钟监测、历史筛选与数据覆盖。">
+  <meta name="page-type" content="software"><meta name="site-kind" content="software">
+  <meta name="theme-color" content="#f3f6f4">
+  <title>尾盘选股 · AI Invest</title>
+  <link rel="icon" href="/favicon.svg">
+  <script src="/theme.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/ui-v2.css"><script src="/ui-shell.js" defer></script>
+  <script src="/overnight.js" defer></script>
+  <style>
+    .app-shell .live-tail-panel{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));box-shadow:0 6px 22px rgba(23,59,57,.06)}
+    .app-shell .lt-head-note{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--accent)}
+    .app-shell .lt-head-note::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--green);flex:none}
+    .app-shell .live-tail-panel .notice{margin:0 0 12px;line-height:1.6}
+    .app-shell .live-tail-panel .lt-plan{font-size:11px;color:var(--muted)}
+  </style>
+</head>
+<body class="strategy-page closing-selection">
+  <a class="skip" href="#main-content">跳到尾盘选股</a>
+  <header class="topbar">
+    <a class="brand" href="/workspace"><span class="brand-mark">AI</span><strong>AI INVEST</strong><span class="brand-divider"></span><span class="brand-sub">策略工作台</span></a>
+    <div class="header-tools"><div class="theme-control"><label for="theme-mode">外观</label><select id="theme-mode" data-theme-select aria-label="显示模式"><option value="auto">跟随系统</option><option value="light">日间</option><option value="dark">夜间</option></select></div><span class="topbar-note">观察与研究 · 不自动下单</span></div>
+  </header>
+  <nav class="strategy-nav" aria-label="策略导航"><div class="strategy-nav-inner">
+    <span class="strategy-nav-label">策略</span>
+    <a class="strategy-nav-link" href="/workspace">策略总览</a>
+    <a class="strategy-nav-link" href="/etf">ETF交易台</a>
+    <a class="strategy-nav-link" href="/overnight" aria-current="page">尾盘选股</a>
+  <a class="strategy-nav-link" href="/stocks">股票数据</a></div></nav>
+  <main id="main-content" class="workspace">
+    <div class="page-heading"><div><div class="eyebrow">收盘策略</div><h1>尾盘选股 <span>行情监测与历史筛选</span></h1><p class="page-note">跟踪观察池行情与量能，按已落库的历史截面筛选候选。 <a class="scan-jump" href="#scan-title">前往历史筛选 ↓</a></p></div><span class="heading-label">手动决策</span></div>
+    <section class="panel live-tail-panel" aria-labelledby="live-tail-title">
+      <div class="section-head"><h2 id="live-tail-title">当天尾盘交易信号</h2><span class="lt-head-note">14:50 规则 · 当天实时 · 非成交</span></div>
+      <div class="panel-body">
+        <p id="live-tail-banner" class="notice warning" role="alert" hidden></p>
+        <p id="live-tail-status" role="status" class="panel-status">读取当天尾盘信号…</p>
+        <p id="live-tail-meta" class="panel-note"></p>
+        <p id="live-tail-coverage" class="panel-note"></p>
+        <p id="live-tail-delivery" class="panel-note"></p>
+        <div class="table-scroll"><table id="live-tail-rows" hidden aria-label="当天尾盘交易信号候选"><thead><tr><th>标的</th><th>行业</th><th>14:50参考价</th><th>最新报价 / 时点</th><th>参考限价</th><th>涨幅</th><th>量比</th><th>突破 / 回踩 · 支撑</th><th>参考计划</th></tr></thead><tbody></tbody></table></div>
+        <p class="panel-note lt-plan">以上为规则筛选信号，非实际成交；未自动下单，是否交易须人工核验盘口、资金并决策。</p>
+      </div>
+    </section>
+    <div class="summary-strip" aria-label="行情与采集摘要">
+      <div class="summary-item"><span class="summary-label">实时行情可用性</span><strong id="live-summary-value" class="summary-value">读取中</strong><span id="live-summary-note" class="summary-caption">目标5秒更新 · 双源校验</span></div>
+      <div class="summary-item"><span class="summary-label">1分钟主源归档</span><strong id="one-summary-value" class="summary-value">—</strong><span id="one-summary-note" class="summary-caption">等待读取归档覆盖</span></div>
+      <div class="summary-item"><span class="summary-label">5分钟历史覆盖</span><strong id="five-summary-value" class="summary-value">—</strong><span id="five-summary-note" class="summary-caption">等待读取最近行情日期</span></div>
+    </div>
+    <div class="closing-grid">
+      <div class="closing-main">
+        <section class="panel" aria-labelledby="realtime-title">
+          <div class="section-head"><h2 id="realtime-title">实时行情</h2><span class="small muted">目标5秒 · 时效未验收</span></div>
+          <div class="panel-body"><p id="realtime-status" role="status" class="panel-status">读取实时行情状态…</p><ul id="realtime-sources" class="source-list" aria-label="行情来源状态"></ul>
+            <div class="table-scroll"><table id="realtime-rows" hidden aria-label="观察池多源实时报价"><thead><tr><th>标的</th><th>行情可用性</th><th>各源价格</th><th>最大报价年龄</th><th>跨源价差</th></tr></thead><tbody></tbody></table></div>
+            <details class="policy-details"><summary>时效校验规则</summary><p>至少双源报价在10秒内、时点差不超过5秒、价格分歧不超过0.30%，才开放有效行情状态。单源、过期、名称或价格分歧时停止判断。</p><p>免费来源不保证实际延迟，HTTP耗时不等于行情延迟。此处不生成预测或买卖指令。</p></details>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="monitor-title">
+          <div class="section-head"><h2 id="monitor-title">5分钟盘中监测</h2><span class="small muted">已完成K线</span></div>
+          <div class="panel-body"><p id="monitor-status" role="status" class="panel-status">读取监测状态…</p><p id="monitor-pool" class="panel-note"></p>
+            <div class="table-scroll"><table id="monitor-rows" hidden aria-label="观察池已完成5分钟行情"><thead><tr><th>标的</th><th>数据状态</th><th>完成线时间</th><th>收盘价</th><th>本根涨跌</th><th>近4根量比</th></tr></thead><tbody></tbody></table></div>
+            <details class="policy-details"><summary>观察池与1分钟归档</summary><p id="recent-one-status" role="status">读取近期1分钟采集覆盖…</p><p>仅观察昨收日线预筛后的最多8只主板股票，不代表全市场选股。近期1分钟每半小时增量归档，不代表完整长期历史。</p><p>5分钟监测显示价格与量能；缺失真实成交额时不计算VWAP，不发送买卖通知。</p></details>
+          </div>
+        </section>
+      </div>
+      <aside class="closing-aside" aria-label="历史筛选与数据状态">
+        <section class="panel" aria-labelledby="scan-title">
+          <div class="section-head"><h2 id="scan-title">历史筛选</h2><span class="mini-tag">14:50 截面</span></div>
+          <div class="panel-body"><form id="scan-form" class="scan-toolbar">
+            <div class="toolbar-field"><label for="scan-profile">5分钟策略</label><select id="scan-profile"><option value="baseline">基准版</option><option value="enhanced">市场与行业增强版 · 研究</option></select></div>
+            <div class="toolbar-field"><label for="scan-date">交易日期</label><input id="scan-date" type="date" required></div>
+            <div class="toolbar-buttons"><button id="scan-button" class="button primary">运行选股</button></div>
+          </form><details class="policy-details"><summary>筛选条件与数据要求</summary><p id="mode-description"></p><ul id="data-requirements"></ul></details></div>
+        </section>
+        <section class="panel" aria-labelledby="coverage-title">
+          <div class="section-head"><h2 id="coverage-title">数据覆盖</h2></div>
+          <div class="panel-body"><p id="coverage" role="status" class="panel-note">读取中…</p><details class="policy-details"><summary>原策略任务记录</summary><ul id="job-status"></ul></details></div>
+        </section>
+      </aside>
+    </div>
+    <section class="panel results-panel" aria-labelledby="results-title">
+      <div class="section-head"><h2 id="results-title">历史筛选结果</h2><span class="small muted">按所选日期展示</span></div>
+      <div class="panel-body"><p id="scan-status" role="status" class="panel-note">选择交易日期后运行5分钟筛选。</p><p id="scan-context" class="panel-note"></p><div class="table-scroll"><table id="candidates" hidden aria-label="所选交易日历史筛选候选"><thead><tr><th>标的</th><th>过滤口径</th><th>参考价</th><th>参考限价</th><th>站上VWAP</th><th>尾盘回落</th><th>突破与回踩 / 条件计划</th></tr></thead><tbody></tbody></table></div></div>
+    </section>
+    <footer><span>实时快照 · 已完成K线 · 历史截面</span><span>观察结果需核验 · 不自动下单</span></footer>
+  </main>
+</body>
+</html>

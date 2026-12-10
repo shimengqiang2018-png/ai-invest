@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="AI Invest 股票数据：已落库主板非ST股票池、数据覆盖与原始K线浏览。">
+  <meta name="page-type" content="software"><meta name="site-kind" content="software">
+  <meta name="theme-color" content="#f3f6f4">
+  <title>股票数据 · AI Invest</title>
+  <link rel="icon" href="/favicon.svg">
+  <script src="/theme.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/stocks.css"><link rel="stylesheet" href="/ui-v2.css"><script src="/ui-shell.js" defer></script>
+  <script src="/stocks.js" defer></script>
+</head>
+<body class="strategy-page stock-browser">
+  <a class="skip" href="#main-content">跳到股票数据</a>
+  <header class="topbar">
+    <a class="brand" href="/workspace"><span class="brand-mark">AI</span><strong>AI INVEST</strong><span class="brand-divider"></span><span class="brand-sub">策略工作台</span></a>
+    <div class="header-tools"><div class="theme-control"><label for="theme-mode">外观</label><select id="theme-mode" data-theme-select aria-label="显示模式"><option value="auto">跟随系统</option><option value="light">日间</option><option value="dark">夜间</option></select></div><span class="topbar-note">已落库数据 · 不联网抓取</span></div>
+  </header>
+  <nav class="strategy-nav" aria-label="策略导航"><div class="strategy-nav-inner">
+    <span class="strategy-nav-label">策略</span>
+    <a class="strategy-nav-link" href="/workspace">策略总览</a>
+    <a class="strategy-nav-link" href="/etf">ETF交易台</a>
+    <a class="strategy-nav-link" href="/overnight">尾盘选股</a>
+    <a class="strategy-nav-link" href="/stocks" aria-current="page">股票数据</a>
+  </div></nav>
+
+  <main id="main-content" class="workspace">
+    <div class="page-heading">
+      <div><h1>股票数据 <span>已落库行情与覆盖</span></h1>
+        <p class="page-note">查询当前股票池，浏览2020年起已落库的真实行情。</p>
+      </div>
+      <span class="heading-label">只读浏览 · 手动决策</span>
+    </div>
+
+    <section class="panel filter-panel" aria-labelledby="filter-title">
+      <div class="section-head"><h2 id="filter-title">筛选</h2><span class="small muted">按当前股票信息筛选</span></div>
+      <div class="panel-body">
+        <form id="stock-filter" class="stock-toolbar">
+          <div class="toolbar-field stock-search-field"><label for="stock-q">代码或名称</label><input id="stock-q" type="search" placeholder="如 600000 或 浦发" autocomplete="off"></div>
+          <div class="toolbar-field"><label for="stock-board">交易所</label><select id="stock-board"><option value="all">全部</option><option value="sh">上交所</option><option value="sz">深交所</option></select></div>
+          <div class="toolbar-field"><label for="stock-frequency">周期覆盖</label><select id="stock-frequency"><option value="all">全部</option><option value="d">日线</option><option value="w">周线</option><option value="m">月线</option><option value="15">15分钟</option><option value="5">5分钟</option><option value="1">1分钟</option></select></div>
+          <div class="toolbar-field"><label for="stock-coverage">覆盖状态</label><select id="stock-coverage"><option value="all">全部</option><option value="available">可用</option><option value="partial">部分</option><option value="missing">缺失</option></select></div>
+          <div class="toolbar-buttons"><button type="submit" id="stock-search" class="button primary">查询</button><button type="button" id="stock-reset" class="button">重置</button></div>
+
+          <details class="filter-advanced">
+            <summary>高级筛选</summary>
+            <div class="advanced-grid">
+              <div class="toolbar-field"><label for="stock-ipo-from">上市起</label><input id="stock-ipo-from" type="date"></div>
+              <div class="toolbar-field"><label for="stock-ipo-to">上市止</label><input id="stock-ipo-to" type="date"></div>
+              <div class="toolbar-field stock-range-field"><span class="range-label">股价（元）</span><div class="range-inputs"><label class="range-bound"><span>最低</span><input id="stock-price-from" type="number" min="0" step="0.01" placeholder="最低" aria-label="股价下限（元）"></label><span>—</span><label class="range-bound"><span>最高</span><input id="stock-price-to" type="number" min="0" step="0.01" placeholder="最高" aria-label="股价上限（元）"></label></div></div>
+              <div class="toolbar-field stock-range-field"><span class="range-label">流通市值（亿元）</span><div class="range-inputs"><label class="range-bound"><span>最低</span><input id="stock-market-cap-from" type="number" min="0" step="0.1" placeholder="最低" aria-label="流通市值下限（亿元）"></label><span>—</span><label class="range-bound"><span>最高</span><input id="stock-market-cap-to" type="number" min="0" step="0.1" placeholder="最高" aria-label="流通市值上限（亿元）"></label></div></div>
+              <div class="toolbar-field stock-range-field"><span class="range-label">成交量（万股）</span><div class="range-inputs"><label class="range-bound"><span>最低</span><input id="stock-volume-from" type="number" min="0" step="0.01" placeholder="最低" aria-label="成交量下限（万股）"></label><span>—</span><label class="range-bound"><span>最高</span><input id="stock-volume-to" type="number" min="0" step="0.01" placeholder="最高" aria-label="成交量上限（万股）"></label></div></div>
+              <div class="toolbar-field stock-range-field"><span class="range-label">量比（日线近似）</span><div class="range-inputs"><label class="range-bound"><span>最低</span><input id="stock-volume-ratio-from" type="number" min="0" step="0.01" placeholder="最低" aria-label="量比下限"></label><span>—</span><label class="range-bound"><span>最高</span><input id="stock-volume-ratio-to" type="number" min="0" step="0.01" placeholder="最高" aria-label="量比上限"></label></div></div>
+              <div class="toolbar-field stock-range-field"><span class="range-label">换手率（%）</span><div class="range-inputs"><label class="range-bound"><span>最低</span><input id="stock-turnover-from" type="number" min="0" step="0.01" placeholder="最低" aria-label="换手率下限（%）"></label><span>—</span><label class="range-bound"><span>最高</span><input id="stock-turnover-to" type="number" min="0" step="0.01" placeholder="最高" aria-label="换手率上限（%）"></label></div></div>
+              <div class="toolbar-field"><label for="stock-page-size">每页</label><select id="stock-page-size"><option value="10">10</option><option value="30" selected>30</option><option value="50">50</option><option value="100">100</option></select></div>
+            </div>
+        <p class="small muted stock-filter-note">价格取最新收盘价；市值为流通市值估算（收盘价×成交量÷换手率）；成交量按万股；量比为最新成交量÷前5个交易日均量（日线近似）。指标缺失时不参与范围筛选。</p>
+          </details>
+        </form>
+
+      </div>
+    </section>
+
+    <details id="universe-strip" class="pool-context">
+      <summary><span><strong id="universe-mode">—</strong><span id="universe-count">读取中…</span></span><span>池信息 <time id="universe-updated">—</time><span class="pool-context-more">说明 ↓</span></span></summary>
+      <div class="pool-context-body"><p id="universe-note">—</p><p><span id="pool-date-note">读取池信息日期…</span> 非ST · 不含创业板/科创板/北交所；覆盖表示真实落库根数。</p></div>
+    </details>
+
+    <div class="stock-workbench">
+      <section class="panel list-panel list-is-collapsed" aria-labelledby="list-title">
+        <div class="section-head"><h2 id="list-title">股票池</h2><span class="small muted" id="list-count">读取中…</span><button type="button" id="stock-list-toggle" class="stock-list-toggle" aria-expanded="false" aria-controls="stock-list-body">展开列表 ↓</button></div>
+        <div class="panel-body" id="stock-list-body">
+          <p id="list-status" role="status" class="panel-status">读取股票池…</p>
+          <div class="table-scroll"><table id="stock-table" hidden aria-label="当前主板非ST股票池">
+            <thead><tr><th scope="col">标的 · 最新价 · 覆盖</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <div class="pagination" id="pagination" hidden>
+            <button type="button" id="page-prev" class="button small-button">上一页</button>
+            <span id="page-info" class="small muted"></span>
+            <button type="button" id="page-next" class="button small-button">下一页</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel chart-panel" aria-labelledby="chart-title">
+        <div class="section-head"><div class="chart-identity"><h2 id="chart-title">K线与成交量</h2><strong id="selected-stock-name"></strong><span id="selected-stock-code"></span></div><span class="small muted" id="chart-source"></span></div>
+        <div class="panel-body">
+          <form id="range-form" class="range-toolbar">
+            <div class="segmented timeframe-group" id="timeframe-group" role="group" aria-label="K线周期">
+              <button type="button" data-freq="d" aria-pressed="true">日线</button>
+              <button type="button" data-freq="w" aria-pressed="false">周线</button>
+              <button type="button" data-freq="m" aria-pressed="false">月线</button>
+              <button type="button" data-freq="15" aria-pressed="false">15分</button>
+              <button type="button" data-freq="5" aria-pressed="false">5分</button>
+              <button type="button" data-freq="1" aria-pressed="false">1分</button>
+            </div>
+            <div class="range-presets" role="group" aria-label="快捷时间范围">
+              <button type="button" class="preset-button" data-preset="1m">近1月</button>
+              <button type="button" class="preset-button" data-preset="3m">近3月</button>
+              <button type="button" class="preset-button" data-preset="1y">近1年</button>
+              <button type="button" class="preset-button" data-preset="all">全部</button>
+            </div>
+            <details class="range-advanced">
+              <summary>自定义范围</summary>
+              <div class="advanced-grid">
+                <div class="toolbar-field"><label for="bar-start">起始日期</label><input id="bar-start" type="date" min="2020-01-01"></div>
+                <div class="toolbar-field"><label for="bar-end">截止日期</label><input id="bar-end" type="date" min="2020-01-01"></div>
+                <div class="toolbar-field"><label for="bar-limit">最多根数</label><select id="bar-limit"><option value="100">100</option><option value="300">300</option><option value="500" selected>500</option><option value="1000">1000</option><option value="2000">2000</option></select></div>
+                <div class="toolbar-buttons"><button type="submit" class="button">应用范围</button></div>
+              </div>
+            </details>
+          </form>
+          <p id="chart-status" role="status" class="panel-note">选择股票和周期后显示K线。</p>
+          <div id="warning-box" class="notice warning" hidden></div>
+          <div id="chart-host" class="chart-host" tabindex="0" role="img" aria-label="K线与成交量图，使用左右方向键选择K线" hidden></div>
+          <div id="bar-inspector" class="bar-inspector" aria-live="polite">
+            <span class="insp-title" id="insp-time">—</span>
+            <span class="insp-item">开 <b id="insp-open">—</b></span>
+            <span class="insp-item">高 <b id="insp-high">—</b></span>
+            <span class="insp-item">低 <b id="insp-low">—</b></span>
+            <span class="insp-item">收 <b id="insp-close">—</b></span>
+            <span class="insp-item">量（股） <b id="insp-volume">—</b></span>
+            <span class="insp-item">额（元） <b id="insp-amount">—</b></span>
+            <span class="insp-item">涨跌 <b id="insp-change">—</b></span>
+          </div>
+          <div class="chart-nav">
+            <button type="button" id="bar-prev" class="button small-button">上一根</button>
+            <span id="bar-position" class="small muted">—</span>
+            <button type="button" id="bar-next" class="button small-button">下一根</button>
+          </div>
+
+          <details class="detail-details">
+            <summary><span id="detail-title">标的信息与覆盖</span><span class="small muted" id="detail-code"></span></summary>
+            <p id="detail-status" role="status" class="panel-note">选择股票后读取详情。</p>
+            <dl id="security-info" class="security-info" hidden></dl>
+            <div id="detail-coverage" class="coverage-grid" aria-label="各周期数据覆盖"></div>
+            <p id="detail-universe" class="panel-note"></p>
+          </details>
+
+          <details class="policy-details"><summary>数据说明</summary>
+            <p>K线为原始未复权数据，按数据源真实间隔绘制，不补点、不插值。缺失周期或成交额为空时明确标注，不生成虚构K线。鼠标悬停或方向键选中可查看单根详情。</p>
+          </details>
+        </div>
+      </section>
+    </div>
+
+    <footer><span>当前主板非ST池 · 已落库原始行情</span><span>仅用于观察与研究 · 不构成投资建议</span></footer>
+  </main>
+</body>
+</html>

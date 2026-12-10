@@ -1,0 +1,11 @@
+[Unit]
+Description=Update A-share historical data after close in Asia/Shanghai
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 16:05:00 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 18:05:00 Asia/Shanghai
+AccuracySec=5s
+Unit=ai-invest-overnight-update.service
+
+[Install]
+WantedBy=timers.target

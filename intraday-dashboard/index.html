@@ -3,20 +3,29 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="page-type" content="software"><meta name="site-kind" content="software">
-  <meta name="description" content="多标的每日交易计划、联动信号与实际成交工作台。">
-  <meta name="theme-color" content="#f6f7f9"><title>交易工作台 · AI Invest</title>
-  <link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/styles.css"><script src="/app.js" defer></script>
+  <meta name="description" content="多标的 ETF 每日交易计划、联动信号与实际成交工作台。">
+  <meta name="theme-color" content="#f6f7f9"><title>ETF交易台 · AI Invest</title>
+  <link rel="icon" href="/favicon.svg"><script src="/theme.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/ui-v2.css"><script src="/ui-shell.js" defer></script><script src="/app.js" defer></script>
 </head>
-<body>
+<body class="strategy-page">
 <!-- Software utility: live market UI; compact workspace replaces marketing hero/section choreography. -->
 <a class="skip" href="#workspace">跳到交易台</a>
 <div id="app" hidden>
   <header class="topbar">
-    <a class="brand" href="/"><span class="brand-mark">AI</span><strong>AI INVEST</strong><span class="brand-divider"></span><span class="brand-sub">交易工作台</span></a>
-    <div class="top-actions"><span class="live-status"><span id="live-dot" class="dot"></span><span id="connection">连接中</span></span><time id="clock">--:--:--</time><button id="refresh" class="icon-button" aria-label="立即刷新">↻</button><span id="account-name" class="account-name">admin</span><button id="logout" class="text-button">退出</button></div>
+    <a class="brand" href="/workspace"><span class="brand-mark">AI</span><strong>AI INVEST</strong><span class="brand-divider"></span><span class="brand-sub">策略工作台</span></a>
+    <div class="top-actions"><div class="theme-control"><label for="theme-mode">外观</label><select id="theme-mode" data-theme-select aria-label="显示模式"><option value="auto">跟随系统</option><option value="light">日间</option><option value="dark">夜间</option></select></div><span class="live-status"><span id="live-dot" class="dot"></span><span id="connection">连接中</span></span><time id="clock">--:--:--</time><button id="refresh" class="icon-button" aria-label="立即刷新">↻</button><span id="account-name" class="account-name">admin</span><button id="logout" class="text-button">退出</button></div>
   </header>
+  <nav class="strategy-nav" aria-label="策略导航">
+    <div class="strategy-nav-inner">
+      <span class="strategy-nav-label">策略</span>
+      <a class="strategy-nav-link" href="/workspace">策略总览</a>
+      <a class="strategy-nav-link" href="/etf" aria-current="page">ETF交易台</a>
+      <a class="strategy-nav-link" href="/overnight">尾盘选股</a>
+      <a class="strategy-nav-link" href="/stocks">股票数据</a>
+    </div>
+  </nav>
   <main id="workspace" class="workspace">
-    <div class="page-heading"><div><div class="eyebrow">DAILY TRADING WORKSPACE</div><h1>交易工作台 <span id="selected-title">每日计划与执行</span></h1></div><div class="heading-right"><span id="plan-date" class="tag">读取计划</span><span id="refresh-text">页面每3秒同步</span></div></div>
+    <div class="page-heading"><div><div class="eyebrow">ETF TRADING DESK</div><h1>ETF交易台 <span id="selected-title">每日计划与执行</span></h1></div><div class="heading-right"><span id="plan-date" class="tag">读取计划</span><span id="refresh-text">页面每3秒同步</span></div></div>
     <section class="plan-toolbar panel" aria-label="计划选择"><div class="toolbar-field"><label for="filter-date">计划日期</label><input id="filter-date" type="date"></div><div class="toolbar-field symbol-field"><label for="filter-plan">标的与计划</label><select id="filter-plan" aria-label="选择标的计划"></select></div><span id="selected-status" class="mini-tag">—</span><div class="toolbar-buttons"><button id="open-account" class="button primary">核对持仓与资金</button></div></section>
     <section class="panel automation-panel" aria-label="盘前自动分析"><div class="section-head"><div><h2>每日盘前分析</h2><span class="muted small">08:55 开始 · 09:10 前发布 · 失败自动重试</span></div><span id="generation-status" class="mini-tag">等待分析</span></div><p id="generation-summary">结合真实持仓、可用资金、前日行情、消息与技术指标生成计划。</p><div class="account-strip"><span>可用现金 <b id="account-cash">—</b></span><span>整体净值底线 <b id="account-floor">—</b></span><span>账户核对 <b id="account-confirmed">—</b></span><span id="generation-time">—</span></div><p class="small muted">成交登记后自动更新现金与份额；券商中其他交易、出入金需在账户档案核对。</p></section>
     <p id="strategy-policy-note" class="small muted" hidden></p><div id="notice" class="notice" role="status"></div>
@@ -44,7 +53,7 @@
       <section class="panel activity-panel"><div class="section-head"><div class="tabs" role="tablist" aria-label="记录类型"><button id="tab-signals" class="active" role="tab" aria-selected="true">信号记录 <span id="signal-count">0</span></button><button id="tab-history" role="tab" aria-selected="false">操作记录 <span id="history-count">0</span></button></div><span class="small muted">最新记录在前</span></div><div class="table-wrap"><table><thead><tr><th>时间</th><th>类型</th><th>价格 / 份额</th><th id="record-last-heading">触发依据</th></tr></thead><tbody id="records"></tbody></table><div id="records-empty" class="empty">尚无信号。满足条件后会在这里显示。</div></div></section>
       <aside class="panel plan-panel"><div class="section-head"><h2>执行计划</h2><button id="open-fill" class="button small-button">登记成交</button></div><dl id="t-plan-levels" class="plan-levels"><div><dt><span class="level-dot buy"></span>正T买区</dt><dd id="buy-zone">—</dd></div><div><dt><span class="level-dot sell"></span>反T卖区</dt><dd id="sell-zone">—</dd></div><div><dt>新增仓止损</dt><dd id="stop-price">—</dd></div><div><dt>反T失效价</dt><dd id="reverse-stop">—</dd></div><div><dt>单次 / 每日</dt><dd id="quantity-rule">—</dd></div></dl><dl id="portfolio-plan-levels" class="plan-levels" hidden><div><dt>今日操作</dt><dd id="allocation-action">—</dd></div><div><dt>目标权重</dt><dd id="allocation-weight">20%</dd></div><div><dt>冻结预算</dt><dd id="allocation-budget">—</dd></div><div><dt>剩余计划份额</dt><dd id="allocation-quantity">—</dd></div><div><dt>前收盘参考</dt><dd id="allocation-reference">—</dd></div><div><dt>价格截至</dt><dd id="allocation-cutoff">—</dd></div></dl><p id="allocation-reason" class="small muted" hidden></p><div id="execution-note" class="plan-note">成交后手动登记，系统才会跟踪该笔T仓的退出条件。</div><button id="keep-reduction" class="text-button danger-text" hidden>确认未回补，转为减仓</button></aside>
     </div>
-    </div><footer><span><span class="dot neutral"></span> 企业微信信号推送已接入</span><span>多标的独立计划 · 不自动下单 · 不保证收益</span></footer>
+    </div><footer><span><span class="dot neutral"></span> 飞书信号推送已接入</span><span>多标的独立计划 · 不自动下单 · 不保证收益</span></footer>
   </main>
 </div>
 <dialog id="fill-dialog"><form id="fill-form"><div class="dialog-head"><div><span class="eyebrow">MANUAL RECORD</span><h2>登记实际成交</h2></div><button id="close-fill" type="button" class="icon-button" aria-label="关闭登记窗口">×</button></div><p class="dialog-note">仅填写你已在券商完成的成交。本操作不会买入或卖出证券。</p><div class="field"><label for="fill-action">成交方向</label><select id="fill-action" required><option value="" disabled>请选择实际成交方向</option><option value="buy">买入</option><option value="sell">卖出</option></select></div><div class="form-grid"><div class="field"><label for="fill-price">实际成交价（元）</label><input id="fill-price" type="number" step="0.001" min="0.001" required inputmode="decimal"></div><div class="field"><label for="fill-quantity">成交份额</label><input id="fill-quantity" type="number" step="100" min="100" max="1000" value="500" required inputmode="numeric"></div></div><p id="fill-plan-hint" class="small muted"></p><label class="checkbox"><input id="fill-confirm" type="checkbox" required>我确认以上是真实成交，不是计划委托。</label><p id="fill-error" class="form-status" role="alert"></p><button id="fill-submit" class="button primary" type="submit">确认登记成交</button></form></dialog>
