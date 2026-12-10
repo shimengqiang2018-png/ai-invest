@@ -114,6 +114,8 @@ AI Invest 确保：**同样的输入 → 结构一致、深度一致的输出**�
 
 ## 整体架构
 
+交易工作台提供 [尾盘隔夜选股](docs/overnight-stock-selection.md)，支持手动筛选、定时信号、行情落库与历史回放。
+
 <p align="center">
   <img src="assets/architecture.svg" alt="AI Invest 整体架构" width="760" />
 </p>

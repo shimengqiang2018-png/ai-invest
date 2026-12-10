@@ -21,6 +21,15 @@ reports/美团/command-log.jsonl
 # ===== 本地资料区：不打算公开的文件放这个目录，永不入库 =====
 /local/
 
+# ===== 凭据文件：显式加固，任意目录都不入库 =====
+# /local/ 已覆盖现有凭据；下面按文件名兜底，防止被复制到别处后误提交。
+# 现有文件：local/server-access.json（SSH）、local/intraday-web-access.txt（Web 登录）、.env
+# 已核查：三者从未被跟踪，提交历史中亦无相关内容。
+server-access*.json
+intraday-web-access.txt
+*.env
+.env.*
+
 # 组合报告只存本地，不公开
 reports/portfolio-latest.md
 
@@ -49,7 +58,77 @@ reports/ETF/
 # 主升浪形态验证 - 本地日线缓存（大文件，不入库）
 data/ashare_daily.sqlite
 data/ashare_daily.sqlite-*
+data/overnight.sqlite3
+data/overnight.sqlite3-*
+data/overnight.lock
 
 # Historical market-data archive (compressed partitions and checkpoints)
 data/market-history/
 research/20261118-market-history/data/
+
+# ===== 研究 / 回测产物：默认不入库 =====
+# research/ 与 data/ 下的原始行情、回测结果、运行日志、依赖快照体积大且可重算。
+# 说明：.gitignore 只影响未跟踪文件，已入库文件不受影响；
+# 确需归档个别产物时用 git add -f <path> 显式加入。
+
+# 二进制、压缩与数据库缓存
+*.npz
+*.parquet
+*.sqlite
+*.sqlite3
+*.db
+*.zip
+*.whl
+*.xls
+*.json.gz
+*.csv.gz
+*.tar.gz
+*.jsonl
+*.raw
+*.diff
+# 生产配置种子是例外，需要入库
+!config/*.json.gz
+
+# 回测结果 / 检查点 / 输入快照（含压缩后缀）
+**/*result*.json
+**/*result*.json.gz
+**/*checkpoint*.json
+**/*checkpoint*.json.gz
+**/*benchmark*.json
+**/*inputs*.json
+**/prices*.json
+**/references.json
+
+# 研究子目录内的过程数据（json / txt / csv）
+# 历史上 research/ 只精选少量结论文件入库；确需归档某文件用 git add -f <path>
+# 注意：只覆盖子目录，research/ 与 data/ 根级、config/、docs/ 下的 json 不受影响
+research/*/**/*.json
+research/*/**/*.txt
+research/*/**/*.csv
+data/*/**/*.json
+data/*/**/*.txt
+data/*/**/*.csv
+
+# 运行日志
+*.log
+
+# 抓取探测缓存
+**/*.raw.json
+**/*.raw.txt
+
+# 原始行情数据分片（同花顺年度 JS、复权因子 JS、第三方依赖快照）
+research/**/ths/
+research/**/factors/
+data/**/.pdf-deps/
+
+# 研究时复制的代码基线快照
+research/**/baseline/
+
+# 研究目录内抓取的公告 / 研报 PDF
+research/**/*.pdf
+data/**/*.pdf
+
+# 根目录临时输出与工具缓存
+/r.json
+/r2.json
+.taste-skill/
