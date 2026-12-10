@@ -79,7 +79,7 @@ CME的研究将报价深度、成交速率、成交价格分散和市场状态�
 
 ```bash
 PYTHONPATH=tools:tests python3 -m unittest test_etf_volume_features test_etf_profit_candidates test_etf_profit_research test_etf_scenario_rules test_etf_scenario_validation
-python3 tools/etf_volume_profit_research.py --output data/intraday-profit-research-20261113/volume-sizing-results.json
+python3 modules/etf_workspace/research/etf_volume_profit_research.py --output data/intraday-profit-research-20261113/volume-sizing-results.json
 ```
 
 原始96单元及逐笔量价参考保存在data/intraday-profit-research-20261113/volume-sizing-results.json。独立容量审计为docs/etf-volume-capacity-audit-20261113.md及其证据JSON，退出审计为docs/etf-volume-exit-analysis-20261113.md。

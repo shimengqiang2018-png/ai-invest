@@ -22,7 +22,7 @@
 
 ## 盘中记录与通知
 
-`tools/entry_risk_policy.py`在原信号引擎完成计算后逐方向核验：
+`modules/etf_workspace/entry_risk_policy.py`在原信号引擎完成计算后逐方向核验：
 ETF报价、参照共同闭合窗口、生效时间、计划许可、入场时段、未完成T仓、每日轮次、
 联动、价位、闭合形态、主参照否决、标的量价、周线、方向、实际费用门槛。
 只有技术条件全部通过才保留入场候选；在多标的runner完成实时持仓、现金、净值及方向核验后，
@@ -39,9 +39,9 @@ ETF报价、参照共同闭合窗口、生效时间、计划许可、入场时�
 
 ```sh
 runuser -u ai-invest-monitor -- /usr/bin/python3.11 \
-  /opt/ai-invest-intraday/current/tools/daily_plan_generator.py \
+  /opt/ai-invest-intraday/current/modules/etf_workspace/daily_plan_generator.py \
   --runtime /var/lib/ai-invest-intraday \
-  --config /opt/ai-invest-intraday/current/config/intraday_513310.json \
+  --config /opt/ai-invest-intraday/current/modules/etf_workspace/config/intraday_513310.json \
   --date 2026-11-13 --upgrade-confidence-policy --preview
 # 验证后去掉 --preview 提交版本升级
 ```

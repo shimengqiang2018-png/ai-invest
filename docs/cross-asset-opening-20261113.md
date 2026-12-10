@@ -73,9 +73,9 @@
 
 ## 复现与核对
 
-执行`python3 tools/etf_cross_asset_opening_validation.py --output data/etf-stability-20261113/cross-asset-opening-causal-v2-20261113.json`可以重建16组结果。证据文件保留输入与实现哈希、全部逐日状态、逐笔成交、月度与时间分段、资金占用诊断和排除项。
+执行`python3 modules/etf_workspace/research/etf_cross_asset_opening_validation.py --output data/etf-stability-20261113/cross-asset-opening-causal-v2-20261113.json`可以重建16组结果。证据文件保留输入与实现哈希、全部逐日状态、逐笔成交、月度与时间分段、资金占用诊断和排除项。
 
-执行`python3 -m unittest tests.test_etf_cross_asset_opening_validation`通过三项回归测试，覆盖未知日期的统计分母、不同数量的资金占用和后续覆盖缺失时保留已完成交易。重复实例来自相同历史交易的执行情景，独立样本数量不能由该计数推导。当前JSON内`arithmetic_audit`保留自检数量与作用范围。
+执行`python3 -m unittest modules.etf_workspace.tests.test_etf_cross_asset_opening_validation`通过三项回归测试，覆盖未知日期的统计分母、不同数量的资金占用和后续覆盖缺失时保留已完成交易。重复实例来自相同历史交易的执行情景，独立样本数量不能由该计数推导。当前JSON内`arithmetic_audit`保留自检数量与作用范围。
 
 `report_audit.py extract`对本文提取数据点为0，表格抽检存在格式识别局限。表格数字已对照逐组JSON结果及Decimal算术核算，报告抽取器的该次输出不代表独立验证通过。
 

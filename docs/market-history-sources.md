@@ -31,7 +31,7 @@
 
 - 新浪 d/w/m：`volume` 为**股**、`amount` 为**元**；东财分钟：`volume` 为**手**、`amount` 为**元**；腾讯分钟：`volume` 为**手**，**无成交额**。
 - 成交额缺失写空值，**禁止用价格×成交量反推**；`number(..., optional=True)` 保留空串，`validate_bar` 校验但不补造（`tools/market_history_sources.py:37-55`）。
-- 每行保留 `source` 与 `quality`；浏览器 `/stocks` 展示来源标签（多来源用 `+` 连接，`tools/stock_browser.py:905,918`），并对 5m/15m/1m 非 BaoStock 来源给出提示。起始日期按 2020 保留范围收敛（`tools/stock_browser.py:859`）。
+- 每行保留 `source` 与 `quality`；浏览器 `/stocks` 展示来源标签（多来源用 `+` 连接，`modules/overnight/stock_browser.py:905,918`），并对 5m/15m/1m 非 BaoStock 来源给出提示。起始日期按 2020 保留范围收敛（`modules/overnight/stock_browser.py:859`）。
 
 ## 合并、严格读取与股票池
 

@@ -1,6 +1,6 @@
 # 网格交易管理工具 — 操作手册
 
-**文件**: `tools/grid_trading.py`
+**文件**: `modules/etf_momentum/grid_trading.py`
 **更新**: 2026-07-03
 **环境**: Python 3.8+，零外部依赖
 
@@ -62,8 +62,8 @@ RISK_TOTAL_LOSS_EXIT = Decimal("15")   # 总亏损清仓线(%)
 ### `table` — 网格价格表
 
 ```bash
-python3 tools/grid_trading.py table              # 所有ETF
-python3 tools/grid_trading.py table 513180       # 指定ETF
+python3 modules/etf_momentum/grid_trading.py table              # 所有ETF
+python3 modules/etf_momentum/grid_trading.py table 513180       # 指定ETF
 ```
 
 输出包含：每层触发价、操作方向、交易股数、累计持仓、累计成本。
@@ -72,8 +72,8 @@ python3 tools/grid_trading.py table 513180       # 指定ETF
 ### `quote` — 下单前行情快照
 
 ```bash
-python3 tools/grid_trading.py quote              # 所有已配置ETF
-python3 tools/grid_trading.py quote 513180      # 指定ETF
+python3 modules/etf_momentum/grid_trading.py quote              # 所有已配置ETF
+python3 modules/etf_momentum/grid_trading.py quote 513180      # 指定ETF
 ```
 
 显示：当前价、IOPV、估算溢价率、买卖五档、买卖价差、成交额、行情时间。
@@ -83,8 +83,8 @@ python3 tools/grid_trading.py quote 513180      # 指定ETF
 ### `status` — 网格状态
 
 ```bash
-python3 tools/grid_trading.py status 513180          # 自动拉行情
-python3 tools/grid_trading.py status 513180 0.570    # 手动指定价
+python3 modules/etf_momentum/grid_trading.py status 513180          # 自动拉行情
+python3 modules/etf_momentum/grid_trading.py status 513180 0.570    # 手动指定价
 ```
 
 显示：动态基准价、下一买卖触发价及距离百分比、底仓/网格仓/总持仓、浮盈。
@@ -94,7 +94,7 @@ python3 tools/grid_trading.py status 513180 0.570    # 手动指定价
 ### `trigger` — 录入成交
 
 ```bash
-python3 tools/grid_trading.py trigger 513180
+python3 modules/etf_momentum/grid_trading.py trigger 513180
 ```
 
 交互流程：
@@ -109,8 +109,8 @@ python3 tools/grid_trading.py trigger 513180
 ### `pnl` — 盈亏统计
 
 ```bash
-python3 tools/grid_trading.py pnl 513180            # 自动拉行情
-python3 tools/grid_trading.py pnl 513180 0.570      # 手动指定价
+python3 modules/etf_momentum/grid_trading.py pnl 513180            # 自动拉行情
+python3 modules/etf_momentum/grid_trading.py pnl 513180 0.570      # 手动指定价
 ```
 
 - **已实现盈亏**：FIFO 配对——买入依次入队，卖出依次消耗队首，配对成功的价差算已实现
@@ -120,7 +120,7 @@ python3 tools/grid_trading.py pnl 513180 0.570      # 手动指定价
 ### `risk` — 风险检查
 
 ```bash
-python3 tools/grid_trading.py risk 513180
+python3 modules/etf_momentum/grid_trading.py risk 513180
 ```
 
 四道检查：
@@ -139,8 +139,8 @@ python3 tools/grid_trading.py risk 513180
 ### `watch` — 实时监控
 
 ```bash
-python3 tools/grid_trading.py watch 513180          # 30s 刷新
-python3 tools/grid_trading.py watch 513180 10        # 10s 刷新
+python3 modules/etf_momentum/grid_trading.py watch 513180          # 30s 刷新
+python3 modules/etf_momentum/grid_trading.py watch 513180 10        # 10s 刷新
 ```
 
 每 N 秒自动拉一次实时价，单行显示：

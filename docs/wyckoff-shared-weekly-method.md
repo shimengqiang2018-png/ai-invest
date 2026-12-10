@@ -4,7 +4,7 @@
 
 ## 共用的方法
 
-方法版本：`new-wyckoff-method-v2-weekly`。盘前研究与盘中监控共用`tools/wyckoff_methodology.py`中的量价背景计算核心，并记录同一书籍来源与方法版本。
+方法版本：`new-wyckoff-method-v2-weekly`。盘前研究与盘中监控共用`modules/etf_workspace/wyckoff_methodology.py`中的量价背景计算核心，并记录同一书籍来源与方法版本。
 
 顺序是：周线方向 → 日线背景 → 量价与关键区域 → 等待测试 → 跟随确认 → 持仓及失效处理。K线几何形态、量能高低、主力意图均不能单独充当确定性买卖依据。
 

@@ -17,8 +17,8 @@
 - 不导入原策略 `minute`/`sessions` 完整表，不设置完整数据标志，不产生通知、交易或原策略买卖信号。近期数据不是2018至今完整历史，也不代替完整时点股票池。
 
 ```sh
-python3.11 -m tools.overnight collect-one --seed-recent
-python3.11 -m tools.overnight collect-one
+python3.11 -m modules.overnight collect-one --seed-recent
+python3.11 -m modules.overnight collect-one
 ```
 
 服务：`ai-invest-recent-one.service`；定时器：`ai-invest-recent-one.timer`。原 `ai-invest-overnight-five.timer` 继续以5分钟周期监测，工作台尾盘页同时显示两类任务及各自覆盖。

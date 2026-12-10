@@ -534,7 +534,7 @@ class MarketDataContractTests(unittest.TestCase):
 
     def test_backtest_loader_delegates_to_contract_layer(self):
         from unittest.mock import patch
-        from tools import momentum_etf_backtest
+        from modules.etf_momentum import momentum_etf_backtest
 
         expected = make_series(self.fixture["qfq_bars"])
         with patch.object(momentum_etf_backtest, "load_etf_series", return_value=expected) as loader:
@@ -549,7 +549,7 @@ class MarketDataContractTests(unittest.TestCase):
 
     def test_backtest_loader_truncates_manifest_to_as_of(self):
         from unittest.mock import patch
-        from tools import momentum_etf_backtest
+        from modules.etf_momentum import momentum_etf_backtest
 
         expected = make_series(self.fixture["qfq_bars"])
         with patch.object(momentum_etf_backtest, "load_etf_series", return_value=expected):
@@ -566,7 +566,7 @@ class MarketDataContractTests(unittest.TestCase):
 
     def test_backtest_fails_closed_when_any_pool_member_fails(self):
         from unittest.mock import patch
-        from tools import momentum_etf_backtest
+        from modules.etf_momentum import momentum_etf_backtest
 
         def fetch(code, **_kwargs):
             if code == "513100":
@@ -581,7 +581,7 @@ class MarketDataContractTests(unittest.TestCase):
 
     def test_rolling_backtest_fails_closed_when_any_pool_member_fails(self):
         from unittest.mock import patch
-        from tools import momentum_etf_backtest
+        from modules.etf_momentum import momentum_etf_backtest
 
         with patch.object(
             momentum_etf_backtest,
@@ -594,7 +594,7 @@ class MarketDataContractTests(unittest.TestCase):
     def test_rolling_window_run_failure_is_not_swallowed_after_preload(self):
         from datetime import datetime, timedelta
         from unittest.mock import patch
-        from tools import momentum_etf_backtest
+        from modules.etf_momentum import momentum_etf_backtest
 
         start = datetime(2020, 1, 2)
         bars = []

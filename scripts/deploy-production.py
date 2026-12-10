@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Pull a reviewed commit on the server and atomically deploy it.
+
+Run as root on the production server. Existing environment files, runtime data,
+strategy documents and timer schedules are preserved. No signal job is invoked.
+"""
+import argparse
+from datetime import datetime
+import fcntl
+import hashlib
+import json
+import os
+import pwd
+import sys
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from zoneinfo import ZoneInfo
+
+APP = Path('/opt/ai-invest-intraday')
+REPO = Path('/opt/ai-invest-repository')
+RUNTIME = Path('/var/lib/ai-invest-intraday')
+REMOTE = 'https://github.com/shimengqiang2018-png/ai-invest.git'
+SERVICES = ('ai-invest-web.service', 'ai-invest-intraday.service', 'ai-invest-live-quotes.service')
+TIMERS = ('ai-invest-analysis.timer', 'ai-invest-review.timer', 'ai-invest-intraday-replan.timer',
+          'ai-invest-live-tail-prepare.timer', 'ai-invest-live-tail-snapshot.timer',
+          'ai-invest-live-tail-signal.timer', 'ai-invest-overnight-five.timer',
+          'ai-invest-overnight-update.timer', 'ai-invest-recent-one.timer',
+          'ai-invest-production-guard.timer')
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, text=True, **kwargs)
+
+
+def unit_state(unit):
+    return run('systemctl', 'show', '--property=ActiveState', '--value', unit, capture_output=True).stdout.strip()
+
+
+def active(unit):
+    return unit_state(unit) == 'active'
+
+
+def require_idle_jobs():
+    for name in ('analysis', 'review', 'intraday-replan', 'live-tail-prepare',
+                 'live-tail-snapshot', 'live-tail-signal', 'overnight-five',
+                 'overnight-update', 'recent-one', 'production-guard'):
+        unit = 'ai-invest-' + name + '.service'
+        state = unit_state(unit)
+        if state not in ('inactive', 'failed'):
+            raise RuntimeError('A scheduled business job is not idle: ' + unit + ' (' + state + ')')
+
+
+SNAPSHOT_CODE = """
+import hashlib,json,sqlite3,sys
+runtime=sys.argv[1]
+def snapshot():
+    db = sqlite3.connect(f'file:{runtime}/trading.sqlite3?mode=ro', uri=True)
+    try:
+        result = {}
+        for table in ('account_snapshots', 'trade_fills', 'plans'):
+            rows = db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall()
+            result[table] = hashlib.sha256(repr(rows).encode()).hexdigest()
+        rows = db.execute("SELECT document_key,payload_json FROM documents WHERE document_key='strategy/active.json'").fetchall()
+        result['active_strategy'] = hashlib.sha256(repr(rows).encode()).hexdigest()
+        return result
+    finally:
+        db.close()
+
+print(json.dumps(snapshot()))
+"""
+
+def business_snapshot():
+    """Hash protected records without creating root-owned SQLite WAL files."""
+    command = [sys.executable, "-c", SNAPSHOT_CODE, str(RUNTIME)]
+    if os.geteuid() == 0:
+        command = ["runuser", "-u", "ai-invest-monitor", "--", *command]
+    return json.loads(run(*command, capture_output=True).stdout)
+
+
+def backup_database(destination):
+    """Create a consistent private backup as the owner of SQLite sidecars."""
+    with tempfile.TemporaryDirectory(prefix="ai-invest-backup-", dir="/var/tmp") as directory:
+        owner = pwd.getpwnam("ai-invest-monitor")
+        os.chown(directory, owner.pw_uid, owner.pw_gid)
+        temporary = Path(directory) / "trading.sqlite3"
+        code = 'import sqlite3,sys; source=sqlite3.connect("file:%s/trading.sqlite3?mode=ro"%sys.argv[1],uri=True); target=sqlite3.connect(sys.argv[2]); source.backup(target); assert target.execute("PRAGMA quick_check").fetchone()[0]=="ok"; target.close(); source.close()'
+        run("runuser", "-u", "ai-invest-monitor", "--", sys.executable, "-c", code, str(RUNTIME), str(temporary))
+        shutil.move(temporary, destination)
+        os.chmod(destination, 0o600)
+
+
+def health():
+    for attempt in range(15):
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8766/healthz', timeout=3) as response:
+                assert json.load(response).get('ok') is True
+            return
+        except (OSError, ValueError, AssertionError):
+            if attempt == 14:
+                raise
+            time.sleep(1)
+
+
+def link_release(target):
+    next_link = APP / 'current.module-next'
+    if next_link.is_symlink():
+        next_link.unlink()
+    next_link.symlink_to(target)
+    os.replace(next_link, APP / 'current')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--commit', required=True)
+    args = parser.parse_args()
+    if os.geteuid() != 0 or not re.fullmatch(r'[0-9a-f]{40}', args.commit):
+        parser.error('root and a full 40-character commit hash are required')
+    os.umask(0o077)
+    lock = open('/run/ai-invest-deploy.lock', 'a')
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    now = datetime.now(ZoneInfo('Asia/Shanghai'))
+    if now.weekday() < 5 and '08:30' <= now.strftime('%H:%M') < '16:10':
+        raise RuntimeError('Deploy outside business hours')
+    if not (APP / 'current').is_symlink():
+        raise RuntimeError('Expected an existing production release')
+    if not REPO.exists():
+        run('git', 'clone', '--depth=1', '--no-checkout', REMOTE, str(REPO))
+    if run('git', '-C', str(REPO), 'remote', 'get-url', 'origin', capture_output=True).stdout.strip() != REMOTE:
+        raise RuntimeError('Unexpected production Git remote')
+    run('git', '-C', str(REPO), 'fetch', 'origin', 'main')
+    run('git', '-C', str(REPO), 'merge-base', '--is-ancestor', args.commit, 'origin/main')
+    release = APP / 'releases' / ('modules-' + args.commit[:12] + '-' + now.strftime('%H%M%S'))
+    if release.exists():
+        raise RuntimeError('Release already exists; inspect it before retrying')
+    release.mkdir(parents=True)
+    with tempfile.TemporaryFile() as archive:
+        subprocess.run(['git', '-C', str(REPO), 'archive', args.commit], stdout=archive, check=True)
+        archive.seek(0)
+        with tarfile.open(fileobj=archive) as tar:
+            # Git archive contains only reviewed repository paths.
+            tar.extractall(release, filter='data')
+    run('chown', '-R', 'root:ai-invest-monitor', str(release))
+    run('chmod', '-R', 'g+rX,o-rwx', str(release))
+    # Tests are run before touching the current link or stopping any service.
+    log_dir = Path('/var/backups/ai-invest') / release.name
+    log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(log_dir, 0o700)
+    pretest = business_snapshot()
+    with (log_dir / 'tests.log').open('w') as output:
+        # A separate systemd mount namespace prevents tests from opening runtime
+        # databases, market archives, or credentials even as the service user.
+        subprocess.run(['systemd-run', '--quiet', '--wait', '--pipe',
+                        '--unit=ai-invest-release-tests-' + args.commit[:12],
+                        '--property=User=ai-invest-monitor',
+                        '--property=WorkingDirectory=' + str(release),
+                        '--property=PrivateTmp=yes', '--property=ProtectSystem=strict',
+                        '--property=InaccessiblePaths=-/var/lib/ai-invest-intraday -/var/lib/ai-invest-market-history -/etc/ai-invest-web.env -/etc/ai-invest-analysis.env -/etc/ai-invest-intraday.env',
+                        '--setenv=AI_INVEST_RUN_MYSQL_TESTS=0',
+                        '--setenv=AI_INVEST_LOG_ROOT=/tmp/ai-invest-test-logs',
+                        '--setenv=AI_INVEST_MOMENTUM_LOG_ROOT=/tmp/ai-invest-test-momentum-logs',
+                        '--setenv=PYTHONPATH=/opt/ai-invest-live-tail-deps:' + str(release),
+                        '/usr/bin/python3.11', '-m', 'unittest', 'discover', '-s', 'tests'],
+                       stdout=output, stderr=subprocess.STDOUT, check=True)
+    if business_snapshot() != pretest:
+        raise RuntimeError('Protected business records changed during preflight tests')
+    require_idle_jobs()
+    previous = (APP / 'current').resolve(strict=True)
+    enabled_before = {u: active(u) for u in (*TIMERS, *SERVICES)}
+    # Replace paths in installed units rather than discarding server hardening,
+    # runtime arguments, environment files, memory limits, or configured timing.
+    replacements = json.loads((release / 'modules/path-migrations.json').read_text())
+    unit_changes = {}
+    units_root = Path('/etc/systemd/system')
+    unit_paths = set(units_root.glob('ai-invest-*.service'))
+    unit_paths.update(units_root.glob('ai-invest-*.timer'))
+    unit_paths.update(units_root.glob('ai-invest-*.service.d/*.conf'))
+    for unit in sorted(unit_paths):
+        original = unit.read_text()
+        updated = original
+        for old, new in sorted(replacements.items(), key=lambda item: -len(item[0])):
+            updated = updated.replace('/current/' + old, '/current/' + new)
+        for old, new in replacements.items():
+            if old.startswith('tools/'):
+                updated = updated.replace('-m ' + old.removesuffix('.py').replace('/', '.'), '-m ' + new.removesuffix('.py').replace('/', '.'))
+        for relative in re.findall(r'/opt/ai-invest-intraday/current/([^\s\"\']+)', updated):
+            if not (release / relative).exists():
+                raise RuntimeError('Installed unit references missing release path: ' + relative)
+        if updated != original:
+            unit_changes[str(unit)] = (original, updated)
+            (log_dir / (unit.parent.name + '-' + unit.name)).write_text(original)
+    (log_dir / 'previous-release.txt').write_text(str(previous) + '\n')
+    (log_dir / 'active-units.json').write_text(json.dumps(enabled_before, indent=2))
+    file_changes = {}
+    for destination, source_path in ((Path('/usr/local/bin/ai-invest-t'), release / 'scripts/intraday-t-server.sh'),
+                                     (Path('/opt/ai-invest-ops/current/production_log_guard.py'), release / 'tools/production_log_guard.py')):
+        if destination.is_symlink():
+            raise RuntimeError("Refusing to overwrite a symlinked entry point: " + str(destination))
+        if destination.is_file():
+            file_changes[str(destination)] = (destination.read_bytes(), source_path.read_bytes())
+            (log_dir / ('previous-' + destination.name)).write_bytes(destination.read_bytes())
+    stopped = False
+    try:
+        stopped = True
+        run('systemctl', 'stop', *[u for u in TIMERS if enabled_before[u]])
+        require_idle_jobs()
+        run('systemctl', 'stop', *[u for u in SERVICES if enabled_before[u]])
+        before = business_snapshot()
+        backup_database(log_dir / 'trading.sqlite3')
+        (log_dir / 'before.json').write_text(json.dumps(before, indent=2))
+        for path, (_, content) in file_changes.items():
+            Path(path).write_bytes(content)
+        for path, (_, content) in unit_changes.items():
+            Path(path).write_text(content)
+        run('systemctl', 'daemon-reload')
+        link_release(release)
+        if business_snapshot() != before:
+            raise RuntimeError('Protected business records changed during code switch')
+        run('systemctl', 'start', *[u for u in SERVICES if enabled_before[u]])
+        health()
+        for unit in SERVICES:
+            if enabled_before[unit] and not active(unit):
+                raise RuntimeError('Service did not start: ' + unit)
+        after = business_snapshot()
+        if after != before:
+            raise RuntimeError('Business data changed unexpectedly during deployment')
+        run('systemctl', 'start', *[u for u in TIMERS if enabled_before[u]])
+        result = {'commit': args.commit, 'release': str(release), 'previous': str(previous),
+                  'business_unchanged': True, 'unit_paths_updated': list(unit_changes),
+                  'health': 'ok', 'services': {u: active(u) for u in SERVICES}}
+        (log_dir / 'deployment.json').write_text(json.dumps(result, indent=2))
+        print(json.dumps(result))
+    except BaseException as failure:
+        try:
+            (log_dir / 'failure.json').write_text(json.dumps({'error': str(failure), 'previous': str(previous), 'release': str(release), 'database_restored': False}, indent=2))
+        except OSError:
+            pass
+        if stopped:
+            recovery_errors = []
+            actions = [lambda: run('systemctl', 'stop', *SERVICES),
+                       lambda: link_release(previous)]
+            for path, (content, _) in unit_changes.items():
+                actions.append(lambda path=path, content=content: Path(path).write_text(content))
+            for path, (content, _) in file_changes.items():
+                actions.append(lambda path=path, content=content: Path(path).write_bytes(content))
+            actions.append(lambda: run('systemctl', 'daemon-reload'))
+            for unit in (*SERVICES, *TIMERS):
+                if enabled_before[unit]:
+                    actions.append(lambda unit=unit: run('systemctl', 'start', unit))
+            for action in actions:
+                try:
+                    action()
+                except Exception as error:
+                    recovery_errors.append(str(error))
+            try:
+                (log_dir / 'recovery.json').write_text(json.dumps({'errors': recovery_errors}, indent=2))
+            except OSError:
+                pass
+        raise
+
+
+if __name__ == '__main__':
+    main()

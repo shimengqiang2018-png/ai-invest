@@ -87,10 +87,10 @@ C若只有一只正动量资产，该只可以获得最高80%权重，这个规�
 
 ## 交付与后续证据
 
-- [研究脚本](/Users/shimengqiang/IdeaProjects/public/ai-invest/tools/etf_weekly_portfolio_research.py)使用Decimal记账，输出全部订单、现金、份额、周线信号、取消记录、日终净值与时序诊断。
+- [研究脚本](/Users/shimengqiang/IdeaProjects/public/ai-invest/modules/etf_workspace/research/etf_weekly_portfolio_research.py)使用Decimal记账，输出全部订单、现金、份额、周线信号、取消记录、日终净值与时序诊断。
 - [初始登记](/Users/shimengqiang/IdeaProjects/public/ai-invest/data/etf-stability-20261113/weekly-portfolio-preregister.json)和两份执行修订保留规则与时间顺序。
 - [完整主结果](/Users/shimengqiang/IdeaProjects/public/ai-invest/data/etf-stability-20261113/weekly-portfolio-results.json)保留12格、所有年度和分段、数据与代码哈希。
 
-复现运行`python3 tools/etf_weekly_portfolio_research.py`。输入哈希必须与登记一致，代码会拒绝未登记的数据替换。已执行现金预算、库存、终日清仓、单日交易方向、碰撞取消及短序列诊断自检，语法编译通过。`weekly_portfolio_self_check.py`重建12格全部订单与日终账本，完成86789项断言，并检查改变同日其他ETF开盘不会改变卖出数量、改变其他ETF买入开盘不会重分配预算。报告抽样工具仅误提取时刻中的数字，未识别主要表格，表内指标另与JSON逐项核对。独立代理另外核验资金与周线因果，结论需结合其审计文件。
+复现运行`python3 modules/etf_workspace/research/etf_weekly_portfolio_research.py`。输入哈希必须与登记一致，代码会拒绝未登记的数据替换。已执行现金预算、库存、终日清仓、单日交易方向、碰撞取消及短序列诊断自检，语法编译通过。`weekly_portfolio_self_check.py`重建12格全部订单与日终账本，完成86789项断言，并检查改变同日其他ETF开盘不会改变卖出数量、改变其他ETF买入开盘不会重分配预算。报告抽样工具仅误提取时刻中的数字，未识别主要表格，表内指标另与JSON逐项核对。独立代理另外核验资金与周线因果，结论需结合其审计文件。
 
 这组结果增加了账户级研究候选，现有日内T候选仍需分别验证。当前标的集合具有后见选择影响，未覆盖完整2022年熊市或更长危机区间。未来需使用冻结规则取得真正前向行情及成交，并核对基金企业行动和盘口可执行性，才能继续评价稳定收益目标。

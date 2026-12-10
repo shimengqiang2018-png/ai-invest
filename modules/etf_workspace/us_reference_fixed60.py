@@ -1,0 +1,399 @@
+"""Causal overseas-reference momentum adapter for confirmed manual ETF execution.
+
+The risk target is 60%; eligible government bonds use the remainder up to 95%.
+This module never places orders and never treats an alert as a confirmed fill.
+"""
+
+# Allow the documented direct-script CLI as well as python -m.
+if __package__ in (None, ""):
+    import sys as _sys
+    from pathlib import Path as _Path
+    _module_repository = _Path(__file__).resolve().parents[2]
+    _sys.path[:0] = [str(_module_repository), str(_module_repository / "tools")]
+
+from copy import deepcopy
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from zoneinfo import ZoneInfo
+import csv
+import gzip
+import io
+import json
+import math
+import statistics
+from urllib.parse import quote, urlencode
+
+from modules.etf_workspace import daily_plan_data as data
+from modules.etf_workspace import intraday_t_monitor as monitor
+
+VERSION = 'portfolio-us-reference-fixed60-v1'
+NAME = '海外参考动量＋固定60%仓位'
+CODES = ('159915', '159941', '513030', '513520', '159985', '518880', '513100', '513500')
+SYMBOLS = tuple(('sz' if a.startswith('1') else 'sh') + a for a in (*CODES, '511010'))
+NAMES = dict(zip(SYMBOLS, ('创业板ETF', '纳指ETF', '德国ETF', '日经ETF', '豆粕ETF', '黄金ETF', '纳指ETF', '标普500ETF', '国债ETF')))
+REFERENCES = {'sz159941': 'QQQ', 'sh513100': 'QQQ', 'sh513500': 'SPY'}
+SEED = Path(__file__).resolve().parent / 'config/us60-history-seed.json.gz'
+REFERENCE_SEED = SEED.with_name('us60-reference-seed.json.gz')
+
+
+def llt(values):
+    a = 2 / 81
+    result = list(values)
+    for i in range(2, len(values)):
+        result[i] = ((a-a*a/4)*values[i] + a*a/2*values[i-1]
+                     - (a-3*a*a/4)*values[i-2] + 2*(1-a)*result[i-1]
+                     - (1-a)**2*result[i-2])
+    return result
+
+
+def score(values):
+    if len(values) < 26 or any(not math.isfinite(v) or v <= 0 for v in values):
+        raise ValueError('动量历史不足或价格无效')
+    y = [math.log(v) for v in values[-26:]]
+    w = [1+i/25 for i in range(26)]
+    # numpy.polyfit(w=...) minimizes squared weighted residuals.
+    total = sum(v*v for v in w)
+    mx = sum(i*w[i]**2 for i in range(26))/total
+    my = sum(y[i]*w[i]**2 for i in range(26))/total
+    slope = sum(w[i]**2*(i-mx)*(y[i]-my) for i in range(26))/sum(w[i]**2*(i-mx)**2 for i in range(26))
+    intercept = my-slope*mx
+    mean = statistics.mean(y)
+    denom = sum(w[i]*(y[i]-mean)**2 for i in range(26))
+    r2 = 1-sum(w[i]*(y[i]-slope*i-intercept)**2 for i in range(26))/denom if denom else 0
+    return math.expm1(slope*250)*r2
+
+
+def weak(values):
+    trend = llt(values)
+    return len(values) >= 22 and values[-1] < trend[-1] and trend[-1]/trend[-21]-1 < -.03
+
+
+def factor_table(symbol):
+    url = f'https://finance.sina.com.cn/realstock/company/{symbol}/hfq.js'
+    body = data.read_url(url)
+    parsed, _ = json.JSONDecoder().raw_decode(body[body.index('{'):])
+    rows = sorted(parsed['data'], key=lambda r: r['d'])
+    if not rows or any(float(r['s']) <= 0 or float(r['u']) < 0 for r in rows):
+        raise ValueError('基金分红/折算因子无效 '+symbol)
+    return rows, url
+
+
+def domestic(symbol, cutoff, seed):
+    latest = data.daily_verified(symbol, cutoff)
+    if symbol not in SYMBOLS:
+        return latest
+    history = deepcopy(seed['symbols'][symbol[2:]])
+    raw, signals = history['raw'], history['signals']
+    for row in raw.values():row['volume'] = float(row.get('volume',0))*100  # research raw lots -> shares
+    factors, url = factor_table(symbol)
+    def event(day):
+        eligible = [r for r in factors if r['d'] <= day]
+        if not eligible:
+            raise ValueError('缺少历史折算因子 '+symbol)
+        r = eligible[-1]
+        return float(r['s']), float(r['s'])*float(r['u'])
+    anchor = seed['cutoff']
+    old = history['event']
+    split, cash = event(anchor)
+    if abs(split/float(old['split'])-1) > 1e-7 or abs(cash-float(old['cash_per_original_share'])) > 1e-7:
+        raise ValueError('历史分红/折算被修订，需复核历史种子 '+symbol)
+    previous = anchor
+    changed = []
+    for row in latest['bars']:
+        day = row['date']
+        if day <= anchor:
+            if day in raw and abs(row['close']/float(raw[day]['close'])-1) > .002:
+                raise ValueError('历史原始价格被修订 '+symbol)
+            continue
+        if row['volume'] <= 0:
+            raise ValueError('增量日线无成交，暂停自动选取 '+symbol)
+        if data.previous_session(date.fromisoformat(day)).isoformat() != previous:
+            raise ValueError('增量日线不连续 '+symbol)
+        s, c = event(day)
+        ratio, dividend = s/split, (c-cash)/split
+        if dividend < -1e-8:
+            raise ValueError('累计分红倒退 '+symbol)
+        if abs(ratio-1) > 1e-8 or dividend > 1e-8:
+            changed.append(day)
+        scale = float(signals[previous]['close'])/float(raw[previous]['close'])
+        signals[day] = {**row, **{k: scale*(row[k]*ratio+dividend) for k in ('open','high','low','close')}}
+        raw[day] = row
+        previous, split, cash = day, s, c
+    if previous != cutoff:
+        raise ValueError('历史更新未到截止日 '+symbol)
+    latest.update(signal_bars=[{'date':d, **r} for d,r in sorted(signals.items()) if d <= cutoff],
+                  raw_history=raw, corporate_action_dates=changed, factor_source=url)
+    return latest
+
+
+def foreign_from_seed(symbol, target, now):
+    """Continue Yahoo levels with raw prices only across verified action-free days.
+
+    This is deliberately not Sina's additive forward adjustment. A new dividend
+    or split requires a refreshed Yahoo archive before recommendations resume.
+    """
+    with gzip.open(REFERENCE_SEED,'rt') as f:archive = json.load(f)[symbol]
+    opening = min(now,datetime.combine(target,time(9),monitor.CN))
+    def usable(day):
+        d = date.fromisoformat(day)
+        return d < target and datetime.combine(d,time(16,15),ZoneInfo('America/New_York')) < opening
+    rows = [r for r in archive['bars'] if usable(r['date'])]
+    if len(rows) < 500:
+        raise ValueError('海外参考历史种子不足')
+    anchor = rows[-1]['date']
+    url = f'https://stock.finance.sina.com.cn/usstock/api/jsonp.php/var%20_data=/US_MinKService.getDailyK?symbol={symbol}'
+    body = data.read_url(url)
+    raw, _ = json.JSONDecoder().raw_decode(body[body.index('([')+1:])
+    raw = {r['d']:float(r['c']) for r in raw if usable(r['d'])}
+    if anchor not in raw or max(raw) < anchor or (target-date.fromisoformat(max(raw))).days > 7:
+        raise ValueError('海外续接日线缺失或过期 '+symbol)
+    overlap = rows[-21:]
+    if any(r['date'] not in raw or abs(raw[r['date']]/r['raw_close']-1) > .002 for r in overlap):
+        raise ValueError('海外原始价与Yahoo历史不一致 '+symbol)
+    factor_url = f'https://finance.sina.com.cn/us_stock/company/reinstatement/{symbol}_qfq.js'
+    text = data.read_url(factor_url)
+    factors, _ = json.JSONDecoder().raw_decode(text[text.index('{'):])
+    factors = sorted(factors['data'],key=lambda r:r['d'])
+    def event(day):
+        eligible = [r for r in factors if r['d'] <= day]
+        if not eligible:raise ValueError('海外公司行动因子缺失')
+        r = eligible[-1]
+        f,c = float(r['f']),float(r['c'])
+        if not math.isfinite(f) or f <= 0 or not math.isfinite(c):raise ValueError('海外公司行动因子无效')
+        return f,c
+    original = event(anchor)
+    scale = rows[-1]['close']/raw[anchor]
+    for day,value in sorted(raw.items()):
+        if day <= anchor:continue
+        if event(day) != original:
+            raise ValueError('海外分红或拆股已发生，须刷新Yahoo复权历史 '+symbol)
+        if not math.isfinite(value) or value <= 0:raise ValueError('海外原始价无效')
+        rows.append({'date':day,'close':value*scale,'raw_close':value})
+    return {'bars':rows,'source':url,'archive_source':archive['source'],
+            'factor_source':factor_url,'provider':'yahoo_archive_sina_action_free_continuation',
+            'archive_cutoff':anchor,'cross_check_overlap':len(overlap),'independent_price_check':'last_21_archive_raw_closes_only'}
+
+
+def foreign(symbol, target, now):
+    errors = []
+    for host in ('query1','query2'):
+        url = f'https://{host}.finance.yahoo.com/v8/finance/chart/{quote(symbol,safe="")}?'+urlencode({
+            'period1':int(datetime(2012,1,1,tzinfo=timezone.utc).timestamp()),
+            'period2':int(now.timestamp()),'interval':'1d','events':'div,splits'})
+        try:
+            response = data.read_json(url)['chart']['result'][0]
+            if response['meta']['exchangeTimezoneName'] != 'America/New_York':
+                raise ValueError('海外市场时区不符')
+            closes = response['indicators']['adjclose'][0]['adjclose']
+            rows = []
+            for stamp, close in zip(response['timestamp'], closes):
+                day = datetime.fromtimestamp(stamp, ZoneInfo('America/New_York')).date()
+                available = datetime.combine(day,time(16,15),ZoneInfo('America/New_York'))
+                if day < target and available < min(now,datetime.combine(target,time(9),monitor.CN)) and close is not None:
+                    rows.append({'date':str(day),'close':float(close)})
+            if len(rows) < 500 or (target-date.fromisoformat(rows[-1]['date'])).days > 7:
+                raise ValueError('海外参考历史不足或过期')
+            return {'bars':rows,'source':url,'independent_price_check':False}
+        except Exception as exc:
+            errors.append(type(exc).__name__)
+    try:
+        return foreign_from_seed(symbol,target,now)
+    except Exception as exc:
+        raise ValueError('海外参考数据不可用 '+symbol+' '+str(exc)[:150]) from None
+
+
+def macro(target, now):
+    series = {}
+    for code in ('VIX','VIX3M'):
+        url = f'https://cdn.cboe.com/api/global/us_indices/daily_prices/{code}_History.csv'
+        rows = {}
+        for r in csv.DictReader(io.StringIO(data.read_url(url))):
+            day = datetime.strptime(r['DATE'],'%m/%d/%Y').date()
+            available = datetime.combine(day,time(16,15),ZoneInfo('America/New_York'))
+            if day < target and available < now:
+                rows[str(day)] = float(r['CLOSE'])
+        series[code] = rows
+    common = sorted(set(series['VIX']) & set(series['VIX3M']))
+    if not common or (target-date.fromisoformat(common[-1])).days > 7:
+        raise ValueError('VIX期限结构缺失或过期')
+    day = common[-1]
+    values = {k:r[day] for k,r in series.items()}
+    if any(not math.isfinite(v) or v <= 0 for v in values.values()):
+        raise ValueError('VIX期限结构无效')
+    return {'date':day, **values, 'term':values['VIX'] <= values['VIX3M'], 'source':'CBOE'}
+
+
+def collect(account, target, now):
+    cutoff = str(data.previous_session(target))
+    with gzip.open(SEED,'rt') as f:
+        seed = json.load(f)
+    if cutoff < seed['cutoff']:
+        raise ValueError('正式策略不接受历史日期回填')
+    symbols = set(SYMBOLS) | {r['symbol'] for r in account['holdings'] if r['quantity']}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        jobs = {s:pool.submit(domestic,s,cutoff,seed) for s in symbols}
+        refs = {s:pool.submit(foreign,s,target,now) for s in ('QQQ','SPY')}
+        gate = pool.submit(macro,target,now)
+        return {'cutoff':cutoff,'retrieved_at':now.isoformat(),
+                'daily':{s:f.result() for s,f in jobs.items()},
+                'references':{s:f.result() for s,f in refs.items()},'macro':gate.result(),
+                'errors':{},'news':{},'overnight':{}}
+
+
+def decision(inputs, account, target, state=None):
+    state = deepcopy(state or {})
+    cutoff = inputs['cutoff']
+    if cutoff != str(data.previous_session(target)):
+        raise ValueError('策略数据未截止到上一交易日')
+    for s in SYMBOLS:
+        rows = inputs['daily'][s]['signal_bars']
+        days = [r['date'] for r in rows]
+        if not days or days != sorted(set(days)) or days[-1] != cutoff:
+            raise ValueError('策略日线重复、过期或包含未来数据 '+s)
+    if inputs['macro'].get('date','') >= str(target):
+        raise ValueError('VIX数据晚于可用截止日期')
+    for ref in ('QQQ','SPY'):
+        if inputs['references'][ref]['bars'][-1]['date'] >= str(target):
+            raise ValueError('海外参考包含当日尚未收盘数据')
+    if state.get('cutoff','') > cutoff:
+        raise ValueError('追踪止损状态晚于输入日期')
+    held = {r['symbol'] for r in account['holdings'] if r['quantity']}
+    peak = {s:v for s,v in state.get('peak',{}).items() if s in held}
+    cooldown = state.get('cooldown',{})
+    stopped = []
+    for s in held & set(SYMBOLS[:-1]):
+        rows = inputs['daily'][s]['signal_bars']
+        high = max(float(r['high']) for r in rows if r['date'] >= state.get('cutoff',cutoff))
+        peak[s] = max(peak.get(s,high),high)
+        if float(rows[-1]['close']) <= peak[s]*.95:
+            end = target
+            for _ in range(5):
+                end += timedelta(days=1)
+                while not data.trading_day(end):end += timedelta(days=1)
+            cooldown[s] = str(end)
+            stopped.append(s)
+    liquidity = {}
+    for s in ('sz159941','sh513100'):
+        rows = sorted(inputs['daily'][s]['raw_history'].items())[-21:]
+        if len(rows) != 21:
+            raise ValueError('同类产品流动性历史不足')
+        liquidity[s] = statistics.mean(float(r['close'])*float(r['volume']) for _,r in rows)
+    representative = max(liquidity,key=lambda s:(liquidity[s],s))
+    scores = {}
+    for s in SYMBOLS[:-1]:
+        values = [float(r['close']) for r in inputs['daily'][s]['signal_bars']]
+        if len(values) < 26 or s in stopped or str(target) < cooldown.get(s,'') or weak(values):
+            continue
+        if s in ('sz159941','sh513100') and s != representative:
+            continue
+        if s not in ('sz159985','sh518880') and not inputs['macro']['term']:
+            continue
+        if s in REFERENCES:
+            values = [r['close'] for r in inputs['references'][REFERENCES[s]]['bars']]
+            if weak(values):continue
+        value = score(values)
+        if 0 < value < 5:scores[s] = value
+    selected = max(scores,key=lambda s:(scores[s],s[2:])) if scores else None
+    bond = [float(r['close']) for r in inputs['daily']['sh511010']['signal_bars']]
+    returns = [b/a-1 for a,b in zip(bond[-21:],bond[-20:])]
+    eligible = len(bond) >= 61 and bond[-1]/bond[-61]-1 > 0 and statistics.stdev(returns)*math.sqrt(252) <= .03
+    weights = {s:'0' for s in SYMBOLS}
+    if selected:weights[selected] = '.60'
+    if eligible:weights['sh511010'] = '.35' if selected else '.95'
+    return {'weights':weights,'selected':selected,'scores':scores,'bond_eligible':eligible,
+            'representative':representative,'liquidity_proxy':liquidity,'stopped':stopped,
+            'state':{'cutoff':cutoff,'peak':peak,'cooldown':cooldown},
+            'previous_state':state,
+            'changed':weights != state.get('weights') or bool(stopped),
+            'macro':inputs['macro']}
+
+
+def validate_config(cfg):
+    try:
+        from modules.etf_workspace import portfolio_signal_policy as core
+    except ModuleNotFoundError:
+        import modules.etf_workspace.portfolio_signal_policy as core
+    if cfg.get('portfolio_policy') != VERSION or cfg.get('rule_version') != VERSION:
+        raise ValueError('海外参考动量策略版本无效')
+    a = cfg['allocation']
+    weight = core.number(a['target_weight'])
+    if weight not in (Decimal(0),Decimal('.60'),Decimal('.35'),Decimal('.95')):
+        raise ValueError('海外参考动量权重无效')
+    if weight > 0 and cfg['symbol'] not in SYMBOLS:
+        raise ValueError('新买入标的不在研究池')
+    if cfg['symbol'] == 'sh511010' and weight not in (Decimal(0),Decimal('.35'),Decimal('.95')):
+        raise ValueError('国债目标无效')
+    if cfg['symbol'] != 'sh511010' and weight not in (Decimal(0),Decimal('.60')):
+        raise ValueError('风险仓目标无效')
+    # Reuse the common ledger/budget invariants without the legacy universe/weight constraints.
+    legacy = deepcopy(cfg)
+    legacy.update(portfolio_policy=core.VERSION,rule_version=core.VERSION,symbol=core.SYMBOLS[0])
+    legacy['allocation']['target_weight'] = '.2'
+    core.validate_config(legacy)
+    if cfg.get('strategy_name') != NAME:
+        raise ValueError('正式策略名称不一致')
+    return cfg
+
+
+def build_records(account, inputs, template, target, analysis_id, selected, buy_floor=None):
+    try:
+        from modules.etf_workspace import portfolio_signal_policy as core
+    except ModuleNotFoundError:
+        import modules.etf_workspace.portfolio_signal_policy as core
+    holdings = core.holdings_of(account)
+    symbols = set(selected['weights']) | {s for s,r in holdings.items() if r['quantity']}
+    prices = {s:core.number(inputs['daily'][s]['bars'][-1]['close'],positive=True) for s in symbols}
+    risk = core.nav_and_floor(account,prices)
+    nav, cash = core.number(risk['nav']), core.number(account['cash'])
+    floor = max(core.number(risk['floor']),core.number(buy_floor or 0))
+    targets = {s:core.floor_lot(nav*core.number(selected['weights'].get(s,0))/prices[s]) for s in symbols}
+    prior = selected.get('previous_state',{})
+    pending = not selected['changed'] and prior.get('rebalance_pending')
+    if pending:
+        targets = {s:prior.get('target_quantities',{}).get(s,0) for s in symbols}
+    elif not selected['changed']:
+        targets = {s:holdings.get(s,{}).get('quantity',0) if core.number(selected['weights'].get(s,0)) else 0 for s in symbols}
+    required_sales = {s:q for s,q in targets.items() if holdings.get(s,{}).get('quantity',0) > q}
+    selected['state'].update(weights=selected['weights'],target_quantities=targets,
+                             rebalance_pending=any(holdings.get(s,{}).get('quantity',0) != q for s,q in targets.items()))
+    # Freeze independent budgets from confirmed cash only; never credit an unconfirmed sale.
+    deficits = {s:max(Decimal(0),prices[s]*(targets[s]-holdings.get(s,{}).get('quantity',0))) for s in symbols}
+    total = sum(deficits.values(),Decimal(0))
+    scale = min(Decimal(1),cash/total) if total else Decimal(0)
+    records = []
+    for s in sorted(symbols):
+        quantity = holdings.get(s,{}).get('quantity',0)
+        target_q = targets[s]
+        budget = (deficits[s]*scale).quantize(Decimal('.01'),rounding='ROUND_FLOOR') if target_q > quantity else Decimal(0)
+        planned = quantity-target_q if quantity > target_q else core.floor_lot(budget/prices[s])
+        action = 'sell' if quantity > target_q else 'buy' if planned else 'hold'
+        if action == 'hold':budget = Decimal(0)
+        reasons = []
+        if action == 'buy' and nav <= floor:
+            reasons.append('账户权益达到已设置的买入底线')
+        a = dict(phase=action,action=action,planned_quantity=planned,target_quantity=target_q,
+                 cash_budget=str(budget),reference_close=str(prices[s]),price_cutoff=inputs['cutoff'],
+                 account_revision=account['revision'],target_weight=selected['weights'].get(s,'0'),
+                 target_notional=str(nav*core.number(selected['weights'].get(s,0))),baseline_quantity=quantity,
+                 baseline_notional=str(prices[s]*quantity),blocked_reasons=reasons,portfolio_risk=risk,
+                 buy_floor=str(floor),sell_session=str(target),requires_sell_first=True,
+                 required_sales=required_sales)
+        # Start with the already scrubbed core template, rather than inheriting T entry rules.
+        cfg = {k:deepcopy(template[k]) for k in ('quote_max_age_seconds','poll_seconds','notification_cooldown_seconds') if k in template}
+        cfg.update(portfolio_policy=VERSION,rule_version=VERSION,strategy_name=NAME,
+                   plan_date=str(target),symbol=s,name=holdings.get(s,{}).get('name',NAMES.get(s,s)),
+                   base_quantity=quantity,planned_quantity=planned,trade_quantity=planned,max_trade_quantity=planned,
+                   weights={},reference_ids={},primary_reference='',entry_enabled=False,allocation=a,
+                   auto_generated=True,analysis_id=analysis_id,commission_rate=.00005,minimum_commission=.2,
+                   rebalance_reminder_once=True)
+        for k,v in (('quote_max_age_seconds',120),('poll_seconds',30),('notification_cooldown_seconds',900)):cfg.setdefault(k,v)
+        validate_config(cfg)
+        rationale = f'{NAME}；目标{core.number(a["target_weight"]):.0%}；先卖后买，买入仅使用已确认现金；真实成交需逐笔登记'
+        records.append({'config':cfg,'analysis':{'strategy_policy':VERSION,'rationale':rationale,
+            'technical':rationale,'fundamental':NAME,'news':'确定性量价规则，消息不修改权重',
+            'enabled':action != 'hold' and not reasons,'disabled_reasons':reasons,'allocation':deepcopy(a),
+            'daily_summary':{'cutoff':inputs['cutoff']},'risks':['海外参考价格仅一个独立来源；收益回撤比未达到2'],
+            'source_errors':{},'decision':selected}})
+    return records

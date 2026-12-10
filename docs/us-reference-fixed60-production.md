@@ -25,8 +25,8 @@
 
 ## 验证及回滚
 
-`python3 -m unittest tests.test_us_reference_fixed60 tests.test_portfolio_signal_policy tests.test_daily_trading tests.test_intraday_web -q`
+`python3 -m unittest modules.etf_workspace.tests.test_us_reference_fixed60 modules.etf_workspace.tests.test_portfolio_signal_policy modules.etf_workspace.tests.test_daily_trading modules.etf_workspace.tests.test_intraday_web -q`
 
 部署须从服务器当前版本复制新release，仅覆盖策略接入文件；保留线上其他工作台功能。SQLite使用在线备份接口，策略变更通过数据库文档层原子保存，同时保留原配置及修订。回滚时同时恢复旧策略文档和旧release；不得用数据库整体回滚抹除部署后新登记的真实成交。
 
-启用命令：`python3 tools/activate_us_reference.py --runtime /var/lib/ai-invest-intraday --config config/intraday_513310.json`。仅切换信号，不接入券商下单。未通过研究收益回撤比2门槛，不把上线视作通过该门槛。
+启用命令：`python3 modules/etf_workspace/activate_us_reference.py --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json`。仅切换信号，不接入券商下单。未通过研究收益回撤比2门槛，不把上线视作通过该门槛。

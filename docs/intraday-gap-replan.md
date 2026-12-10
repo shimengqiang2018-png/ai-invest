@@ -56,7 +56,7 @@
 
 ## 运维
 
-代码：`current/tools/intraday_replan.py`与`current/tools/plan_gap_guard.py`。
+代码：`current/modules/etf_workspace/intraday_replan.py`与`current/modules/etf_workspace/plan_gap_guard.py`。
 unit：`/etc/systemd/system/ai-invest-intraday-replan.service`与`.timer`。
 环境沿用`/etc/ai-invest-analysis.env`、`/etc/ai-invest-intraday.env`，业务账号运行，不输出密钥。
 日志：`journalctl -u ai-invest-intraday-replan.service`。

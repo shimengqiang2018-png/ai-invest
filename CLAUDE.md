@@ -7,7 +7,7 @@ GitHub: xbtlin/ai-invest
 
 > 本仓库含**两套独立子系统**，代码互不依赖，改一侧不影响另一侧：
 > 1. **价值投资研究** — `skills/`、`reports/`、`codex-skills/`、`codex-prompts/`（见下文）
-> 2. **动量轮动交易系统** — `momentum-dashboard/` + `tools/momentum_*.py` + `tools/etf_*.py` + `tests/`（见「动量交易系统」一节）
+> 2. **动量轮动交易系统** — `modules/etf_momentum/dashboard/` + `tools/momentum_*.py` + `tools/etf_*.py` + `tests/`（见「动量交易系统」一节）
 
 ## 报告目录结构
 
@@ -99,11 +99,11 @@ git pull --rebase origin main
 git push origin main
 ```
 
-## 动量交易系统（momentum-dashboard + tools）
+## 动量交易系统（modules/etf_momentum/dashboard + tools）
 
 本地 Web 仪表盘 + 策略脚本（信号扫描、策略监测、回测、审计、选品）。
 
-**完整说明已移出常驻上下文**：分层结构、常用命令、测试跑法、数据流与全部约定见 `.claude/rules/momentum.md`，在改 `momentum-dashboard/`、`tools/momentum_*.py`、`tools/etf_*.py`、`tools/strategy_*.py`、`tests/` 前先读它。
+**完整说明已移出常驻上下文**：分层结构、常用命令、测试跑法、数据流与全部约定见 `.claude/rules/momentum.md`，在改 `modules/etf_momentum/dashboard/`、`tools/momentum_*.py`、`tools/etf_*.py`、`tools/strategy_*.py`、`tests/` 前先读它。
 
 - **数据库 schema 变更属红线**：先改 `schema_mysql.sql`，改前必须向用户确认（代码不自动迁移，表结构与 `momentum_pools`/`grid_configs` 等初始数据需人工维护）。
 

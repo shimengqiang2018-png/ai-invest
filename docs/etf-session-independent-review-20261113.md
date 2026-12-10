@@ -10,7 +10,7 @@
 
 ## P1 已登记仓位退出受未来会话完整性影响
 
-初始审计版本的`tools/etf_session_opening_research.py`在`evaluate`中将`pending and bars`作为复牌退出条件，其中`bars`来自整天验证后的`accepted`。当后续交易日有无关的晚间K线缺失，早已存在的有效复牌开盘也会被跳过。
+初始审计版本的`modules/etf_workspace/research/etf_session_opening_research.py`在`evaluate`中将`pending and bars`作为复牌退出条件，其中`bars`来自整天验证后的`accepted`。当后续交易日有无关的晚间K线缺失，早已存在的有效复牌开盘也会被跳过。
 
 原始反例对513310数据只移除2026年5月26日11:30一根K线，保留10:35有效首根。5月25日已登记的500份正T，原应按5月26日10:30的实际观察开盘6.200减滑点0.001退出，净收益126.60元。初始审计版本将退出推迟至5月27日10:30，模拟价6.399，净收益226.60元。总收益由986.30元变成1086.30元。
 

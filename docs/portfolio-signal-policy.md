@@ -15,7 +15,7 @@
 默认从下一交易日激活。2026年11月14日执行激活时生效日为11月16日。
 
 ```sh
-python3 tools/activate_portfolio_strategy.py --runtime /var/lib/ai-invest-intraday --config config/intraday_513310.json
+python3 modules/etf_workspace/activate_portfolio_strategy.py --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json
 ```
 
 活动策略与修订历史保存在数据库逻辑文档`strategy/active.json`与`strategy/revisions/`。生产代码发布版本位于`/opt/ai-invest-intraday/releases/20261114-portfolio-equal20-v1`，当前版本仍通过`/opt/ai-invest-intraday/current`解析。运维配置与日志路径见`intraday-t-server.md`。

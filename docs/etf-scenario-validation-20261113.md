@@ -27,7 +27,7 @@
 
 ## 成交与信号口径
 
-确认线只使用当时已闭合历史，后续新增数据不会改变此前信号。趋势回踩使用局部突破、缩量测试与跟随，突破失败使用先试探再收回及跟随，VWAP回归使用区间测试及平坦条件。具体固定参数在tools/etf_scenario_rules.py的PARAMETERS中。
+确认线只使用当时已闭合历史，后续新增数据不会改变此前信号。趋势回踩使用局部突破、缩量测试与跟随，突破失败使用先试探再收回及跟随，VWAP回归使用区间测试及平坦条件。具体固定参数在modules/etf_workspace/research/etf_scenario_rules.py的PARAMETERS中。
 
 VWAP按截至当时典型价×成交量累计近似。局部连续结构在午休后重新积累，VWAP可累计当天已有成交。最少6根先前背景使正常交易日最早确认约10:05，午后趋势/失败场景最早13:35，回归最早13:40。159941复牌后需要重新积累背景。
 
@@ -99,7 +99,7 @@ VWAP按截至当时典型价×成交量累计近似。局部连续结构在午�
 
 ```bash
 PYTHONPATH=tools:tests python3 -m unittest test_etf_scenario_rules test_etf_scenario_validation
-python3 tools/etf_scenario_validation.py --output data/intraday-validation-20261113/results.json
+python3 modules/etf_workspace/research/etf_scenario_validation.py --output data/intraday-validation-20261113/results.json
 ```
 
 数据审计在docs/intraday-validation-data-20261113.json，原始数据与48组完整结果在data/intraday-validation-20261113/。研究结论仅供学习与检验。

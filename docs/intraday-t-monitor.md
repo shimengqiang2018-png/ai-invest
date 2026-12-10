@@ -2,7 +2,7 @@
 
 此脚本实现2026-11-12的试行预案，只提醒，不连接券商、不提交订单、不声称经过回测。
 默认每笔500份、每天一轮；创业板/海力士/三星权重60/20/20。配置在
-`config/intraday_513310.json`。价格表过期后自动禁止新入场提醒，不能每天仅改日期沿用旧价位。
+`modules/etf_workspace/config/intraday_513310.json`。价格表过期后自动禁止新入场提醒，不能每天仅改日期沿用旧价位。
 修改配置后需stop再start；进程不会热加载新的价格表。
 
 ## 启动与停止（macOS）
@@ -11,10 +11,10 @@
 
 ```sh
 # 第一次先检查行情；闭市会显示closed，不会发送买卖点。
-python3 tools/intraday_t_monitor.py --once --dry-run
+python3 modules/etf_workspace/intraday_t_monitor.py --once --dry-run
 
 # 单独测试本机通知/声音。到macOS「系统设置→通知」确认相应应用允许通知。
-python3 tools/intraday_t_monitor.py --test-notification
+python3 modules/etf_workspace/intraday_t_monitor.py --test-notification
 
 # 后台运行；Mac必须开机、不休眠且联网。不会安装登录启动服务。
 sh scripts/intraday-t-monitor.sh start
@@ -38,20 +38,20 @@ sh scripts/intraday-t-monitor.sh stop
 
 ```sh
 # 收到买点后，你已在券商完成买入500份：
-python3 tools/intraday_t_monitor.py --fill buy --quantity 500 --price 3.670 \
+python3 modules/etf_workspace/intraday_t_monitor.py --fill buy --quantity 500 --price 3.670 \
   --request-id 20261112-buy-0001
 # 后续已卖出这500份：
-python3 tools/intraday_t_monitor.py --fill sell --quantity 500 --price 3.705 \
+python3 modules/etf_workspace/intraday_t_monitor.py --fill sell --quantity 500 --price 3.705 \
   --request-id 20261112-sell-0001
 
 # 反T：先登记卖出底仓，再登记同样数量的实际买回：
-python3 tools/intraday_t_monitor.py --fill sell --quantity 500 --price 3.705 \
+python3 modules/etf_workspace/intraday_t_monitor.py --fill sell --quantity 500 --price 3.705 \
   --request-id 20261112-sell-0002
-python3 tools/intraday_t_monitor.py --fill buy --quantity 500 --price 3.670 \
+python3 modules/etf_workspace/intraday_t_monitor.py --fill buy --quantity 500 --price 3.670 \
   --request-id 20261112-buy-0002
 
 # 若反T未买回，且你确认转为减仓（没有产生一笔完整T利润）：
-python3 tools/intraday_t_monitor.py --keep-reduction --request-id 20261112-reduce-0001
+python3 modules/etf_workspace/intraday_t_monitor.py --keep-reduction --request-id 20261112-reduce-0001
 ```
 
 `--request-id` 为16—80字符的幂等操作编号。网络中断或结果不确定时，请用相同编号重试同一笔成交，脚本会返回已保存的记录而不会重复扣减现金或库存。相同编号提交不同价格或数量会被拒绝。不带编号的旧命令仍然可用，但脚本会在stderr提示：重复执行会重复登记成交，重试时必须自行复用编号。

@@ -65,7 +65,7 @@ systemctl status ai-invest-analysis.timer ai-invest-review.timer
 systemctl list-timers 'ai-invest-*'
 journalctl -u ai-invest-analysis.service -u ai-invest-review.service
 # 真实接口演练：只保存预览，不发布、不发交易提醒
-python3 tools/daily_plan_generator.py --runtime /tmp/isolated-runtime --date 2026-11-12 --preview
+python3 modules/etf_workspace/daily_plan_generator.py --runtime /tmp/isolated-runtime --date 2026-11-12 --preview
 ```
 
 2026交易日历据[上交所公告](https://www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml)；未覆盖年份拒绝猜测，需按新公告更新`daily_plan_data.HOLIDAYS`。
@@ -78,7 +78,7 @@ python3 -m unittest discover -s tests -p test_daily_trading.py
 python3 -m unittest discover -s tests -p test_intraday_t_monitor.py
 python3 -m unittest discover -s tests -p test_intraday_web.py
 python3 -m unittest discover -s tests -p test_trading_workspace.py
-node --check intraday-dashboard/app.js
+node --check modules/etf_workspace/static/app.js
 ```
 
 OpenAI参数依据[官方GPT-5.4指南](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.4)。

@@ -67,13 +67,13 @@
 
 ## 可复现交付
 
-- [统计脚本](/Users/shimengqiang/IdeaProjects/public/ai-invest/tools/etf_session_stability_statistics.py)独立读取旧结果，覆盖16格、三个时间区间和两种区块长度。
+- [统计脚本](/Users/shimengqiang/IdeaProjects/public/ai-invest/modules/etf_workspace/research/etf_session_stability_statistics.py)独立读取旧结果，覆盖16格、三个时间区间和两种区块长度。
 - [完整统计结果](/Users/shimengqiang/IdeaProjects/public/ai-invest/data/etf-stability-20261113/independent-time-statistics.json)保存源文件、工具、skill脚本哈希及所有格点结果。
 
 复现使用包含numpy和scipy的Python环境。
 
 ```bash
-/tmp/etf-overfit-audit-20261113/bin/python tools/etf_session_stability_statistics.py
+/tmp/etf-overfit-audit-20261113/bin/python modules/etf_workspace/research/etf_session_stability_statistics.py
 ```
 
 已完成常数序列、全零序列、完整循环区块均值不变、固定种子重现及零方差HAC的自检，语法编译通过。金融严谨性工具对早晚日均差进行精确验算。报告抽样工具本次未识别到数据点，另以Decimal逐格检查统计总额与原始输入。该核对仍依赖研究模型记录，源行情与历史成交核验需要独立证据。

@@ -4,7 +4,7 @@
 
 ## DB层
 
-`tools/trading_storage/`是唯一数据库实现边界：
+`modules/etf_workspace/storage/`是唯一数据库实现边界：
 
 - `contracts.py`：业务Repository协议。
 - `repository.py`：SQLite连接、事务、迁移、规范化索引及备份；所有SQL仅在这里和建表模块。
@@ -37,9 +37,9 @@
 ## 运维
 
 ```sh
-python3 tools/trading_db_admin.py status --runtime /var/lib/ai-invest-intraday --config config/intraday_513310.json
-python3 tools/trading_db_admin.py comments --runtime /var/lib/ai-invest-intraday --config config/intraday_513310.json
-python3 tools/trading_db_admin.py backup --runtime /var/lib/ai-invest-intraday --config config/intraday_513310.json --destination /安全目录/交易备份.sqlite3
+python3 modules/etf_workspace/trading_db_admin.py status --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json
+python3 modules/etf_workspace/trading_db_admin.py comments --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json
+python3 modules/etf_workspace/trading_db_admin.py backup --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json --destination /安全目录/交易备份.sqlite3
 ```
 
 收盘复盘保存后使用SQLite在线备份API写入`runtime/backups/YYYY-MM-DD.sqlite3`；备份不依赖直接复制正在写入的WAL主文件。每日备份轮换保留最近3份，迁移备份不参与轮换；数据库内历史信号和成交不删除。备份失败单独记录健康状态，不让已完成复盘丢失。

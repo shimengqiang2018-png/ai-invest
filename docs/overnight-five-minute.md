@@ -35,7 +35,7 @@
 
 ```sh
 cd /opt/ai-invest-intraday/current
-/usr/bin/python3.11 -m tools.overnight scan-five --day 2026-11-20 \
+/usr/bin/python3.11 -m modules.overnight scan-five --day 2026-11-20 \
   --history-root /var/lib/ai-invest-market-history
 ```
 

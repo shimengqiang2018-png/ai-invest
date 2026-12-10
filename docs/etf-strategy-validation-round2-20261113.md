@@ -100,9 +100,9 @@ A最差月份为2026年3月，亏9.22%。2026年10月15日以来仍亏2.32%。�
 复现入口如下，从仓库根目录执行。
 
 ```bash
-python3 tools/etf_weekly_portfolio_research.py
-python3 tools/etf_cross_asset_opening_validation.py --output data/etf-stability-20261113/cross-asset-opening-replay.json
-python3 -m unittest tests.test_etf_cross_asset_opening_validation tests.test_etf_minute_bar_audit tests.test_etf_session_opening_research tests.test_etf_daily_capital_comparison tests.test_etf_stability_validation tests.test_etf_scenario_validation tests.test_etf_profit_candidates tests.test_etf_profit_research tests.test_etf_volume_features tests.test_etf_scenario_rules
+python3 modules/etf_workspace/research/etf_weekly_portfolio_research.py
+python3 modules/etf_workspace/research/etf_cross_asset_opening_validation.py --output data/etf-stability-20261113/cross-asset-opening-replay.json
+python3 -m unittest modules.etf_workspace.tests.test_etf_cross_asset_opening_validation modules.etf_workspace.tests.test_etf_minute_bar_audit modules.etf_workspace.tests.test_etf_session_opening_research modules.etf_workspace.tests.test_etf_daily_capital_comparison modules.etf_workspace.tests.test_etf_stability_validation modules.etf_workspace.tests.test_etf_scenario_validation modules.etf_workspace.tests.test_etf_profit_candidates modules.etf_workspace.tests.test_etf_profit_research modules.etf_workspace.tests.test_etf_volume_features modules.etf_workspace.tests.test_etf_scenario_rules
 ```
 
 进一步证据见同目录独立报告`etf-session-independent-review-20261113.md`、`etf-session-statistics-20261113.md`、`cross-asset-opening-20261113.md`、`etf-weekly-portfolio-research-20261113.md`和`weekly-portfolio-independent-review-20261113.md`。冻结协议为`data/etf-stability-20261113/portfolio-and-T-forward-research-v2.json`。

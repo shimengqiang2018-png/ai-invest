@@ -15,7 +15,7 @@
 
 ## 运行方式
 
-历史手动筛选与盘中监测分别运行，保留原策略与已有历史库。盘中模块 `tools/overnight/monitor_five.py` 使用真实在线腾讯5分钟线，存到独立目录 `/var/lib/ai-invest-intraday/overnight-monitor`，不把近期行情混入BaoStock历史归档。
+历史手动筛选与盘中监测分别运行，保留原策略与已有历史库。盘中模块 `modules/overnight/monitor_five.py` 使用真实在线腾讯5分钟线，存到独立目录 `/var/lib/ai-invest-intraday/overnight-monitor`，不把近期行情混入BaoStock历史归档。
 
 1. 监测池仅使用上一交易日及此前20个交易日日线，剔除上日ST/停牌、检查MA5>MA10>MA20，按昨日成交额排序最多8只。历史数据不足会公开显示覆盖缺口，不代表全市场发现能力。
 2. 盘中再次按当前报价名称剔除ST及退市标识。该核验是供应商快照，不等于官方历史时点资格库。报价和分钟线必须属于当日、标的匹配、没有未来时间且及时更新；当前资格未知时不给有效判断。
@@ -25,9 +25,9 @@
 6. `ai-invest-overnight-five.timer` 仅交易时段每5分钟的第25秒触发；节假日由交易日历拒绝，当前日历仅覆盖2026，未知年份停止执行。休市不请求行情，历史快照明确标记。
 
 ```sh
-python3.11 -m tools.overnight monitor-five --prepare-only \
+python3.11 -m modules.overnight monitor-five --prepare-only \
   --history-root /var/lib/ai-invest-market-history
-python3.11 -m tools.overnight monitor-five
+python3.11 -m modules.overnight monitor-five
 ```
 
 原1分钟定时器和历史数据不因本轮来源调查被自动删除。完整1分钟策略仍然缺少历史行情与时点池，不能因近期接口返回成功就声称已恢复可用。

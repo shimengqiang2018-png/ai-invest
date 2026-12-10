@@ -33,9 +33,9 @@
 
 ```sh
 runuser -u ai-invest-monitor -- /usr/bin/python3.11 \
-  /opt/ai-invest-intraday/current/tools/daily_plan_generator.py \
+  /opt/ai-invest-intraday/current/modules/etf_workspace/daily_plan_generator.py \
   --runtime /var/lib/ai-invest-intraday \
-  --config /opt/ai-invest-intraday/current/config/intraday_513310.json \
+  --config /opt/ai-invest-intraday/current/modules/etf_workspace/config/intraday_513310.json \
   --date 2026-11-13 --refresh-explanations
 ```
 

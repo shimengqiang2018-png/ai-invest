@@ -1,6 +1,6 @@
 # 周度ETF组合独立执行与会计审计
 
-数据截止2026年11月13日，审计时间2026年11月13日晚，北京时间。审计对象为两交易日执行版`tools/etf_weekly_portfolio_research.py`及12组结果，并补充四组匹配买入持有基准。本文供学习与研究。
+数据截止2026年11月13日，审计时间2026年11月13日晚，北京时间。审计对象为两交易日执行版`modules/etf_workspace/research/etf_weekly_portfolio_research.py`及12组结果，并补充四组匹配买入持有基准。本文供学习与研究。
 
 ## 审计结论
 

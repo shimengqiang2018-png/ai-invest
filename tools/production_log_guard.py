@@ -5,6 +5,14 @@ Root is used only to read system status/logs, then privileges are permanently
 removed. Business writes are limited to health documents via the storage layer.
 No account, plan, order, signal or execution setting is changed.
 """
+
+# Allow the documented direct-script CLI as well as python -m.
+if __package__ in (None, ""):
+    import sys as _sys
+    from pathlib import Path as _Path
+    _module_repository = _Path(__file__).resolve().parents[1]
+    _sys.path[:0] = [str(_module_repository), str(_module_repository / "tools")]
+
 import argparse
 from collections import Counter
 from datetime import datetime,timedelta
@@ -125,9 +133,9 @@ def app_checks(now,workspace,report,review,snapshots,trading_day,market_open):
     return list({i['key']:i for i in issues}.values())
 
 def collect_app(runtime,now):
-    import trading_storage as storage
-    import daily_plan_data as data
-    import intraday_t_monitor as monitor
+    import modules.etf_workspace.storage as storage
+    import modules.etf_workspace.daily_plan_data as data
+    import modules.etf_workspace.intraday_t_monitor as monitor
     if not (runtime/storage.DB_NAME).is_file():raise FileNotFoundError('production_database_missing')
     repo=storage.open_repository(runtime);workspace=repo.workspace();day=str(now.date())
     report=repo.read_document(runtime/'analysis'/day/'report.json',{})
@@ -188,7 +196,7 @@ def run(args):
     # existing unprivileged service account, keeping SQLite WAL ownership valid.
     if os.geteuid()==0:
         user=pwd.getpwnam('ai-invest-monitor');os.setgroups([]);os.setgid(user.pw_gid);os.setuid(user.pw_uid)
-    sys.path.insert(0,str(Path(args.app_root).resolve()/'tools'))
+    sys.path[:0]=[str(Path(args.app_root).resolve()),str(Path(args.app_root).resolve()/'tools')]
     if service_logging is None:
         try:import service_logging
         except ImportError:pass

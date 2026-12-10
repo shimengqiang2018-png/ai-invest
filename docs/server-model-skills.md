@@ -3,11 +3,11 @@
 ## 范围与位置
 
 盘前自动计划和盘后逐标的复盘均加载 `financial-data`、`investment-analyzer`、`portfolio-review`。
-部署快照：`/opt/ai-invest-intraday/current/model-skills/`，每项原始 `SKILL.md` 保留；
+部署快照：`/opt/ai-invest-intraday/current/modules/etf_workspace/model-skills/`，每项原始 `SKILL.md` 保留；
 `manifest.json` 保存每个规则、参考文件和脚本的 SHA256 及整项版本。
 本地来源是用户的 `~/.codex/skills/`。不上传 data/cache、环境文件、密钥或本地研究缓存。
 
-适配器：`tools/model_skills.py`。只有固定白名单可加载，逐文件校验，拒绝路径越界、符号链接、缺失和内容篡改；
+适配器：`modules/etf_workspace/model_skills.py`。只有固定白名单可加载，逐文件校验，拒绝路径越界、符号链接、缺失和内容篡改；
 只读服务账号可读取发布目录。不会把 skill 文件通过 Nginx 对公网暴露。
 目前运行的是普通模型 API，并非完整 Codex Agent；不自动执行原文要求的 Shell、搜索、MCP、子 Agent 或读写文件。
 Python 脚本和 references 随包保留，但本适配器仅加载 SKILL.md，审计明确区分“可用资源”和“实际加载”。
@@ -38,12 +38,12 @@ Python 脚本和 references 随包保留，但本适配器仅加载 SKILL.md，�
 ## 更新、验证与部署
 
 ```sh
-python3 scripts/package-model-skills.py
-python3 scripts/package-model-skills.py --check
+python3 scripts/package-modules/etf_workspace/model-skills.py
+python3 scripts/package-modules/etf_workspace/model-skills.py --check
 PYTHONPATH=tools:tests python3 -m unittest test_model_skills test_daily_trading test_signal_chart_review
-node --check intraday-dashboard/app.js
+node --check modules/etf_workspace/static/app.js
 ```
 
-打包更新文件时必须同时包含 `model-skills/`、`tools/model_skills.py`、两处调用代码和测试。
+打包更新文件时必须同时包含 `modules/etf_workspace/model-skills/`、`modules/etf_workspace/model_skills.py`、两处调用代码和测试。
 按 [服务器运维文档](intraday-t-server.md) 的独立release、服务器测试、原子切换和健康检查流程发布；
 仅修改本地skill不自动改变线上规则，需重新打包和部署。升级前检查新规则，不开放模型任意执行能力。

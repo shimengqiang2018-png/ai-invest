@@ -34,7 +34,7 @@ case "$action" in
         if running; then echo "已在运行，PID=$pid"; exit 0; fi
         rm -f "$RUNTIME/stop.request"
         # 独立会话，避免终端退出或父进程结束时连带终止监控。
-        new_pid=$("${PYTHON:-python3}" - "$ROOT/tools/intraday_t_monitor.py" "$RUNTIME" "$@" <<'PY'
+        new_pid=$("${PYTHON:-python3}" - "$ROOT/modules/etf_workspace/intraday_t_monitor.py" "$RUNTIME" "$@" <<'PY'
 from pathlib import Path
 import subprocess, sys
 runtime = Path(sys.argv[2])
@@ -63,7 +63,7 @@ PY
         ;;
     status)
         if running; then echo "运行中 PID=$pid"; else echo "未运行"; fi
-        "${PYTHON:-python3}" "$ROOT/tools/intraday_t_monitor.py" --runtime "$RUNTIME" --status
+        "${PYTHON:-python3}" "$ROOT/modules/etf_workspace/intraday_t_monitor.py" --runtime "$RUNTIME" --status
         ;;
     *) echo "用法：sh scripts/intraday-t-monitor.sh start [--notify desktop|console|wecom|feishu|all] | stop | status" >&2; exit 2 ;;
 esac

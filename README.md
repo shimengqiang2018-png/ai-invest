@@ -1,3 +1,5 @@
+> 代码已按尾盘选股、ETF交易工作台、ETF动量轮动拆分至 `modules/`，入口、数据归属与部署见[模块结构说明](docs/module-structure.md)。
+
 
 
 # AI Invest - AI 时代的价值投资研究框架

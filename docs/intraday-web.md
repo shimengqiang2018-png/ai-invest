@@ -1,7 +1,7 @@
 # AI Invest 每日交易工作台
 
-前端：`intraday-dashboard/`，无构建依赖、无外部CDN。
-后端：`tools/intraday_web.py`，仅Python标准库，监听`127.0.0.1:8766`。
+前端：`modules/etf_workspace/static/`，无构建依赖、无外部CDN。
+后端：`modules/etf_workspace/intraday_web.py`，仅Python标准库，监听`127.0.0.1:8766`。
 服务器由Nginx代理，入口`https://8.133.225.219/`。公网HTTPS、登录、私有数据及静态资源已验证。
 云安全组需保持TCP 80/443放行，80用于证书验证及HTTPS跳转。
 
@@ -50,8 +50,8 @@ systemctl restart ai-invest-web.service
 python3 -m unittest discover -s tests -p 'test_intraday_t_monitor.py'
 python3 -m unittest discover -s tests -p 'test_intraday_web.py'
 python3 -m unittest discover -s tests -p 'test_trading_workspace.py'
-node --check intraday-dashboard/app.js
-node --check intraday-dashboard/landing.js
+node --check modules/etf_workspace/static/app.js
+node --check modules/etf_workspace/static/landing.js
 ```
 
 覆盖登录、私有API、CSRF、并发重试幂等、佣金/账本一致性、退出撤销和安全Cookie。

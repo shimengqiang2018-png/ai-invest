@@ -132,3 +132,10 @@ data/**/*.pdf
 /r.json
 /r2.json
 .taste-skill/
+
+# Module-owned runtime state and caches
+/modules/*/data/cache/
+/modules/*/data/runtime/
+/modules/etf_momentum/dashboard/cache/
+/modules/etf_momentum/dashboard/dashboard.db
+!modules/etf_workspace/config/*.json.gz

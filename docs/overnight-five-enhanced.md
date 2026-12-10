@@ -15,7 +15,7 @@
 市场数据不足与市场条件不通过分别返回；缺行业分类不得放行。行业来源为申万官方历史生效记录，但下载快照无法证明分类在历史当日已公布。股票范围使用用户指定的当前股票池，存在幸存者偏差；未复权价格的历史均线也受除权影响。未新增市值、换手率、资金净流入代理或涨停历史过滤。
 
 ```sh
-python3 -m tools.overnight scan-five --day 2026-12-09 --profile enhanced --history-root /var/lib/ai-invest-market-history
+python3 -m modules.overnight scan-five --day 2026-12-09 --profile enhanced --history-root /var/lib/ai-invest-market-history
 ```
 
 读取收盘归档的历史14:50截面，并非已经验收的盘中实时交易系统。无自动下单、无新增买卖通知。单元测试与真实历史截面运行仅验证实现和数据覆盖，不足以证明盈利或胜率提升；在充分样本外验证前保留基准版为默认。

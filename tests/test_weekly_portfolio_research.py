@@ -3,7 +3,7 @@ from decimal import Decimal
 import unittest
 from unittest.mock import patch
 
-from tools import etf_weekly_portfolio_research as engine
+from modules.etf_workspace.research import etf_weekly_portfolio_research as engine
 
 
 class WeeklyResearchExecutionTests(unittest.TestCase):

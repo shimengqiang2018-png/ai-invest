@@ -12,12 +12,12 @@ Alibaba Cloud Linux 3；运行时 `/usr/bin/python3.11`（3.11.13）；服务用
 | 当前生效代码（符号链接） | `/opt/ai-invest-intraday/current` |
 | 独立发布版本 | `/opt/ai-invest-intraday/releases/` |
 | 本次发布的版本 | `/opt/ai-invest-intraday/releases/20261114-513310-capacity-v1`，实际生效路径以`readlink -f current`为准 |
-| 前端页面 / 脚本 / 样式 | `/opt/ai-invest-intraday/current/intraday-dashboard/` |
-| Web 后端 | `/opt/ai-invest-intraday/current/tools/intraday_web.py` |
-| 实时监控入口 | `/opt/ai-invest-intraday/current/tools/intraday_plan_runner.py` |
-| 自动计划 / 收盘复盘 | `/opt/ai-invest-intraday/current/tools/daily_plan_generator.py`、`tools/daily_trade_review.py` |
-| 数据库访问层 | `/opt/ai-invest-intraday/current/tools/trading_storage/` |
-| 初始种子配置（不是每日计划编辑入口） | `/opt/ai-invest-intraday/current/config/intraday_513310.json` |
+| 前端页面 / 脚本 / 样式 | `/opt/ai-invest-intraday/current/modules/etf_workspace/static/` |
+| Web 后端 | `/opt/ai-invest-intraday/current/modules/etf_workspace/intraday_web.py` |
+| 实时监控入口 | `/opt/ai-invest-intraday/current/modules/etf_workspace/intraday_plan_runner.py` |
+| 自动计划 / 收盘复盘 | `/opt/ai-invest-intraday/current/modules/etf_workspace/daily_plan_generator.py`、`modules/etf_workspace/daily_trade_review.py` |
+| 数据库访问层 | `/opt/ai-invest-intraday/current/modules/etf_workspace/storage/` |
+| 初始种子配置（不是每日计划编辑入口） | `/opt/ai-invest-intraday/current/modules/etf_workspace/config/intraday_513310.json` |
 | 运行数据根目录 | `/var/lib/ai-invest-intraday/` |
 | 权威 SQLite 数据库 | `/var/lib/ai-invest-intraday/trading.sqlite3` |
 | 在线数据库备份 | `/var/lib/ai-invest-intraday/backups/` |
@@ -126,9 +126,9 @@ tail -n 100 /var/log/nginx/error.log
 curl --fail http://127.0.0.1:8766/healthz
 curl --fail https://8.133.225.219/healthz
 # 查询数据库状态（不打印账户明细和密钥）
-runuser -u ai-invest-monitor -- /usr/bin/python3.11 /opt/ai-invest-intraday/current/tools/trading_db_admin.py status \
+runuser -u ai-invest-monitor -- /usr/bin/python3.11 /opt/ai-invest-intraday/current/modules/etf_workspace/trading_db_admin.py status \
   --runtime /var/lib/ai-invest-intraday \
-  --config /opt/ai-invest-intraday/current/config/intraday_513310.json
+  --config /opt/ai-invest-intraday/current/modules/etf_workspace/config/intraday_513310.json
 ```
 
 部署健康检查使用上面的接口和数据库状态。验证飞书时可单独发送标明用途的测试消息。真实成交登记见 `ai-invest-t buy|sell`，仅登记已经成交的事实。
@@ -152,8 +152,8 @@ set -eu
 for suite in trading_account trading_fills intraday_server_script intraday_t_monitor intraday_web trading_workspace daily_trading trading_storage signal_quality intraday_chart_data market_context signal_alignment signal_chart_review wyckoff_signal wyckoff_methodology model_skills plan_explanations entry_risk_policy feed_freshness intraday_replan; do
   python3 -m unittest discover -s tests -p "test_${suite}.py"
 done
-node --check intraday-dashboard/app.js
-node --check intraday-dashboard/landing.js
+node --check modules/etf_workspace/static/app.js
+node --check modules/etf_workspace/static/landing.js
 node tests/check_intraday_chart.cjs
 node tests/check_intraday_research.cjs
 node tests/check_market_context.cjs
@@ -162,19 +162,19 @@ node tests/check_signal_review.cjs
 RELEASE_ID=$(date +%Y%m%d-%H%M%S)
 STAGING_DIR=$(mktemp -d /tmp/ai-invest-release.XXXXXX)
 COPYFILE_DISABLE=1 tar --exclude='__pycache__' --exclude='*.pyc' -czf "$STAGING_DIR/release.tar.gz" \
-  intraday-dashboard config model-skills \
-  tools/intraday_web.py tools/intraday_t_monitor.py tools/intraday_plan_runner.py \
-  tools/trading_workspace.py tools/trading_account.py tools/trading_fills.py tools/trading_audit.py \
-  tools/trading_db_admin.py tools/trading_storage tools/signal_research.py tools/signal_diagnostics.py tools/signal_chart_review.py tools/market_context.py tools/wyckoff_signal.py tools/wyckoff_replay.py tools/wyckoff_methodology.py \
-  tools/daily_plan_generator.py tools/daily_plan_data.py tools/daily_trade_review.py tools/feishu_notify.py tools/notification_config.py tools/model_skills.py tools/entry_risk_policy.py tools/intraday_replan.py tools/plan_gap_guard.py \
+  modules/etf_workspace/static config modules/etf_workspace/model-skills \
+  modules/etf_workspace/intraday_web.py modules/etf_workspace/intraday_t_monitor.py modules/etf_workspace/intraday_plan_runner.py \
+  modules/etf_workspace/trading_workspace.py modules/etf_workspace/trading_account.py modules/etf_workspace/trading_fills.py modules/etf_workspace/trading_audit.py \
+  modules/etf_workspace/trading_db_admin.py modules/etf_workspace/storage modules/etf_workspace/signal_research.py modules/etf_workspace/signal_diagnostics.py modules/etf_workspace/signal_chart_review.py modules/etf_workspace/market_context.py modules/etf_workspace/wyckoff_signal.py modules/etf_workspace/wyckoff_replay.py modules/etf_workspace/wyckoff_methodology.py \
+  modules/etf_workspace/daily_plan_generator.py modules/etf_workspace/daily_plan_data.py modules/etf_workspace/daily_trade_review.py tools/feishu_notify.py tools/notification_config.py modules/etf_workspace/model_skills.py modules/etf_workspace/entry_risk_policy.py modules/etf_workspace/intraday_replan.py modules/etf_workspace/plan_gap_guard.py \
   tools/service_logging.py tools/ashare_history.py tools/baostock_transport.py tools/production_log_guard.py \
-  scripts/intraday-t-server.sh scripts/intraday-web-tls.sh scripts/package-model-skills.py scripts/configure-service-logging.sh \
-  tests/test_intraday_t_monitor.py tests/test_intraday_web.py tests/test_trading_workspace.py \
-  tests/test_daily_trading.py tests/test_trading_storage.py tests/test_trading_account.py tests/test_trading_fills.py tests/test_intraday_server_script.py tests/test_signal_quality.py tests/test_model_skills.py tests/test_plan_explanations.py tests/test_entry_risk_policy.py tests/test_feed_freshness.py tests/test_intraday_replan.py \
-  tests/test_intraday_chart_data.py tests/test_market_context.py tests/test_signal_alignment.py tests/test_signal_chart_review.py tests/test_wyckoff_signal.py tests/test_wyckoff_methodology.py tests/check_signal_review.cjs tests/fixtures/signal_20261112_135313.json tests/check_intraday_chart.cjs tests/check_intraday_research.cjs tests/check_market_context.cjs \
+  scripts/intraday-t-server.sh scripts/intraday-web-tls.sh scripts/package-modules/etf_workspace/model-skills.py scripts/configure-service-logging.sh \
+  modules/etf_workspace/tests/test_intraday_t_monitor.py modules/etf_workspace/tests/test_intraday_web.py modules/etf_workspace/tests/test_trading_workspace.py \
+  modules/etf_workspace/tests/test_daily_trading.py modules/etf_workspace/tests/test_trading_storage.py modules/etf_workspace/tests/test_trading_account.py modules/etf_workspace/tests/test_trading_fills.py modules/etf_workspace/tests/test_intraday_server_script.py modules/etf_workspace/tests/test_signal_quality.py modules/etf_workspace/tests/test_model_skills.py modules/etf_workspace/tests/test_plan_explanations.py modules/etf_workspace/tests/test_entry_risk_policy.py modules/etf_workspace/tests/test_feed_freshness.py modules/etf_workspace/tests/test_intraday_replan.py \
+  modules/etf_workspace/tests/test_intraday_chart_data.py modules/etf_workspace/tests/test_market_context.py modules/etf_workspace/tests/test_signal_alignment.py modules/etf_workspace/tests/test_signal_chart_review.py modules/etf_workspace/tests/test_wyckoff_signal.py modules/etf_workspace/tests/test_wyckoff_methodology.py tests/check_signal_review.cjs tests/fixtures/signal_20261112_135313.json tests/check_intraday_chart.cjs tests/check_intraday_research.cjs tests/check_market_context.cjs \
   tests/test_service_logging.py \
   docs/intraday-t-server.md docs/intraday-web.md docs/daily-trading-analysis.md \
-  docs/trading-database.md docs/signal-methodology.md docs/wyckoff-v6-implementation.md docs/wyckoff-shared-weekly-method.md docs/server-model-skills.md docs/plan-execution-explanations.md docs/live-risk-confirmation.md docs/intraday-gap-replan.md
+  docs/trading-database.md docs/signal-methodology.md docs/wyckoff-v6-implementation.md docs/wyckoff-shared-weekly-method.md docs/server-modules/etf_workspace/model-skills.md docs/plan-execution-explanations.md docs/live-risk-confirmation.md docs/intraday-gap-replan.md
 (cd "$STAGING_DIR" && shasum -a 256 release.tar.gz > SHA256SUMS)
 ssh root@8.133.225.219 "mkdir -m 700 /root/ai-invest-upload-$RELEASE_ID"
 scp "$STAGING_DIR/release.tar.gz" "$STAGING_DIR/SHA256SUMS" "root@8.133.225.219:/root/ai-invest-upload-$RELEASE_ID/"
@@ -218,9 +218,9 @@ done
 ```sh
 PREVIOUS_RELEASE=$(readlink -f /opt/ai-invest-intraday/current)
 printf '%s\n' "$PREVIOUS_RELEASE" > "$UPLOAD_DIR/previous-release.txt"
-runuser -u ai-invest-monitor -- /usr/bin/python3.11 "$RELEASE_DIR/tools/trading_db_admin.py" backup \
+runuser -u ai-invest-monitor -- /usr/bin/python3.11 "$RELEASE_DIR/modules/etf_workspace/trading_db_admin.py" backup \
   --runtime /var/lib/ai-invest-intraday \
-  --config "$RELEASE_DIR/config/intraday_513310.json" \
+  --config "$RELEASE_DIR/modules/etf_workspace/config/intraday_513310.json" \
   --destination "/var/lib/ai-invest-intraday/backups/pre-$RELEASE_ID.sqlite3"
 
 # 生成/复盘任务正在运行时停止本次发布，等待完成后再操作。
@@ -295,7 +295,7 @@ HTTPS、登录、同源与CSRF校验、请求限流、非root及文件权限已�
 
 ## 逐标的信号与分时复盘（版本5）
 
-`tools/signal_chart_review.py` 负责确定性核对，`daily_trade_review.py` 汇总并经存储层写入 `daily_reviews.payload_json`，不新增SQL表。
+`modules/etf_workspace/signal_chart_review.py` 负责确定性核对，`daily_trade_review.py` 汇总并经存储层写入 `daily_reviews.payload_json`，不新增SQL表。
 每个 `assets[]` 对应选中标的/计划，`signal_alignment` 包含：
 
 | JSON字段 | 含义 |
@@ -331,15 +331,15 @@ HTTPS、登录、同源与CSRF校验、请求限流、非root及文件权限已�
 
 ## 服务器模型 Skill
 
-盘前与盘后共用 `current/model-skills/` 的三个固定白名单规则快照，适配器位于
-`current/tools/model_skills.py`。源文件、SHA256、适用范围、审计字段和更新步骤见
-[服务器模型Skill接入](server-model-skills.md)。原文件随版本发布，业务账号只读；
+盘前与盘后共用 `current/modules/etf_workspace/model-skills/` 的三个固定白名单规则快照，适配器位于
+`current/modules/etf_workspace/model_skills.py`。源文件、SHA256、适用范围、审计字段和更新步骤见
+[服务器模型Skill接入](server-modules/etf_workspace/model-skills.md)。原文件随版本发布，业务账号只读；
 没有向模型开放任意执行脚本或远程工具能力，现有环境密钥配置位置不变。
 
-部署归档需额外包含 `model-skills/`、`tools/model_skills.py`、
-`scripts/package-model-skills.py`、`tests/test_model_skills.py`、
-更新后的 `daily_plan_generator.py`、`daily_trade_review.py`、`intraday-dashboard/app.js` 和说明文档。
-新增校验命令：`python3 scripts/package-model-skills.py --check`，
+部署归档需额外包含 `modules/etf_workspace/model-skills/`、`modules/etf_workspace/model_skills.py`、
+`scripts/package-modules/etf_workspace/model-skills.py`、`modules/etf_workspace/tests/test_model_skills.py`、
+更新后的 `daily_plan_generator.py`、`daily_trade_review.py`、`modules/etf_workspace/static/app.js` 和说明文档。
+新增校验命令：`python3 scripts/package-modules/etf_workspace/model-skills.py --check`，
 测试加入 `PYTHONPATH=tools:tests python3 -m unittest test_model_skills`。
 
 ## 盘前执行摘要与约束说明

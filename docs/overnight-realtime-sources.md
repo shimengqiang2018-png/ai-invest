@@ -6,7 +6,7 @@
 
 ## 实时快照
 
-`ai-invest-live-quotes.service` 常驻运行，调用 `python3.11 -m tools.overnight quotes-live`。仅在已确认交易时段请求当前最多8只主板观察池，休市不请求，日历未知年份停止有效判断。使用与5分钟监测相同的上一交易日20日日线预筛池。
+`ai-invest-live-quotes.service` 常驻运行，调用 `python3.11 -m modules.overnight quotes-live`。仅在已确认交易时段请求当前最多8只主板观察池，休市不请求，日历未知年份停止有效判断。使用与5分钟监测相同的上一交易日20日日线预筛池。
 
 - 腾讯 `qt.gtimg.cn`：每5秒一批，读供应商报价时间 `q[30]`。
 - 东财 `push2.eastmoney.com`：每5秒一批，读供应商更新时间 `f124`。

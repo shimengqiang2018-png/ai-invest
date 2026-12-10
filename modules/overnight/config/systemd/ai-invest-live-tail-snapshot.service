@@ -1,0 +1,30 @@
+[Unit]
+Description=AI Invest live tail 5m capture (signals only, no broker orders)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ai-invest-monitor
+Group=ai-invest-monitor
+WorkingDirectory=/opt/ai-invest-intraday/current
+EnvironmentFile=-/etc/ai-invest-intraday.env
+Environment=AI_INVEST_MARKET_HISTORY_ROOT=/var/lib/ai-invest-market-history
+Environment=AI_INVEST_LIVE_TAIL_ROOT=/var/lib/ai-invest-intraday/live-tail
+Environment=AI_INVEST_LOG_ROOT=/data/log/ai-invest
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=/opt/ai-invest-live-tail-deps
+Environment=AI_INVEST_INDUSTRY_CA_FILE=/opt/ai-invest-live-tail-deps/market-ca-bundle.pem
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TZ=Asia/Shanghai
+ExecStart=/usr/bin/python3.11 -m modules.overnight live-tail --phase capture
+TimeoutStartSec=125
+MemoryMax=192M
+CPUQuota=60%
+Nice=10
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ai-invest-intraday /data/log/ai-invest

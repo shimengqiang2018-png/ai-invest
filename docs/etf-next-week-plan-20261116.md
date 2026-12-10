@@ -94,18 +94,18 @@
 如后续需要重新激活，命令为：
 
 ```bash
-python3 /opt/ai-invest-intraday/current/tools/activate_portfolio_strategy.py \
+python3 /opt/ai-invest-intraday/current/modules/etf_workspace/activate_portfolio_strategy.py \
   --runtime /var/lib/ai-invest-intraday \
-  --config /opt/ai-invest-intraday/current/config/intraday_513310.json \
+  --config /opt/ai-invest-intraday/current/modules/etf_workspace/config/intraday_513310.json \
   --effective 2026-11-16
 ```
 
 激活后检查：
 
 ```bash
-python3 /opt/ai-invest-intraday/current/tools/daily_plan_generator.py \
+python3 /opt/ai-invest-intraday/current/modules/etf_workspace/daily_plan_generator.py \
   --runtime /var/lib/ai-invest-intraday \
-  --config /opt/ai-invest-intraday/current/config/intraday_513310.json \
+  --config /opt/ai-invest-intraday/current/modules/etf_workspace/config/intraday_513310.json \
   --date 2026-11-16 --preview
 ```
 
@@ -114,7 +114,7 @@ python3 /opt/ai-invest-intraday/current/tools/daily_plan_generator.py \
 - 本地预览：SQLite文档键`analysis/2026-11-16/preview.json`（runtime`local/intraday-513310`）
 - 生产预览：SQLite文档键`analysis/2026-11-16/preview.json`，分析编号`a265179a52604a1c8221bea3e41a1098`
 - 生产发布：`/opt/ai-invest-intraday/releases/20261113-231117`
-- 策略代码：`tools/portfolio_signal_policy.py`
-- 激活代码：`tools/activate_portfolio_strategy.py`
+- 策略代码：`modules/etf_workspace/portfolio_signal_policy.py`
+- 激活代码：`modules/etf_workspace/activate_portfolio_strategy.py`
 - 研究依据：`docs/etf-strategy-validation-round2-20261113.md`
 - 生产账户：2026年11月13日修订2，现金30000.00元，其他资产2517.62元

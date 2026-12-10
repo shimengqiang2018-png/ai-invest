@@ -12,7 +12,7 @@
 
 ## 1. 高优先级：标的自身背景缺少独立判断
 
-代码：`tools/intraday_t_monitor.py:344`、`:405`、`:490`、`:559`。
+代码：`modules/etf_workspace/intraday_t_monitor.py:344`、`:405`、`:490`、`:559`。
 
 联动评分来自参照的四根闭合线，比较短均价及首尾收盘，贡献值只有正、负、中性三个档位。ETF入场形态只检查最后四根或局部双峰；没有独立建模此前ETF本身的供求背景、推进质量、关键位和背景改变。
 
@@ -70,7 +70,7 @@
 
 ## 5. 中优先级：盘前静态价区与盘中新结构脱节
 
-代码：`tools/daily_plan_generator.py:candidates()`第113—126行；`validate_decisions()`第241—283行；`assess()`第542—560行。
+代码：`modules/etf_workspace/daily_plan_generator.py:candidates()`第113—126行；`validate_decisions()`第241—283行；`assess()`第542—560行。
 
 盘前候选主要由前收、前高低、ATR生成，模型选择价区、方向和份额。盘中价区和方向继续硬性限制入场，跳空超限使预案失效。即使补充新量价结构，原计划不允许或价区未覆盖，仍然不会通知交易。
 
@@ -90,7 +90,7 @@
 
 ## 7. 复盘指标需要补充，已有未来信息隔离应保留
 
-代码：`tools/signal_chart_review.py:18`、`:51`；`tools/daily_trade_review.py:32`、`:67`。
+代码：`modules/etf_workspace/signal_chart_review.py:18`、`:51`；`modules/etf_workspace/daily_trade_review.py:32`、`:67`。
 
 现有事后转折已明确标记`hindsight_only`，真实登记成交、模拟及未完成T也有区分。这些设计应保留。
 

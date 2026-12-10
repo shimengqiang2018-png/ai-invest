@@ -57,12 +57,12 @@ VWAP采用截至确认线的典型价乘成交量累计近似。开盘区间在1
 
 ## 交付与复现
 
-候选信号定义在tools/etf_profit_candidates.py，搜索和冻结选择在tools/etf_profit_research.py，第三源和延迟验证在tools/etf_profit_robustness.py，成交核算复用tools/etf_scenario_validation.py。
+候选信号定义在modules/etf_workspace/research/etf_profit_candidates.py，搜索和冻结选择在modules/etf_workspace/research/etf_profit_research.py，第三源和延迟验证在modules/etf_workspace/research/etf_profit_robustness.py，成交核算复用modules/etf_workspace/research/etf_scenario_validation.py。
 
 ```bash
 PYTHONPATH=tools:tests python3 -m unittest test_etf_profit_candidates test_etf_profit_research test_etf_scenario_rules test_etf_scenario_validation
-python3 tools/etf_profit_research.py --output data/intraday-profit-research-20261113/results.json
-python3 tools/etf_profit_robustness.py
+python3 modules/etf_workspace/research/etf_profit_research.py --output data/intraday-profit-research-20261113/results.json
+python3 modules/etf_workspace/research/etf_profit_robustness.py
 ```
 
 全部672单元、32组补充验证、冻结选择、逐笔账本、日级序列、数据SHA和成本档位在data/intraday-profit-research-20261113/保留。已选腾讯22笔交易另导出sh513310-selected-trades.csv。独立统计和核算在该目录statistics/保留。

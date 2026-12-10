@@ -5,6 +5,11 @@ validation tools. Keep compatibility with both Claude Code and Codex users.
 
 ## Project Layout
 
+- `modules/overnight/`: 尾盘选股、股票浏览与独立采集。
+- `modules/etf_workspace/`: ETF交易工作台、账户存储、计划监控复盘与研究。
+- `modules/etf_momentum/`: ETF动量轮动、dashboard与回测选品。
+- 模块自有配置、页面、测试、数据进入所属模块；`tools/`只保留公共能力。
+
 - `skills/*.md`: Claude Code slash-command source files.
 - `codex-skills/*/SKILL.md`: Codex skill packages. Most are generated from
   `skills/*.md`; Codex-only hand-written packages are allowed when clearly

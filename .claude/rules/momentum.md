@@ -1,13 +1,13 @@
 ---
 paths:
-  - "momentum-dashboard/**"
+  - "modules/etf_momentum/dashboard/**"
   - "tools/momentum_*.py"
   - "tools/etf_*.py"
   - "tools/strategy_*.py"
   - "tests/**"
 ---
 
-# 动量交易系统（momentum-dashboard + tools）
+# 动量交易系统（modules/etf_momentum/dashboard + tools）
 
 本地 Web 仪表盘 + 策略脚本，把动量轮动策略（信号扫描、策略监测、回测、审计、选品）封装成带前端页面的应用。仪表盘本身零框架依赖（Python 标准库 `http.server` + 原生 JS/Canvas），只有数据层用到 SQLAlchemy + PyMySQL。
 
@@ -16,33 +16,33 @@ paths:
 ### 动量仪表盘
 
 ```bash
-python3 momentum-dashboard/server.py            # 启动，浏览器开 http://127.0.0.1:8765
-python3 momentum-dashboard/server.py --online   # 页面加载时也联网刷新数据
-python3 momentum-dashboard/server.py --no-scheduler   # 关闭交易时段定时任务
-tail -f momentum-dashboard/server-$(date +%Y%m%d).log  # 观察请求/缓存/子进程日志
+python3 modules/etf_momentum/dashboard/server.py            # 启动，浏览器开 http://127.0.0.1:8765
+python3 modules/etf_momentum/dashboard/server.py --online   # 页面加载时也联网刷新数据
+python3 modules/etf_momentum/dashboard/server.py --no-scheduler   # 关闭交易时段定时任务
+tail -f modules/etf_momentum/dashboard/server-$(date +%Y%m%d).log  # 观察请求/缓存/子进程日志
 ```
 
 ### 测试（必须从仓库根目录运行，`tools` 依赖 sys.path 里的 cwd）
 
 ```bash
 python3 -m pytest tests/                                  # 全部
-python3 -m pytest tests/test_momentum_core.py             # 单文件
-python3 -m pytest tests/test_momentum_core.py::TestXxx::test_yyy   # 单用例
+python3 -m pytest modules/etf_momentum/tests/test_momentum_core.py             # 单文件
+python3 -m pytest modules/etf_momentum/tests/test_momentum_core.py::TestXxx::test_yyy   # 单用例
 # unittest 风格等价写法
-python3 -m unittest tests.test_momentum_core
+python3 -m unittest modules.etf_momentum.tests.test_momentum_core
 ```
 
-`tests/test_db_mysql.py` 是集成测试，依赖本地 MySQL（invest 用户 + `ai_invest_scratch` 库），无库时跳过。
+`modules/etf_momentum/tests/test_db_mysql.py` 是集成测试，依赖本地 MySQL（invest 用户 + `ai_invest_scratch` 库），无库时跳过。
 
 ### 策略脚本（均为 `--json` 输出，供仪表盘子进程调用）
 
 ```bash
-ETF_DATA_OFFLINE=1 python3 tools/momentum_signal.py --pool 518880,513100,159915,159920 --json
-python3 tools/strategy_monitor.py --json
-python3 tools/momentum_etf_backtest.py --json
+ETF_DATA_OFFLINE=1 python3 modules/etf_momentum/momentum_signal.py --pool 518880,513100,159915,159920 --json
+python3 modules/etf_momentum/strategy_monitor.py --json
+python3 modules/etf_momentum/momentum_etf_backtest.py --json
 ```
 
-## 分层（momentum-dashboard/）
+## 分层（modules/etf_momentum/dashboard/）
 
 - **`server.py`** — 本地 API 服务（`ThreadingHTTPServer`，端口 8765，仅监听 127.0.0.1）。把 `tools/` 里的策略脚本当**子进程**封装成 `GET /api/*` JSON 接口；核心逻辑不重写，只做编排。
 - **`services/`** — 业务服务层：`signal_service`（信号池/盘中预测/定时任务）、`position_service`（持仓快照/策略归属）、`grid_service`（网格配置/触发分析）。

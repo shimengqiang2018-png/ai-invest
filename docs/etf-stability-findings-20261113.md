@@ -89,9 +89,9 @@
 
 本轮通过69项回归测试，对48组跨源、时段、数量、成本和延迟结果执行14408项算术与状态断言，覆盖1040个重复交易实例。重复实例之间共享交易，样本独立性不能由该计数推导。
 
-- `tools/etf_stability_validation.py`保留原候选18组时序与执行压力结果。
-- `tools/etf_session_opening_research.py`输出每源16组区间对照，保留跨日未完成仓位。
-- `tools/etf_daily_capital_comparison.py`输出四标的32组账户资金模型结果。
+- `modules/etf_workspace/research/etf_stability_validation.py`保留原候选18组时序与执行压力结果。
+- `modules/etf_workspace/research/etf_session_opening_research.py`输出每源16组区间对照，保留跨日未完成仓位。
+- `modules/etf_workspace/research/etf_daily_capital_comparison.py`输出四标的32组账户资金模型结果。
 - `data/etf-stability-20261113/audit_stability.py`重新验算佣金、成交符号、时点、累计净额、跨源与历史账户情景。
 - 同目录`session-opening-forward-protocol.json`记录新增候选规则、研究数量、费用、待记录字段及代码哈希。
 - 同目录`source-sensitivity.json`保留五个信号分歧日及高低价差异，`stability-audit.json`保留验证明细。

@@ -41,11 +41,11 @@
 ```sh
 # 首次准备仅XLS转换依赖和可信证书链；JSON读取和行情适配仍仅stdlib
 sh scripts/install-live-tail-deps.sh
-python3 -m tools.overnight live-tail --phase prepare
-python3 -m tools.overnight live-tail --phase capture
-python3 -m tools.overnight live-tail --phase signal
+python3 -m modules.overnight live-tail --phase prepare
+python3 -m modules.overnight live-tail --phase capture
+python3 -m modules.overnight live-tail --phase signal
 # 隔离状态目录用于不通知验证，不把测试信号写入生产队列
-python3 -m tools.overnight live-tail --phase signal --no-notify --state-root /tmp/live-tail-check
+python3 -m modules.overnight live-tail --phase signal --no-notify --state-root /tmp/live-tail-check
 systemctl list-timers --all 'ai-invest-live-tail-*'
 journalctl -u ai-invest-live-tail-signal.service
 ```

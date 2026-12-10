@@ -3,7 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 import sys
 
 try:
-    from tools import wecom_notify, feishu_notify
+    from tools import wecom_notify
+    from tools import feishu_notify
 except ModuleNotFoundError:
     import wecom_notify
     import feishu_notify

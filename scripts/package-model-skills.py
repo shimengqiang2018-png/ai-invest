@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 
 NAMES = ('financial-data', 'investment-analyzer', 'portfolio-review')
-ROOT = Path(__file__).resolve().parents[1] / 'model-skills'
+ROOT = Path(__file__).resolve().parents[1] / 'modules/etf_workspace/model-skills'
 
 def digest(raw):
     return hashlib.sha256(raw).hexdigest()
@@ -45,8 +45,8 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.check:
         import sys
-        sys.path.insert(0, str(ROOT.parent / 'tools'))
-        from model_skills import load_bundle
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from modules.etf_workspace.model_skills import load_bundle
         bundle = load_bundle('plan')
         print('Verified skills:', ', '.join(x['name'] for x in bundle['audit']['skills']))
     else:

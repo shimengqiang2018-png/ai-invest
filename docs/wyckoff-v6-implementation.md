@@ -13,11 +13,11 @@
 
 ## 实现
 
-- `tools/wyckoff_signal.py`：闭合线验证、背景、量价特征、因果关键位、结构候选、持仓失效证据及影子统计。没有数据库和通知调用。
-- `tools/intraday_t_monitor.py`：组合候选与原有入场、成本、方向、持仓逻辑。
-- `tools/trading_audit.py`、`tools/trading_storage/repository.py`：通过既有db层保存特征、原因和候选；没有增加散落的SQL。
-- `tools/daily_trade_review.py`：逐标的汇总影子候选，保留实际成交与模拟分离。
-- `tools/wyckoff_replay.py`：只读已归档采样，逐轮比较旧信号与v6规则。不以收盘全图补造历史快照。
+- `modules/etf_workspace/wyckoff_signal.py`：闭合线验证、背景、量价特征、因果关键位、结构候选、持仓失效证据及影子统计。没有数据库和通知调用。
+- `modules/etf_workspace/intraday_t_monitor.py`：组合候选与原有入场、成本、方向、持仓逻辑。
+- `modules/etf_workspace/trading_audit.py`、`modules/etf_workspace/storage/repository.py`：通过既有db层保存特征、原因和候选；没有增加散落的SQL。
+- `modules/etf_workspace/daily_trade_review.py`：逐标的汇总影子候选，保留实际成交与模拟分离。
+- `modules/etf_workspace/wyckoff_replay.py`：只读已归档采样，逐轮比较旧信号与v6规则。不以收盘全图补造历史快照。
 - 页面判断区及收盘复盘显示背景、候选类型、确认时刻与观察属性。
 
 ## 数据库字段及兼容
@@ -50,7 +50,7 @@
 ## 回放
 
 ```sh
-python3 tools/wyckoff_replay.py --runtime /var/lib/ai-invest-intraday \
+python3 modules/etf_workspace/wyckoff_replay.py --runtime /var/lib/ai-invest-intraday \
   --day 2026-11-12 --output /tmp/wyckoff-v6-replay.json
 ```
 

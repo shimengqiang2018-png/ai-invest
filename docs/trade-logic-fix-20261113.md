@@ -30,7 +30,7 @@ W确认后，实时价格须处于颈线至确认K线最高价之间；M要求�
 
 ## 前向配置升级
 
-`tools/upgrade_trade_logic.py` 在工作区锁内经 DB facade 原子升级当日已发布计划及盘前报告，保存旧版本和审计文档。仅添加策略标识及 `trade_logic_effective_at`、递增版本，不改价位、方向、份额、资金、实际成交，不改日内重规划的 `policy_effective_at` 与证据。可用 `--dry-run`；重复执行幂等。
+`modules/etf_workspace/upgrade_trade_logic.py` 在工作区锁内经 DB facade 原子升级当日已发布计划及盘前报告，保存旧版本和审计文档。仅添加策略标识及 `trade_logic_effective_at`、递增版本，不改价位、方向、份额、资金、实际成交，不改日内重规划的 `policy_effective_at` 与证据。可用 `--dry-run`；重复执行幂等。
 
 新增JSON字段均保存在既有计划、评估和审计表的payload字段，无新增SQL或表结构。`risk_budget` 留存当日损失、已有仓位压力/回补现金、三类额度和逐方向核算结果；`buyback_evidence` 留存实际卖出、回补估价、费用和净额；网页与盘后分时核对使用相同证据。
 

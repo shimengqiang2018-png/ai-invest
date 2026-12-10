@@ -19,12 +19,12 @@
 通达信官方日包按历史当日名称过滤沪深主板，保存原始日线收盘价、股数和成交额。历史同日股票名称、行业、流通股数、交易状态、价格限制和分钟成交额按时点导入。腾讯分钟线可提供价格和成交量补充，缺失的成交额保持空值。公开行情采样可能只有部分标的，完整时点股票池和分钟历史由数据文件确认。现有 `data/ashare_daily.sqlite` 的股票元数据没有历史有效期，不能作为时点股票池直接使用。
 
 ```sh
-python3 -m tools.overnight status
-python3 -m tools.overnight update --day 2026-11-18
-python3 -m tools.overnight update --day 2026-11-18 --archive ./20261118.zip
-python3 -m tools.overnight update --day 2026-11-18 --baostock-csv ./baostock_daily_all_20261118.csv
-python3 -m tools.overnight import-session ./2026-11-18.json
-python3 -m tools.overnight scan --day 2026-11-18
+python3 -m modules.overnight status
+python3 -m modules.overnight update --day 2026-11-18
+python3 -m modules.overnight update --day 2026-11-18 --archive ./20261118.zip
+python3 -m modules.overnight update --day 2026-11-18 --baostock-csv ./baostock_daily_all_20261118.csv
+python3 -m modules.overnight import-session ./2026-11-18.json
+python3 -m modules.overnight scan --day 2026-11-18
 ```
 
 导入 JSON 包含 `day` 和 `universe`、`minute` 中的一项或两项。按天原子替换所提交的数据分区。完整快照需将对应的 `universe_complete`、`minute_complete` 标为 `true`。
@@ -39,7 +39,7 @@ python3 -m tools.overnight scan --day 2026-11-18
 ## 回测和样本外验证
 
 ```sh
-python3 -m tools.overnight backtest --start 2023-01-01 --end 2026-10-31 \
+python3 -m modules.overnight backtest --start 2023-01-01 --end 2026-10-31 \
   --split 2025-01-01 --capital 100000 --variant all
 ```
 
@@ -57,4 +57,4 @@ A 为个股基础条件，B 加市场情绪，C 加行业强度和尾盘承接�
 
 当前信息不写入历史 PIT 完整标志：手动研究使用连接级临时股票池，保留所选交易日已有价格、涨跌停价格、行业及流通股本字段；缺失的历史价格等仍为空，不用当前价格冒充历史数据。结果显示基础信息更新时间与当前信息偏差。原1分钟历史研究仍要求完整分钟输入；它不再拥有自动提醒入口。
 
-需要严格旧口径时，可使用 `python3 -m tools.overnight scan --universe-mode pit` 或 `backtest --universe-mode pit`；历史行情下载器旧全集口径是 `--universe-mode historical`。这些选项不改变已有原始文件。
+需要严格旧口径时，可使用 `python3 -m modules.overnight scan --universe-mode pit` 或 `backtest --universe-mode pit`；历史行情下载器旧全集口径是 `--universe-mode historical`。这些选项不改变已有原始文件。
