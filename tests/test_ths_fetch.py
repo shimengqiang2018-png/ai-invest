@@ -261,9 +261,15 @@ class RunPipelineTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "not_logged_in")
 
 
-from services import position_service
+try:
+    from services import position_service
+except ModuleNotFoundError as exc:
+    if (exc.name or "").split(".")[0] not in {"sqlalchemy", "pymysql"}:
+        raise
+    position_service = None
 
 
+@unittest.skipIf(position_service is None, "Position-service tests require SQLAlchemy/PyMySQL")
 class ThsSyncTest(unittest.TestCase):
     def test_auto_writes_and_saves_trades(self):
         verified = {

@@ -28,21 +28,34 @@ def _run_mysql_root(sql_or_path: str, is_file: bool = False):
         subprocess.run(args + ["-e", sql_or_path], check=True)
 
 
+@unittest.skipUnless(
+    os.environ.get("AI_INVEST_RUN_MYSQL_TESTS") == "1",
+    "Set AI_INVEST_RUN_MYSQL_TESTS=1 to run the local scratch-database integration tests",
+)
 class DbMysqlTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        missing = [name for name in ("sqlalchemy", "pymysql")
+                   if importlib.util.find_spec(name) is None]
+        if missing:
+            raise unittest.SkipTest("MySQL integration dependencies unavailable: " + ", ".join(missing))
+        if not Path(MYSQL).is_file():
+            raise unittest.SkipTest("Local MySQL integration client is unavailable")
         # 独立加载 db 模块连 scratch 库，短暂切换 DB_NAME 后立即恢复，
         # 避免污染同进程其他测试（生产库单例）。
         _orig_db_name = os.environ.get("DB_NAME")
-        os.environ["DB_NAME"] = TEST_DB
-        _spec = importlib.util.spec_from_file_location("db_scratch", str(ROOT / "db.py"))
-        cls.db = importlib.util.module_from_spec(_spec)
-        sys.modules["db_scratch"] = cls.db
-        _spec.loader.exec_module(cls.db)
-        if _orig_db_name is None:
-            os.environ.pop("DB_NAME", None)
-        else:
-            os.environ["DB_NAME"] = _orig_db_name
+        try:
+            os.environ["DB_NAME"] = TEST_DB
+            _spec = importlib.util.spec_from_file_location("db_scratch", str(ROOT / "db.py"))
+            cls.db = importlib.util.module_from_spec(_spec)
+            sys.modules["db_scratch"] = cls.db
+            _spec.loader.exec_module(cls.db)
+        finally:
+            if _orig_db_name is None:
+                os.environ.pop("DB_NAME", None)
+            else:
+                os.environ["DB_NAME"] = _orig_db_name
+
 
         _run_mysql_root(
             f"CREATE DATABASE IF NOT EXISTS {TEST_DB} "

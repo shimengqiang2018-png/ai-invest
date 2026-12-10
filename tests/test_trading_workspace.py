@@ -82,7 +82,7 @@ class PlanTests(unittest.TestCase):
             m.validate_config(cfg)
 
     def test_runner_rechecks_time_after_previous_notification_delay(self):
-        import test_intraday_t_monitor as fixtures
+        from tests import test_intraday_t_monitor as fixtures
         base=fixtures.MonitorTests();base.setUp()
         # Only the two frozen fixture plans belong in this timing scenario.
         # The setup seed uses today's date and would otherwise add a future plan.

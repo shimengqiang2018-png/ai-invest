@@ -6,7 +6,12 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "momentum-dashboard"))
 
-import db
+try:
+    import db
+except ModuleNotFoundError as exc:
+    if (exc.name or "").split(".")[0] not in {"sqlalchemy", "pymysql"}:
+        raise
+    raise unittest.SkipTest("Trade-storage tests require SQLAlchemy/PyMySQL") from exc
 
 
 class SaveThsTradesTest(unittest.TestCase):

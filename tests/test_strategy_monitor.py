@@ -88,6 +88,13 @@ def fake_audit():
 
 
 class StrategyMonitorTests(unittest.TestCase):
+    def setUp(self):
+        # Confidence calculation is an external historical-data dependency;
+        # these tests exercise report assembly, not live data/backtest I/O.
+        confidence = patch.object(strategy_monitor, "_momentum_confidence", return_value=None)
+        confidence.start()
+        self.addCleanup(confidence.stop)
+
     def test_monitor_calls_momentum_provider_once(self):
         provider = Mock(return_value=momentum_scan())
 

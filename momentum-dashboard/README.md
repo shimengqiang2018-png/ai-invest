@@ -377,3 +377,10 @@ flowchart TB
   L -. 窗口到期提醒 .-> W
 ```
 - 本项目用于学习与研究，不构成投资建议。
+
+
+### 测试环境
+
+从仓库根目录运行 `python3 -m unittest discover -s tests`。报告组装测试使用注入的行情和置信度数据，不联网执行历史回测；测试持仓配置使用固定fixture，不依赖个人账户配置。
+
+同花顺解析等标准库测试可独立运行；涉及数据库模块的用例缺少 SQLAlchemy/PyMySQL 时明确跳过。真实 MySQL 集成测试需显式设置 `AI_INVEST_RUN_MYSQL_TESTS=1`，并准备本地 `ai_invest_scratch` 测试库与依赖：`AI_INVEST_RUN_MYSQL_TESTS=1 python3 -m unittest discover -s tests -p 'test_db_mysql.py'`。这些测试仍保留，不属于废弃用例。

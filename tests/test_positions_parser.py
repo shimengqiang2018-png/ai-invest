@@ -152,20 +152,30 @@ class PositionsParserTests(unittest.TestCase):
         self.assertNotEqual("error", holding["status"])
 
     def test_classify_holding_grid_momentum_shared(self):
+        from unittest.mock import patch
         from positions_parser import _classify_holding
-        # 512880 网格（配置底仓 8000，不超过持仓内）
-        strategy, bucket, base = _classify_holding("512880", 14100)
-        self.assertEqual("网格", strategy)
-        self.assertEqual(8000, base)
-        # 159920 动量 → 底仓 0
-        strategy, bucket, base = _classify_holding("159920", 18000)
-        self.assertEqual("动量", strategy)
-        self.assertEqual(0, base)
-        # 159915 共用 → 无网格配置时底仓为 0
-        strategy, bucket, base = _classify_holding("159915", 1600)
-        self.assertEqual("共用", strategy)
-        self.assertEqual(0, base)
-
+        from tools import grid_trading
+        strategy_map = {"by_code": {
+            "512880": {"strategy": "网格"},
+            "159920": {"strategy": "动量"},
+            "159915": {"strategy": "共用"},
+        }}
+        # Test explicit fixtures, independent of changes to the real account config.
+        with patch("positions_parser.STRATEGY_FILE") as source, \
+             patch.dict(grid_trading.CONFIGS, {"512880": {"base_position": 8000}}, clear=True):
+            source.read_text.return_value = json.dumps(strategy_map)
+            # 512880 网格（配置底仓 8000，不超过持仓内）
+            strategy, bucket, base = _classify_holding("512880", 14100)
+            self.assertEqual("网格", strategy)
+            self.assertEqual(8000, base)
+            # 159920 动量 → 底仓 0
+            strategy, bucket, base = _classify_holding("159920", 18000)
+            self.assertEqual("动量", strategy)
+            self.assertEqual(0, base)
+            # 159915 共用 → 无网格配置时底仓为 0
+            strategy, bucket, base = _classify_holding("159915", 1600)
+            self.assertEqual("共用", strategy)
+            self.assertEqual(0, base)
 
 if __name__ == "__main__":
     unittest.main()
