@@ -38,10 +38,12 @@
 
 ## 运维
 
+服务器运维与服务统一使用 `/usr/bin/python3.11`。先进入 `/opt/ai-invest-intraday/current`，以 `ai-invest-monitor` 执行；默认 `python3` 3.6.8 不支持本项目存储模块。
+
 ```sh
-python3 modules/etf_workspace/trading_db_admin.py status --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json
-python3 modules/etf_workspace/trading_db_admin.py comments --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json
-python3 modules/etf_workspace/trading_db_admin.py backup --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json --destination /安全目录/交易备份.sqlite3
+/usr/bin/python3.11 modules/etf_workspace/trading_db_admin.py status --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json
+/usr/bin/python3.11 modules/etf_workspace/trading_db_admin.py comments --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json
+/usr/bin/python3.11 modules/etf_workspace/trading_db_admin.py backup --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json --destination /安全目录/交易备份.sqlite3
 ```
 
 收盘复盘保存后使用SQLite在线备份API写入`runtime/backups/YYYY-MM-DD.sqlite3`；备份不依赖直接复制正在写入的WAL主文件。每日备份轮换保留最近3份，迁移备份不参与轮换；数据库内历史信号和成交不删除。备份失败单独记录健康状态，不让已完成复盘丢失。

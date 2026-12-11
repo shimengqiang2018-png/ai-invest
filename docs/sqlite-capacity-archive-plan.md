@@ -39,16 +39,18 @@
 
 ## 运维入口与首轮顺序
 
-以下命令在已安装本版代码的服务器上，以运行库属主执行；开发阶段只在临时库验证。`storage_admin` 不经过 PlanStore 初始化流程，不会把缺失数据库建成空库。
+以下命令先在服务器切到 `/opt/ai-invest-intraday/current`，再以运行库属主 `ai-invest-monitor` 执行，例如 `runuser -u ai-invest-monitor -- /usr/bin/python3.11 -m modules.etf_workspace.storage_admin ...`。运维统一使用 `/usr/bin/python3.11`，与 systemd 服务一致；生产默认 `python3` 为 3.6.8，不能用于本项目存储模块，也不修改系统默认解释器。开发阶段只在临时库验证。`storage_admin` 不经过 PlanStore 初始化流程，不会把缺失数据库建成空库。
 
-1. `python3 -m modules.etf_workspace.storage_admin capacity --runtime /var/lib/ai-invest-intraday` 查看主库、WAL、备份、月库和剩余空间。
-2. `python3 -m modules.etf_workspace.storage_admin rotate --runtime /var/lib/ai-invest-intraday --plan /var/tmp/ai-invest-rotation-review.json` 生成私有清理清单；现存清单不会被覆盖。默认日备和新命名发布备份各保留 3 份。
+每日复盘备份和成功发布都会自动调用轮换。下面的 `rotate` 命令用于人工检查、存量清理及首次登记旧发布快照；预览不会持久登记，只有应用清单后才会让后续自动轮换沿用旧发布名单。
+
+1. `/usr/bin/python3.11 -m modules.etf_workspace.storage_admin capacity --runtime /var/lib/ai-invest-intraday` 查看主库、WAL、备份、月库和剩余空间。
+2. `/usr/bin/python3.11 -m modules.etf_workspace.storage_admin rotate --runtime /var/lib/ai-invest-intraday --plan /var/tmp/ai-invest-rotation-review.json` 生成私有清理清单；现存清单不会被覆盖。默认日备和新命名发布备份各保留 3 份。预览会检查纳入文件的完整性，大库可能耗时较长；只生成清单，不登记旧发布名单，也不删除备份。
 3. 旧发布快照的实际命名为 `pre-...sqlite3` 等，默认属于保护项。检查用途后，可在**重新生成**的清单命令中用重复的 `--legacy-release 精确文件名` 纳入发布组。不使用通配符，不把迁移备份纳入；所有发布组候选（包括应保留的文件）都应列入，不能只列想删的文件。
 4. 检查清单的 retain/delete/protected/errors、有效副本数和可回收字节。执行同样的 rotate 命令并加 `--apply`，使用同一清单、保留参数与旧文件白名单。任何身份或计划变化均重新预览。清理不访问账本表，也不删除月库。
-5. 进入维护窗口，停止 Web、监控及可能写交易库的任务/定时器，并记录原活动状态；以业务用户创建 `storage_admin backup --runtime ... --destination /安全备份目录/首次归档前.sqlite3`。备份目录还包含主库对应的 `.manifests` 清单和 `archives/`，转存时一起带走。
-6. 用 `storage_admin restore --backup /安全备份目录/首次归档前.sqlite3 --destination-runtime /新建的演练目录` 演练恢复，再检查数据库状态、账户/成交和历史证据。**同机备份不能防磁盘故障；首轮清理前应把至少一份完整备份转存到另一台机器或对象存储。**
-7. `storage_admin archive --runtime ... --month YYYY-MM` 先预览；确认候选、空间预算和备份后加 `--apply`。默认仅归档早于上月的月份；若现有流水都在本月/上月，首轮没有可归档历史是正常结果，不声称能立即缩库。可显式用 `--keep-months 1` 仅保留当前月在线，当前月始终禁止归档。维护进程的 SQLite 临时目录应位于有足够空间的磁盘，不能使用受限 tmpfs；可先创建业务用户私有目录并通过进程环境 `SQLITE_TMPDIR=/var/lib/ai-invest-intraday/maintenance-tmp` 指定。
-8. `storage_admin verify --runtime ...` 校验全部已登记月库，核对归档前后账户、成交、持仓和状态文档完全一致，验证历史查询后恢复原活动服务/定时器。归档后再制作一份完整备份并重复离线恢复演练。
+5. 进入维护窗口，停止 Web、监控及可能写交易库的任务/定时器，并记录原活动状态；以业务用户创建 `/usr/bin/python3.11 -m modules.etf_workspace.storage_admin backup --runtime ... --destination /安全备份目录/首次归档前.sqlite3`。备份目录还包含主库对应的 `.manifests` 清单和 `archives/`，转存时一起带走。
+6. 用 `/usr/bin/python3.11 -m modules.etf_workspace.storage_admin restore --backup /安全备份目录/首次归档前.sqlite3 --destination-runtime /新建的演练目录` 演练恢复，再检查数据库状态、账户/成交和历史证据。**同机备份不能防磁盘故障；首轮清理前应把至少一份完整备份转存到另一台机器或对象存储。**
+7. `/usr/bin/python3.11 -m modules.etf_workspace.storage_admin archive --runtime ... --month YYYY-MM` 先预览；确认候选、空间预算和备份后加 `--apply`。默认仅归档早于上月的月份；若现有流水都在本月/上月，首轮没有可归档历史是正常结果，不声称能立即缩库。可显式用 `--keep-months 1` 仅保留当前月在线，当前月始终禁止归档。维护进程的 SQLite 临时目录应位于有足够空间的磁盘，不能使用受限 tmpfs；可先创建业务用户私有目录并通过进程环境 `SQLITE_TMPDIR=/var/lib/ai-invest-intraday/maintenance-tmp` 指定。
+8. `/usr/bin/python3.11 -m modules.etf_workspace.storage_admin verify --runtime ...` 校验全部已登记月库，核对归档前后账户、成交、持仓和状态文档完全一致，验证历史查询后恢复原活动服务/定时器。归档后再制作一份完整备份并重复离线恢复演练。
 
 发布脚本统一把新发布备份放入 `runtime/backups/release-YYYYMMDDTHHMMSS-<commit>.sqlite3`；发布日志仅保存该路径。成功发布后执行统一轮换；轮换失败记录错误并保留额外副本，不因此回滚已健康运行的代码。过去 `/var/backups/ai-invest/` 的副本和日志目录不会被新轮换自动删除，应单独盘点。
 
