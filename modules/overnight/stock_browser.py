@@ -8,7 +8,7 @@ and passes *flat string* query parameters to:
 * :func:`stock_detail`  -> ``GET /api/stocks/detail``
 * :func:`stock_bars`    -> ``GET /api/stocks/bars``
 
-Design constraints (see ``research/20261122-stock-browser/api-contract.md``):
+Design constraints (see ``docs/stock-browser-api-contract.md``):
 
 * The pool is the latest eligible Shanghai/Shenzhen main-board, non-ST list
   from :func:`modules.overnight.latest_universe.load`.  It is not a historical

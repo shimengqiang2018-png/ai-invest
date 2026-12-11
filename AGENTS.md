@@ -92,3 +92,10 @@ validation tools. Keep compatibility with both Claude Code and Codex users.
 - 仅记录实际使用的能力，不将已安装、可用或仅被列出的 skill/MCP 计入。
 - 汇总不包含 Token 用量、统计口径、“不可获取”或“未确认”等字样；
   用户已要求全局去掉该输出，也不要为了统计 Token 去轮询日志。
+
+## 编码规则
+
+- 代码实现要足够优雅
+- 业务真正跑通
+- 充分复用项目已有的基建
+- 不要写一些无用的测试

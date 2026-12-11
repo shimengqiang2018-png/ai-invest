@@ -1,0 +1,62 @@
+{
+  "registered_at": "2026-12-03T15:50:02.510534+08:00",
+  "variants": [
+    [
+      "native",
+      "fixed60"
+    ],
+    [
+      "native",
+      "vol10_63"
+    ],
+    [
+      "native",
+      "vol12_20"
+    ],
+    [
+      "native",
+      "vol15_20"
+    ],
+    [
+      "us",
+      "fixed60"
+    ],
+    [
+      "us",
+      "vol10_63"
+    ],
+    [
+      "us",
+      "vol12_20"
+    ],
+    [
+      "us",
+      "vol15_20"
+    ],
+    [
+      "global",
+      "fixed60"
+    ],
+    [
+      "global",
+      "vol10_63"
+    ],
+    [
+      "global",
+      "vol12_20"
+    ],
+    [
+      "global",
+      "vol15_20"
+    ]
+  ],
+  "known_versions_before": 565,
+  "rules": "12fixedversions: native/USreference/globalreference x fixed60/vol10_63/vol12_20/vol15_20. Legacy8domesticETFsexecuteonly. Foreignsignal25weightedlogregannual250*R2 andownLLT80weakdecline20<-3%,latestFOREIGNmarketdate<Chinaexecutionday andconservativelocalclosetime beforeChina09:00. MapQQQ->Nasdaq,SPY->SP500,DAXperformanceindex->DAX,N225priceindex->Nikkei,GLDUSD->ShanghaiGoldnonidenticalreference. Native domesticLLT/trail5/cooldown5,VIXtermequities,bondpositive60vol3 retained. Foreign replacesdomesticranking,notconvertedintoETFfakehistory;requires26actualETFbars andpriorliquidityrepresentative. Volbudgetmax(nativepast20/63std,latestknownforeign20/63std)whenreferenceused,cap95%,sameasset5ppdeadband. Actualsameclassmutualexclusionstrictengine. Nativecontrolincludesfailedexitretry andadverseticks;notexpectedexactlymatcholdideal-fillmetrics. GLDUSDdoesnotincludeCNFXorlocalgoldbasis,no truepremiumclaim. CNY=XdownloadedbutNOTused becausepublicationclosevintageunproven. HSIunusedlegacy8pool.",
+  "execution": "Same strictengine asmultispeed:adverseslipthen.001tickroundbuyup/selldown,zerovolumeno fill,flatadversegapproxyblock,samegroupbuyblockifoldsellfails,100buylots,T+1,realcash/paydates/splits,63594.05initial,commission5e-5min.2,5/10bp+extra1Chinasessiondelay. DailycloseDD. Bothdomesticpricechannels sharecorpactions, foreignYahooONEunverifiedindependentpricechannel,Stooqprobesfailed(retained),noactualfee/orderbookcapacityproof. Additionalforeignindependentcrosscheck+latestdatarequiredforANYnumericqualifier.",
+  "evaluation": "All12baselines4windows;top3fullratioandanyfullnumericqualifier getremaining5source/cost/delayscenarios2windows. Otherspartialcoverage cannotpass. Requirefull2015-2026CAGR>=15%,DD<=15%,ratio>=2 andstressconsistency. No pristineholdout, knowntrialcount565+12=577conditionalonprior24finishing.",
+  "data": "Foreignrawarchive2012-2026Dec2/3includespartialcurrentdaybutstrictlylater-than-signal observationsNEVERused. ETFpricesend2026Dec1. ForeignadjustedclosesforETFdividendreturn,priceindexesotherwise. Currency/exposurebasisnotclaimedidentical. Closeavailabilityassumedconservative16:15NY/17:45Germany/15:45Japan;notvintagearchive.",
+  "primary_sources": [
+    "https://www.invesco.com/us/en/financial-products/etfs/invesco-qqq-trust-series-1.html",
+    "https://www.ssga.com/library-content/products/factsheets/etfs/us/factsheet-us-en-gld.pdf"
+  ]
+}
