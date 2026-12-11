@@ -123,15 +123,17 @@ def link_release(target):
     os.replace(next_link, APP / 'current')
 
 
-def require_maintenance_window(now=None):
+def require_maintenance_window(now=None, allow_during_market=False):
     now = now or datetime.now(ZoneInfo('Asia/Shanghai'))
-    if now.weekday() < 5 and '08:50' <= now.strftime('%H:%M') < '16:10':
+    if not allow_during_market and now.weekday() < 5 and '08:50' <= now.strftime('%H:%M') < '16:10':
         raise RuntimeError('Deploy before 08:50 or after 16:10; scheduled jobs must also be idle')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--commit', required=True)
+    parser.add_argument('--allow-during-market', action='store_true',
+                        help='use only for an explicitly authorized brief market-hours interruption')
     args = parser.parse_args()
     if os.geteuid() != 0 or not re.fullmatch(r'[0-9a-f]{40}', args.commit):
         parser.error('root and a full 40-character commit hash are required')
@@ -139,7 +141,7 @@ def main():
     lock = open('/run/ai-invest-deploy.lock', 'a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     now = datetime.now(ZoneInfo('Asia/Shanghai'))
-    require_maintenance_window(now)
+    require_maintenance_window(now, allow_during_market=args.allow_during_market)
     if not (APP / 'current').is_symlink():
         raise RuntimeError('Expected an existing production release')
     if not REPO.exists():
@@ -231,7 +233,7 @@ def main():
     os.chmod(momentum_cache, 0o750)
     stopped = False
     try:
-        require_maintenance_window()
+        require_maintenance_window(allow_during_market=args.allow_during_market)
         stopped = True
         run('systemctl', 'stop', *[u for u in TIMERS if enabled_before[u]])
         require_idle_jobs()
@@ -263,6 +265,7 @@ def main():
                   'business_unchanged': True, 'unit_paths_updated': list(unit_changes),
                   'health': 'ok', 'services': {u: active(u) for u in SERVICES},
                   'database_backup': str(release_backup)}
+        result['allow_during_market'] = args.allow_during_market
         try:
             result['backup_rotation'] = rotate_database_backups(release)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:

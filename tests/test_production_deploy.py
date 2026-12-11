@@ -41,3 +41,9 @@ class DeploymentGuardsTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             deploy.require_maintenance_window(datetime(2026, 12, 11, 8, 50))
         deploy.require_maintenance_window(datetime(2026, 12, 11, 16, 10))
+
+    def test_market_hours_override_requires_explicit_option(self):
+        now = datetime(2026, 12, 11, 10, 15)
+        with self.assertRaises(RuntimeError):
+            deploy.require_maintenance_window(now)
+        deploy.require_maintenance_window(now, allow_during_market=True)
