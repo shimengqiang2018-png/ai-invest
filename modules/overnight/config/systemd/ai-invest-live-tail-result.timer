@@ -1,0 +1,13 @@
+[Unit]
+Description=Deliver daily tail selection results with bounded Feishu retries
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 14:57:00 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 15:00,05,15,30:00 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 16:00:00 Asia/Shanghai
+AccuracySec=1s
+Persistent=true
+Unit=ai-invest-live-tail-result.service
+
+[Install]
+WantedBy=timers.target

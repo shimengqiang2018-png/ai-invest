@@ -55,3 +55,19 @@ journalctl -u ai-invest-live-tail-signal.service
 官方站点缺少中间证书时，安装脚本获取证书AIA列出的DigiCert中间证书，先用certifi公共根验证签名链，再拼接私有CA bundle。仅官方行业下载通过`AI_INVEST_INDUSTRY_CA_FILE`使用该链；始终校验证书、主机名和有效期，不关闭TLS验证。保留原始XLS哈希和下载记录。
 
 2026-12-10部署时已收盘，所以仅验证数据、流程、定时配置和诊断通知，禁止倒签今日交易信号。盘中供应商发布时间和全流程时延须在下一交易时段验收；不承诺每天都有满足条件的买入信号。
+
+## 每日结果通知兜底
+
+`modules.overnight.daily_result` 是独立于选股进程的结果汇总任务，不调用选股引擎、不修改买入信号及其发送记录。
+
+- 每个工作日14:57检查当天落库结果，无论有候选、无候选、数据不足、执行失败，均发送飞书汇总；没有当天扫描记录、数据库不可读或进程中断，也会形成明确失败结论。
+- 15:00、15:05、15:15、15:30及16:00重试未确认的汇总。当天已经取得飞书受理回执则不再重复发送。
+- 汇总不包含可执行限价，明确标注已过买入有效期。原买入消息受理不明时，允许重试这份非交易指令的汇总，不重发原买入提示。
+- 已确认休市的工作日发送休市结论。服务器完全离线或飞书持续不可达时不能保证送达；未确认回执会保留在本地。
+- 汇总记录位于 `/var/lib/ai-invest-intraday/live-tail/daily-results/YYYY-MM-DD.json`；原始选股库仍为同目录的 `signals.sqlite`。
+
+对应unit：`ai-invest-live-tail-result.service` / `.timer`，模板位于本模块的 `config/systemd/`。预览命令（不发送、不落库）：
+
+```sh
+python3 -m modules.overnight.daily_result --dry-run
+```
