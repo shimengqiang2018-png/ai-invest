@@ -168,6 +168,18 @@ def intraday_coverage(bars,day,config=None,as_of=None):
 
 def backup_review(store,day,now):
     if hasattr(store,'db'):
+        # Reuse the existing daily review schedule for a capacity observation.
+        # Failure here must not discard the completed business review or stop
+        # an otherwise possible backup.
+        try:
+            from modules.etf_workspace.storage.backup import capacity_status
+            capacity=capacity_status(store.runtime)
+            store.db.write_document(store.runtime/'health/storage-capacity.json',{
+                'at':now.isoformat(),'status':'warning' if capacity['alerts'] else 'complete',
+                **capacity})
+        except Exception as exc:
+            store.db.write_document(store.runtime/'health/storage-capacity.json',{
+                'at':now.isoformat(),'status':'failed','error':type(exc).__name__})
         try:
             destination=store.db.daily_backup(day)
             store.db.write_document(store.runtime/'health/backup.json',{'at':now.isoformat(),'status':'complete','path':str(destination)})

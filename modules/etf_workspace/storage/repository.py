@@ -64,13 +64,8 @@ class SQLiteBackend:
         finally:conn.close()
         os.chmod(self.path,0o600)
     def backup(self,destination):
-        destination=Path(destination);destination.parent.mkdir(parents=True,exist_ok=True)
-        temp=destination.with_name(destination.name+'.tmp')
-        source=self.connect_existing();target=sqlite3.connect(temp)
-        try:source.backup(target);target.commit()
-        finally:target.close();source.close()
-        os.chmod(temp,0o600);os.replace(temp,destination)
-        return str(destination)
+        from .backup import create_backup
+        return create_backup(self.path,destination)
 
 class TradingRepository:
     def __init__(self,runtime,backend=None):
@@ -79,6 +74,12 @@ class TradingRepository:
     def context(self,path):
         value=Path(path).resolve().relative_to(self.runtime).as_posix()
         return 'legacy' if value=='.' else value
+    def _archive_catalog(self,c):
+        from .archive import read_catalog
+        return read_catalog(c)
+    def _open_archive(self,entry,refresh=False):
+        from .archive import open_archive
+        return open_archive(self,entry,refresh=refresh)
     def _upsert(self,c,table,values,conflict):
         # All identifiers come from internal schema definitions; data uses placeholders.
         if table not in TABLES or not set(values)<=set(x[0] for x in TABLES[table][1]):raise ValueError('invalid repository schema field')
@@ -231,18 +232,58 @@ class TradingRepository:
             self._evaluation(c,context,value)
             for path,payload in (documents or {}).items():self._document(c,self.key(path),payload)
     def journal(self,path,limit=None):
-        path=Path(path);args=[]
-        if path.parent.name=='evaluations':
-            query='SELECT payload_json FROM evaluations WHERE context_key=? AND trade_date=? ORDER BY evaluated_at';args=[self.context(path.parent.parent),path.stem]
-        elif path.name=='signals.jsonl':
-            query="SELECT payload_json FROM signals WHERE context_key=? AND stage='notification' ORDER BY emitted_at";args=[self.context(path.parent)]
-        else:query='SELECT payload_json FROM event_journal WHERE context_key=? ORDER BY recorded_at';args=[self.context(path.parent)]
-        if limit:
-            if type(limit) is not int or limit<1:raise ValueError("journal limit must be a positive integer")
-            query+=" DESC LIMIT ?";args.append(limit)
-        with self.backend.transaction() as c:rows=c.execute(query,args).fetchall()
-        if limit:rows.reverse()
-        return [json.loads(r[0]) for r in rows]
+        """在线记录 + 同一主库读事务中的归档清单，按全字段去重并按稳定时间/ID 排序。
+
+        limit 是合并后的最新 N 条：每个数据源各取 N 后合并、逐源裁剪，
+        并在返回前按最终主键回查所有源以检出被 LIMIT 截断的全字段冲突。
+        通知 signals 仍只在主库。
+        """
+        if limit is not None and (type(limit) is not int or limit<1):
+            raise ValueError("journal limit must be a positive integer")
+        path=Path(path)
+        from contextlib import ExitStack
+        from .archive import (read_catalog, open_archive, table_columns,
+                              JournalMerger, journal_sources_query)
+        with self.backend.transaction() as c:
+            catalog=read_catalog(c)
+            with ExitStack() as stack:
+                if path.parent.name=='evaluations':
+                    day=path.stem;month=day[:7]
+                    cols=table_columns('evaluations')
+                    merger=JournalMerger(cols,'evaluation_id','evaluated_at',limit=limit)
+                    where='context_key=? AND trade_date=?'
+                    args=[self.context(path.parent.parent),day]
+                    sources=[c]
+                    entry=catalog.get(month)
+                    if entry:
+                        sources.append(stack.enter_context(open_archive(self,entry)))
+                    for source in sources:
+                        q,a=journal_sources_query('evaluations',cols,where,args,
+                                                  'evaluation_id','evaluated_at',limit)
+                        merger.add(source.execute(q,a))
+                    merger.check_conflicts(sources,'evaluations',where,args)
+                    return merger.result()
+                if path.name=='signals.jsonl':
+                    query="SELECT payload_json FROM signals WHERE context_key=? AND stage='notification' ORDER BY emitted_at"
+                    args=[self.context(path.parent)]
+                    if limit:
+                        query+=" DESC LIMIT ?";args.append(limit)
+                    rows=c.execute(query,args).fetchall()
+                    if limit:rows.reverse()
+                    return [json.loads(r[0]) for r in rows]
+                cols=table_columns('event_journal')
+                merger=JournalMerger(cols,'event_id','recorded_at',limit=limit)
+                where='context_key=?'
+                args=[self.context(path.parent)]
+                sources=[c]
+                for month in sorted(catalog):
+                    sources.append(stack.enter_context(open_archive(self,catalog[month])))
+                for source in sources:
+                    q,a=journal_sources_query('event_journal',cols,where,args,
+                                              'event_id','recorded_at',limit)
+                    merger.add(source.execute(q,a))
+                merger.check_conflicts(sources,'event_journal',where,args)
+                return merger.result()
     def reviews(self,before=None,limit=30):
         with self.backend.transaction() as c:
             rows=c.execute('SELECT payload_json FROM daily_reviews WHERE trade_date<=? ORDER BY trade_date DESC LIMIT ?',(before or '9999-12-31',limit)).fetchall()
@@ -250,12 +291,17 @@ class TradingRepository:
     def backup(self,destination):
         return self.backend.backup(destination)
     def daily_backup(self,day,keep=3):
-        folder=self.runtime/'backups';destination=folder/(str(day)+'.sqlite3')
-        result=self.backup(destination)
-        # Only our generated dated backups rotate; canonical data and migration backups remain.
-        dated=sorted(p for p in folder.glob('????-??-??.sqlite3') if p.stem[:4].isdigit())
-        for old in dated[:-keep]:old.unlink()
-        return result
+        from datetime import date
+        from .backup import apply_rotation,backup_inventory,maintenance_lock,validate_keep
+        validate_keep(keep)
+        name=str(day)
+        if date.fromisoformat(name).isoformat()!=name:
+            raise ValueError('每日备份日期必须是 YYYY-MM-DD')
+        with maintenance_lock(self.runtime):
+            result=self.backup(self.runtime/'backups'/(name+'.sqlite3'))
+            plan=backup_inventory(self.runtime,keep_daily=keep,keep_release=3)
+            apply_rotation(self.runtime,keep_daily=keep,keep_release=3,expected_plan=plan)
+            return result
     def status(self):
         with self.backend.transaction() as c:
             integrity=c.execute('PRAGMA integrity_check').fetchone()[0];foreign=[tuple(r) for r in c.execute('PRAGMA foreign_key_check')]
@@ -273,7 +319,12 @@ class TradingRepository:
             context=self.runtime if p.get('legacy_runtime') else self.runtime/'plan-runs'/p['id'];context.mkdir(parents=True,exist_ok=True)
             for name in ('events.jsonl','signals.jsonl'):
                 rows=self.journal(context/name);(context/name).write_text(''.join(encode(r)+'\n' for r in rows))
-        with self.backend.transaction() as c:groups=c.execute('SELECT DISTINCT context_key,trade_date FROM evaluations').fetchall()
-        for context,day in groups:
+        with self.backend.transaction() as c:
+            groups={tuple(r) for r in c.execute('SELECT DISTINCT context_key,trade_date FROM evaluations')}
+            catalog=self._archive_catalog(c)
+        for month in sorted(catalog):
+            with self._open_archive(catalog[month]) as ac:
+                groups.update(tuple(r) for r in ac.execute('SELECT DISTINCT context_key,trade_date FROM evaluations'))
+        for context,day in sorted(groups):
             folder=self.runtime if context=='legacy' else self.runtime/context;path=folder/'evaluations'/f'{day}.jsonl';path.parent.mkdir(parents=True,exist_ok=True)
             path.write_text(''.join(encode(r)+'\n' for r in self.journal(path)))

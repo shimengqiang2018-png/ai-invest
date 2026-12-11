@@ -1,0 +1,17 @@
+{
+  "date": "2026-12-11",
+  "production_modified": false,
+  "files": {
+    "docs/sqlite-capacity-archive-plan.md": "e8bfbcf986ff1de6298928f04f9940f054e3f39bb25b120ef7ddb9688a3568f3",
+    "docs/trading-database.md": "ffb1532263ade5f5f54bad502c8e584852d17da45d1fe04acc89484ce9567211",
+    "modules/etf_workspace/storage/backup.py": "88c903275f78d693d2694935ca3116af28af05d89a18eeedc3c42fdba24218ef",
+    "modules/etf_workspace/storage/archive.py": "9477ca52d1fa8c1d6f9fc14be98ef1e1acac13e66fbb4337caeed8d5ecf962e2",
+    "modules/etf_workspace/storage/repository.py": "286982613e33d23200f4c570d7ac7fe1a40dd31e67c0272e2444e6deed56e171",
+    "modules/etf_workspace/storage_admin.py": "3d13d208adf2db2a686c17171e2f2d8949b8292c4d9074ff89b3a198a37acd56",
+    "modules/etf_workspace/daily_trade_review.py": "d77e7dee555dcb639256a1338800ded6aabe11f8022b604c65440561cc3e6c63",
+    "scripts/deploy-production.py": "3924acfdeba48e8e4e6dca92c8e66b24856c8ffc270304e1e908c41fc7b5ab23",
+    "modules/etf_workspace/tests/test_storage_backup.py": "022ac0bffd763a23caf0c40420557cb668115370978b8863bde6f4e3c723dc2c",
+    "modules/etf_workspace/tests/test_storage_archive.py": "fb671646f4e17d7d4f76f1c29e758cb2b83cb030042ebfaf614d3bbe9af2cd9c",
+    "modules/etf_workspace/tests/test_storage_governance_integration.py": "c43fdc72d8cf55e3578e2cd16f6d3c993e050528e4a7c003d2c0d4e94f182fa3"
+  }
+}

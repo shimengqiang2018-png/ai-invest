@@ -7,7 +7,9 @@
 `modules/etf_workspace/storage/`是唯一数据库实现边界：
 
 - `contracts.py`：业务Repository协议。
-- `repository.py`：SQLite连接、事务、迁移、规范化索引及备份；所有SQL仅在这里和建表模块。
+- `repository.py`：SQLite连接、事务、迁移、规范化索引及业务读写；SQL留在storage边界内。
+- `backup.py`：完整在线备份、恢复、清单轮换、容量预算及维护锁。
+- `archive.py`：历史四表的不可变月库、清单切换、证据查询及完整性校验。
 - `schema.py`：带中文表/字段说明的逻辑结构与版本。
 - `schema.sql`：由结构定义生成的可审阅建表脚本，字段逐项注释。
 - `__init__.py`：驱动工厂与业务存储入口。未实现驱动直接报错，不会悄悄改用文件。
@@ -43,6 +45,12 @@ python3 modules/etf_workspace/trading_db_admin.py backup --runtime /var/lib/ai-i
 ```
 
 收盘复盘保存后使用SQLite在线备份API写入`runtime/backups/YYYY-MM-DD.sqlite3`；备份不依赖直接复制正在写入的WAL主文件。每日备份轮换保留最近3份，迁移备份不参与轮换；数据库内历史信号和成交不删除。备份失败单独记录健康状态，不让已完成复盘丢失。
+
+2026-12-11容量治理改造增加发布备份轮换（默认3份）、备份完整性与空间预检、每日容量健康记录。旧发布文件必须按精确文件名显式纳入，未知文件和迁移备份继续保护。日备和发布组独立轮换，某组有效副本不足时保留该组全部，不阻断另一组正常轮换。
+
+历史`market_snapshots`、`evaluations`、`market_quotes`、`event_journal`可按月迁入`runtime/archives/`，默认保留当前月及上月在线；所有实时业务写入继续使用主库原有事务。月库先持久化，之后主库同一事务登记清单并删除已校验流水；账本、成交、持仓、状态文档及信号留在主库。历史查询和显式导出会合并月库。
+
+归档后的完整备份由主SQLite文件、其`.manifests`目录和同级`archives/`共同组成。恢复请使用`modules/etf_workspace/storage_admin.py restore`到全新目录，不要仅复制主库。旧版无归档引用的自包含数据库备份仍支持恢复。详细方案、命令、维护窗口和回滚限制见[SQLite容量治理与历史归档方案](sqlite-capacity-archive-plan.md)。
 
 切回旧文件版本前先停止写入进程，使用`export`命令从数据库导出最新兼容JSON/JSONL，再切换程序版本；不能直接把迁移前旧文件当作当前账本。正常启动不会自动导出或丢弃数据库。
 

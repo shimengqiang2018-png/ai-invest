@@ -14,8 +14,6 @@ import pwd
 import sys
 from pathlib import Path
 import re
-import shutil
-import sqlite3
 import subprocess
 import tarfile
 import tempfile
@@ -85,16 +83,24 @@ def business_snapshot():
     return json.loads(run(*command, capture_output=True).stdout)
 
 
-def backup_database(destination):
-    """Create a consistent private backup as the owner of SQLite sidecars."""
-    with tempfile.TemporaryDirectory(prefix="ai-invest-backup-", dir="/var/tmp") as directory:
-        owner = pwd.getpwnam("ai-invest-monitor")
-        os.chown(directory, owner.pw_uid, owner.pw_gid)
-        temporary = Path(directory) / "trading.sqlite3"
-        code = 'import sqlite3,sys; source=sqlite3.connect("file:%s/trading.sqlite3?mode=ro"%sys.argv[1],uri=True); target=sqlite3.connect(sys.argv[2]); source.backup(target); assert target.execute("PRAGMA quick_check").fetchone()[0]=="ok"; target.close(); source.close()'
-        run("runuser", "-u", "ai-invest-monitor", "--", sys.executable, "-c", code, str(RUNTIME), str(temporary))
-        shutil.move(temporary, destination)
-        os.chmod(destination, 0o600)
+def backup_database(destination, code_root=None):
+    """Back up the main database and referenced monthly archives as their owner."""
+    code_root = Path(code_root or Path(__file__).resolve().parents[1])
+    code = ('import sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); '
+            'from modules.etf_workspace.storage.backup import create_backup; '
+            'create_backup(Path(sys.argv[2])/"trading.sqlite3",Path(sys.argv[3]))')
+    run("runuser", "-u", "ai-invest-monitor", "--", sys.executable, "-c", code,
+        str(code_root), str(RUNTIME), str(destination))
+
+
+def rotate_database_backups(code_root):
+    """Rotate recognized backups only after a successful deployment."""
+    code = ('import json,sys; sys.path.insert(0,sys.argv[1]); '
+            'from modules.etf_workspace.storage.backup import backup_inventory,apply_rotation; '
+            'plan=backup_inventory(sys.argv[2]); '
+            'print(json.dumps(apply_rotation(sys.argv[2],expected_plan=plan)))')
+    return json.loads(run('runuser', '-u', 'ai-invest-monitor', '--', sys.executable,
+                          '-c', code, str(code_root), str(RUNTIME), capture_output=True).stdout)
 
 
 def health():
@@ -231,7 +237,10 @@ def main():
         require_idle_jobs()
         run('systemctl', 'stop', *[u for u in SERVICES if enabled_before[u]])
         before = business_snapshot()
-        backup_database(log_dir / 'trading.sqlite3')
+        release_backup = RUNTIME / 'backups' / (
+            'release-' + now.strftime('%Y%m%dT%H%M%S') + '-' + args.commit[:12] + '.sqlite3')
+        backup_database(release_backup, code_root=release)
+        (log_dir / 'database-backup.json').write_text(json.dumps({'path': str(release_backup)}))
         (log_dir / 'before.json').write_text(json.dumps(before, indent=2))
         for path, (_, content) in file_changes.items():
             Path(path).write_bytes(content)
@@ -252,7 +261,14 @@ def main():
         run('systemctl', 'start', *[u for u in TIMERS if enabled_before[u]])
         result = {'commit': args.commit, 'release': str(release), 'previous': str(previous),
                   'business_unchanged': True, 'unit_paths_updated': list(unit_changes),
-                  'health': 'ok', 'services': {u: active(u) for u in SERVICES}}
+                  'health': 'ok', 'services': {u: active(u) for u in SERVICES},
+                  'database_backup': str(release_backup)}
+        try:
+            result['backup_rotation'] = rotate_database_backups(release)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            # Housekeeping cannot invalidate a healthy code deployment or erase
+            # the freshly verified backup; leave extra copies and report it.
+            result['backup_rotation'] = {'status': 'failed', 'error': str(error)}
         (log_dir / 'deployment.json').write_text(json.dumps(result, indent=2))
         print(json.dumps(result))
     except BaseException as failure:
