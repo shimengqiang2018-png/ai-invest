@@ -96,12 +96,15 @@ class GovernanceIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.admin([*command, '--apply'])
 
-    def test_underfilled_release_group_does_not_allow_daily_backup_growth(self):
-        self.repo.backup(self.runtime / 'backups/release-20261201T120000.sqlite3')
+    def test_default_global_retention_keeps_only_newest_backup(self):
+        # 默认策略是全局只留最新 1 份（跨日备/发布），不再是日备 1 + 发布 1。
+        release = self.runtime / 'backups/release-20261201T120000.sqlite3'
+        self.repo.backup(release)
         for day in ('2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04'):
             self.repo.daily_backup(day)
-        self.assertEqual(len(list((self.runtime / 'backups').glob('2026-??-??.sqlite3'))), 1)
-        self.assertTrue((self.runtime / 'backups/release-20261201T120000.sqlite3').is_file())
+        remaining = sorted(p.name for p in (self.runtime / 'backups').glob('*.sqlite3'))
+        self.assertEqual(remaining, ['2026-12-04.sqlite3'])
+        self.assertFalse(release.is_file())
 
     def test_invalid_daily_retention_cannot_create_a_backup(self):
         for keep in (0, -1, True):

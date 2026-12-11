@@ -27,9 +27,7 @@ def nonnegative_int(value):
 
 
 def parser():
-    from modules.etf_workspace.storage.backup import (
-        DEFAULT_KEEP_DAILY, DEFAULT_KEEP_RELEASE,
-    )
+    from modules.etf_workspace.storage.backup import DEFAULT_KEEP_TOTAL
     command = argparse.ArgumentParser(description=__doc__)
     commands = command.add_subparsers(dest='action', required=True)
     capacity = commands.add_parser('capacity', help='read-only capacity inventory')
@@ -40,8 +38,13 @@ def parser():
     backup.add_argument('--reserve-bytes', type=nonnegative_int, default=1024**3)
     rotate = commands.add_parser('rotate', help='preview rotation, or apply an unchanged saved plan')
     rotate.add_argument('--runtime', type=Path, required=True)
-    rotate.add_argument('--keep-daily', type=positive_int, default=DEFAULT_KEEP_DAILY)
-    rotate.add_argument('--keep-release', type=positive_int, default=DEFAULT_KEEP_RELEASE)
+    rotate.add_argument('--keep-total', type=positive_int, default=None,
+                        help='retain the newest N backups across daily and release files '
+                             f'(default: {DEFAULT_KEEP_TOTAL})')
+    rotate.add_argument('--keep-daily', type=positive_int, default=None,
+                        help='legacy category mode: retain N daily backups')
+    rotate.add_argument('--keep-release', type=positive_int, default=None,
+                        help='legacy category mode: retain N release backups')
     rotate.add_argument('--legacy-release', action='append', default=None, metavar='BASENAME',
                         help='explicitly enroll an old release backup by exact filename')
     rotate.add_argument('--plan', type=Path, required=True)
@@ -102,7 +105,8 @@ def execute(args):
         return {'backup': backup.create_backup(runtime / 'trading.sqlite3', args.destination,
                                                 reserve_bytes=args.reserve_bytes)}
     if args.action == 'rotate':
-        options = {'keep_daily': args.keep_daily, 'keep_release': args.keep_release,
+        options = {'keep_total': args.keep_total,
+                   'keep_daily': args.keep_daily, 'keep_release': args.keep_release,
                    'legacy_release_names': args.legacy_release}
         if args.apply:
             if args.plan.is_symlink():

@@ -471,12 +471,19 @@ class BackupTests(unittest.TestCase):
 
     def test_invalid_keep_values_rejected(self):
         make_source(self.root)
-        for value in (True, False, 0, -1, 1.5, "3", None):
+        for value in (True, False, 0, -1, 1.5, "3"):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     b.backup_inventory(self.root, keep_daily=value)
                 with self.assertRaises(ValueError):
                     b.apply_rotation(self.root, keep_release=value)
+                with self.assertRaises(ValueError):
+                    b.apply_rotation(self.root, keep_total=value)
+        # 混传全局总量与旧分类参数必须拒绝，避免两种语义互相覆盖。
+        with self.assertRaises(ValueError):
+            b.backup_inventory(self.root, keep_total=2, keep_daily=1)
+        with self.assertRaises(ValueError):
+            b.apply_rotation(self.root, keep_total=2, keep_release=1)
         self.assertEqual(b.validate_keep(3), 3)
 
     def test_rotation_preview_and_apply_are_exact(self):
@@ -858,6 +865,145 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(preview["delete"], [])
         self.assertTrue(preview["sufficient"])
         self.assertFalse((self.root / "backups").exists())
+
+    # -- global (total) retention -----------------------------------------
+
+    def _stamp(self, path, seconds):
+        stamp = seconds * 10**9
+        os.utime(path, ns=(stamp, stamp))
+        return path
+
+    def test_global_total_retention_keeps_newest_across_daily_and_release(self):
+        folder = self.root / "backups"
+        folder.mkdir(parents=True)
+        names = [
+            "2026-12-01.sqlite3",
+            "2026-12-02.sqlite3",
+            "release-20261203T120000.sqlite3",
+        ]
+        for index, name in enumerate(names):
+            self._stamp(make_trading_db(folder / name), 1_700_000_000 + index)
+        preview = b.backup_inventory(self.root)
+        self.assertEqual(preview["policy"], "global")
+        self.assertEqual(preview["mode"], "total")
+        self.assertEqual(preview["keep_total"], 1)
+        self.assertEqual(preview["categories"]["total"]["keep"], 1)
+        self.assertEqual(preview["retained"], [names[2]])
+        self.assertEqual(preview["delete"], names[:2])
+        report = b.apply_rotation(self.root, expected_plan=preview)
+        self.assertEqual(report["policy"], "global")
+        self.assertEqual(report["deleted"], names[:2])
+        self.assertEqual(
+            sorted(path.name for path in folder.glob("*.sqlite3")), [names[2]]
+        )
+
+    def test_global_keep_total_selects_newest_n_by_mtime(self):
+        folder = self.root / "backups"
+        folder.mkdir(parents=True)
+        names = [f"2026-12-0{day}.sqlite3" for day in range(1, 5)]
+        for index, name in enumerate(names):
+            self._stamp(make_trading_db(folder / name), 1_700_000_000 + index)
+        preview = b.backup_inventory(self.root, keep_total=2)
+        self.assertEqual(preview["mode"], "total")
+        self.assertEqual(preview["keep_total"], 2)
+        self.assertEqual(sorted(preview["retained"]), names[2:])
+        self.assertEqual(preview["delete"], names[:2])
+        b.apply_rotation(self.root, keep_total=2, expected_plan=preview)
+        self.assertEqual(sorted(path.name for path in folder.glob("*.sqlite3")), names[2:])
+
+    def test_global_retention_fails_closed_when_newest_is_invalid(self):
+        folder = self.root / "backups"
+        folder.mkdir(parents=True)
+        older = self._stamp(make_trading_db(folder / "2026-12-01.sqlite3"), 1_700_000_000)
+        newer = folder / "2026-12-02.sqlite3"
+        newer.write_bytes(b"corrupt-newest")
+        self._stamp(newer, 1_700_000_100)
+        preview = b.backup_inventory(self.root)
+        self.assertFalse(preview["sufficient"])
+        self.assertEqual(preview["delete"], [])
+        self.assertIn(newer.name, preview["errors"])
+        report = b.apply_rotation(self.root)
+        self.assertEqual(report["deleted"], [])
+        self.assertTrue(older.is_file())
+        self.assertTrue(newer.is_file())
+
+    def test_global_retention_deletes_older_corrupt_without_rescanning(self):
+        folder = self.root / "backups"
+        folder.mkdir(parents=True)
+        corrupt = folder / "2026-12-01.sqlite3"
+        corrupt.write_bytes(b"corrupt-old")
+        self._stamp(corrupt, 1_700_000_000)
+        newest = self._stamp(
+            make_trading_db(folder / "2026-12-02.sqlite3"), 1_700_000_100
+        )
+        real = b._check_backup_file
+        calls = []
+
+        def spy(path):
+            calls.append(Path(path).name)
+            return real(path)
+
+        with patch.object(b, "_check_backup_file", side_effect=spy):
+            preview = b.backup_inventory(self.root)
+        # 只有最新保留副本被完整校验，旧损坏副本不再被读取。
+        self.assertEqual(calls, [newest.name])
+        self.assertTrue(preview["sufficient"])
+        self.assertEqual(preview["delete"], [corrupt.name])
+
+        calls.clear()
+        with patch.object(b, "_check_backup_file", side_effect=spy):
+            report = b.apply_rotation(self.root, expected_plan=preview)
+        # apply 在锁内生成的 inventory 已校验保留副本，后续不再重复全库扫描。
+        self.assertEqual(calls, [newest.name])
+        self.assertEqual(report["deleted"], [corrupt.name])
+        self.assertFalse(corrupt.exists())
+        self.assertTrue(newest.is_file())
+
+    def test_global_and_category_plans_cannot_be_mixed(self):
+        self._dailies(["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"])
+        category = b.backup_inventory(self.root, keep_daily=1, keep_release=1)
+        self.assertEqual(category["mode"], "category")
+        with self.assertRaises(b.RotationConflict):
+            b.apply_rotation(self.root, expected_plan=category)
+        global_plan = b.backup_inventory(self.root)
+        self.assertEqual(global_plan["mode"], "total")
+        with self.assertRaises(b.RotationConflict):
+            b.apply_rotation(
+                self.root,
+                keep_daily=1,
+                keep_release=1,
+                expected_plan=global_plan,
+            )
+        self.assertEqual(len(list((self.root / "backups").glob("*.sqlite3"))), 4)
+
+    def test_global_retention_protects_unknown_links_and_directories(self):
+        folder = self.root / "backups"
+        folder.mkdir(parents=True)
+        self._stamp(
+            make_trading_db(folder / "2026-12-01.sqlite3"), 1_700_000_000
+        )
+        self._stamp(
+            make_trading_db(folder / "2026-12-02.sqlite3"), 1_700_000_100
+        )
+        (folder / "post-migration.sqlite3").write_bytes(b"migration")
+        (folder / "2026-12-09.sqlite3").mkdir()
+        target = make_trading_db(folder / "2026-12-10-target.sqlite3")
+        (folder / "2026-12-10.sqlite3").symlink_to(target)
+        preview = b.backup_inventory(self.root)
+        self.assertEqual(preview["delete"], ["2026-12-01.sqlite3"])
+        for name in (
+            "post-migration.sqlite3",
+            "2026-12-09.sqlite3",
+            "2026-12-10.sqlite3",
+        ):
+            self.assertIn(name, preview["protected"])
+        b.apply_rotation(self.root, expected_plan=preview)
+        for name in (
+            "post-migration.sqlite3",
+            "2026-12-09.sqlite3",
+            "2026-12-10.sqlite3",
+        ):
+            self.assertTrue(os.path.lexists(folder / name))
 
     # -- initialization / catalog / legacy whitelist -----------------------
 

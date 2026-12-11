@@ -37,6 +37,7 @@ from .schema import SCHEMA_VERSION, TABLES
 
 
 RESERVE_BYTES = 1024 * 1024 * 1024
+DEFAULT_KEEP_TOTAL = 1
 DEFAULT_KEEP_DAILY = 1
 DEFAULT_KEEP_RELEASE = 1
 LOCK_NAME = ".storage-maintenance.lock"
@@ -75,6 +76,52 @@ def validate_keep(value: Any, name: str = "keep") -> int:
     if value < 1:
         raise ValueError(f"{name} 必须 >=1，拒绝 0 或负数：{value!r}")
     return value
+
+
+def _resolve_retention(
+    keep_daily: Any = None,
+    keep_release: Any = None,
+    keep_total: Any = None,
+) -> dict[str, Any]:
+    """在“全局总量”和旧的“按分类”之间做唯一、无歧义的决策。
+
+    * 都未传：默认全局保留 ``DEFAULT_KEEP_TOTAL`` 份。
+    * 只传 ``keep_total``：全局保留 N 份。
+    * 传任一分类参数：旧分类模式，另一分类缺省补 1。
+    * 混传总量与分类参数：拒绝，避免两种语义互相覆盖。
+    """
+    if keep_total is not None:
+        if keep_daily is not None or keep_release is not None:
+            raise ValueError("keep_total 不能与 keep_daily/keep_release 同时指定")
+        total = validate_keep(keep_total, "keep_total")
+        return {
+            "policy": "global",
+            "mode": "total",
+            "keep_total": total,
+            "keep_daily": None,
+            "keep_release": None,
+        }
+    if keep_daily is None and keep_release is None:
+        total = validate_keep(DEFAULT_KEEP_TOTAL, "keep_total")
+        return {
+            "policy": "global",
+            "mode": "total",
+            "keep_total": total,
+            "keep_daily": None,
+            "keep_release": None,
+        }
+    return {
+        "policy": "category",
+        "mode": "category",
+        "keep_total": None,
+        "keep_daily": validate_keep(
+            DEFAULT_KEEP_DAILY if keep_daily is None else keep_daily, "keep_daily"
+        ),
+        "keep_release": validate_keep(
+            DEFAULT_KEEP_RELEASE if keep_release is None else keep_release,
+            "keep_release",
+        ),
+    }
 
 
 def _validate_reserve(value: Any) -> int:
@@ -174,9 +221,14 @@ def _write_allowlist_file(runtime: Path | str, names: Any) -> None:
 
 
 def _validated_allowlist_names(
-    runtime: Path | str, names: Any
+    runtime: Path | str, names: Any, *, metadata_only: bool = False
 ) -> frozenset[str]:
-    """只登记当前存在且通过完整校验的普通文件；缺失/链接/损坏不登记。"""
+    """登记当前存在且安全的普通文件；缺失/链接/目录不登记。
+
+    ``metadata_only=True`` 用于全局保留模式：待删除的旧副本可能已经损坏，
+    此时只做路径、非链接和普通文件的元数据检查，不再为登记而读取旧库。
+    分类模式仍要求完整校验，保持既有语义。
+    """
     runtime = Path(runtime)
     backups_dir = runtime / "backups"
     result: set[str] = set()
@@ -188,6 +240,9 @@ def _validated_allowlist_names(
             if path.resolve().parent != backups_dir.resolve():
                 continue
         except OSError:
+            continue
+        if metadata_only:
+            result.add(name)
             continue
         valid, _ = _check_backup_file(path)
         if valid:
@@ -1193,7 +1248,11 @@ def _check_backup_file(path: Path) -> tuple[bool, str]:
 
 
 def _entry_for_path(
-    backups_dir: Path, path: Path, legacy_names: frozenset[str] = frozenset()
+    backups_dir: Path,
+    path: Path,
+    legacy_names: frozenset[str] = frozenset(),
+    *,
+    validate: bool = True,
 ) -> dict[str, Any]:
     whitelisted = path.name in legacy_names
     entry: dict[str, Any] = {
@@ -1252,6 +1311,12 @@ def _entry_for_path(
     else:
         entry["reason"] = "未知/迁移备份命名，保护"
         return entry
+    if not validate:
+        # 全局模式先只收集元数据；仅对最终保留的最新 N 份做完整校验。
+        entry["valid"] = None
+        entry["reason"] = "未校验（全局模式只校验保留副本）"
+        entry["action"] = "candidate"
+        return entry
     valid, reason = _check_backup_file(path)
     entry["valid"] = valid
     entry["reason"] = reason
@@ -1275,15 +1340,160 @@ def _missing_legacy_entry(path: Path, name: str) -> dict[str, Any]:
     }
 
 
+def _total_rotation_inventory(
+    runtime: Path,
+    backups_dir: Path,
+    entries: list[dict[str, Any]],
+    retention: dict[str, Any],
+    legacy_names: frozenset[str],
+) -> dict[str, Any]:
+    """全局保留：日备、发布与显式登记的旧名称共用一个保留总额度。
+
+    只对“将要保留的最新 N 份”做完整数据库/归档校验；更旧的删除候选仅依赖
+    路径、非链接和强 stat 指纹。最新保留副本无效时整批失败，一份都不删，
+    也不会退而选择更旧的副本。
+    """
+    keep_total = retention["keep_total"]
+    whitelist_errors = [
+        entry
+        for entry in entries
+        if entry["recognized"] and entry["action"] == "error"
+    ]
+    candidates = [
+        entry
+        for entry in entries
+        if entry["recognized"] and entry["action"] == "candidate"
+    ]
+    ordered = sorted(
+        candidates,
+        key=lambda item: (item["mtime_ns"], item["name"]),
+        reverse=True,
+    )
+    retain_n = min(keep_total, len(ordered))
+    window = ordered[:retain_n]
+    invalid: list[dict[str, Any]] = []
+    for entry in window:
+        valid, reason = _check_backup_file(Path(entry["path"]))
+        entry["valid"] = valid
+        entry["reason"] = reason
+        if valid:
+            entry["action"] = "retain"
+        else:
+            entry["action"] = "error"
+            invalid.append(entry)
+
+    older = ordered[retain_n:]
+    blocks: list[str] = []
+    if invalid:
+        blocks.append(
+            "最新保留副本校验失败：" + ", ".join(item["name"] for item in invalid)
+        )
+    if whitelist_errors:
+        blocks.append(
+            "旧发布名单登记异常："
+            + ", ".join(item["name"] for item in whitelist_errors)
+        )
+    sufficient = not blocks
+
+    delete_entries: list[dict[str, Any]] = []
+    if sufficient:
+        for entry in older:
+            entry["action"] = "delete"
+            delete_entries.append(entry)
+    else:
+        for entry in older:
+            entry["action"] = "protected"
+            entry["reason"] = "全局批量未执行，保留未校验副本"
+
+    retained = [entry for entry in entries if entry["action"] == "retain"]
+    protected = [entry for entry in entries if entry["action"] == "protected"]
+    errors = [entry for entry in entries if entry["action"] == "error"]
+    delete_entries.sort(key=lambda item: item["name"])
+
+    categories = {
+        "total": {
+            "recognized": len(ordered),
+            "keep": keep_total,
+            "retained": len(retained),
+            "delete_count": len(delete_entries),
+            "shortfall": max(0, keep_total - len(ordered)),
+            "sufficient": sufficient,
+        },
+        "daily": {
+            "recognized": sum(1 for item in candidates if item["kind"] == "daily"),
+            "keep": None,
+            "delete_count": sum(
+                1 for item in delete_entries if item["kind"] == "daily"
+            ),
+        },
+        "release": {
+            "recognized": sum(1 for item in candidates if item["kind"] == "release"),
+            "keep": None,
+            "delete_count": sum(
+                1 for item in delete_entries if item["kind"] == "release"
+            ),
+        },
+    }
+    used = _disk_usage(runtime) if runtime.exists() else None
+    capacity = {
+        "backups_bytes": _tree_bytes(backups_dir),
+        "backup_archives_bytes": _tree_bytes(backups_dir / "archives"),
+        "archives_bytes": _tree_bytes(runtime / "archives"),
+        "delete_bytes": sum(entry["size"] for entry in delete_entries),
+        "disk_total_bytes": used.total if used else 0,
+        "disk_free_bytes": used.free if used else 0,
+    }
+    plan = {
+        "policy": "global",
+        "mode": "total",
+        "keep_total": keep_total,
+        "keep_daily": None,
+        "keep_release": None,
+        "sufficient": sufficient,
+        "blocked_reason": "; ".join(blocks) or None,
+        "categories": categories,
+        "retain": [entry["fingerprint"] for entry in retained],
+        "delete": [entry["fingerprint"] for entry in delete_entries],
+        "protected": [entry["name"] for entry in protected],
+        "errors": [entry["name"] for entry in errors],
+        "legacy_release_names": sorted(legacy_names),
+    }
+    return {
+        "runtime": str(runtime),
+        "backups_dir": str(backups_dir),
+        "entries": entries,
+        "retained": [entry["name"] for entry in retained],
+        "delete": [entry["name"] for entry in delete_entries],
+        "protected": [entry["name"] for entry in protected],
+        "errors": [entry["name"] for entry in errors],
+        "sufficient": sufficient,
+        "policy": "global",
+        "mode": "total",
+        "keep_total": keep_total,
+        "keep_daily": None,
+        "keep_release": None,
+        "categories": categories,
+        "legacy_release_names": sorted(legacy_names),
+        "plan": plan,
+        "capacity": capacity,
+    }
+
+
 def backup_inventory(
     runtime: Path | str,
-    keep_daily: int = DEFAULT_KEEP_DAILY,
-    keep_release: int = DEFAULT_KEEP_RELEASE,
+    keep_daily: int | None = None,
+    keep_release: int | None = None,
     legacy_release_names: Any = None,
+    keep_total: int | None = None,
 ) -> dict[str, Any]:
-    """只读预览：精确清单、删除候选、保护项与容量信息。"""
-    keep_daily = validate_keep(keep_daily, "keep_daily")
-    keep_release = validate_keep(keep_release, "keep_release")
+    """只读预览：精确清单、删除候选、保护项与容量信息。
+
+    默认使用全局总量策略：日备与发布备份共享 ``DEFAULT_KEEP_TOTAL`` 份额度。
+    显式传入任一分类参数时保持旧的分类保留语义。
+    """
+    retention = _resolve_retention(keep_daily, keep_release, keep_total)
+    keep_daily = retention["keep_daily"]
+    keep_release = retention["keep_release"]
     runtime = Path(runtime)
     if legacy_release_names is None:
         # 默认使用已登记名单；配置损坏必须显式失败，不能当作空名单。
@@ -1305,10 +1515,22 @@ def backup_inventory(
         except OSError as exc:
             raise BackupError(f"备份目录不可读：{backups_dir}") from exc
         for child in children:
-            entries.append(_entry_for_path(backups_dir, child, legacy_names))
+            entries.append(
+                _entry_for_path(
+                    backups_dir,
+                    child,
+                    legacy_names,
+                    validate=retention["policy"] == "category",
+                )
+            )
     seen_names = {entry["name"] for entry in entries}
     for name in sorted(legacy_names - seen_names):
         entries.append(_missing_legacy_entry(backups_dir / name, name))
+
+    if retention["mode"] == "total":
+        return _total_rotation_inventory(
+            runtime, backups_dir, entries, retention, legacy_names
+        )
 
     recognized = [entry for entry in entries if entry["recognized"]]
     daily = [entry for entry in recognized if entry["kind"] == "daily"]
@@ -1387,6 +1609,9 @@ def backup_inventory(
         "disk_free_bytes": used.free if used else 0,
     }
     plan = {
+        "policy": "category",
+        "mode": "category",
+        "keep_total": None,
         "keep_daily": keep_daily,
         "keep_release": keep_release,
         "sufficient": sufficient,
@@ -1407,6 +1632,11 @@ def backup_inventory(
         "protected": [entry["name"] for entry in protected],
         "errors": [entry["name"] for entry in errors],
         "sufficient": sufficient,
+        "policy": "category",
+        "mode": "category",
+        "keep_total": None,
+        "keep_daily": keep_daily,
+        "keep_release": keep_release,
         "categories": categories,
         "legacy_release_names": sorted(legacy_names),
         "plan": plan,
@@ -1467,8 +1697,7 @@ def _compare_fingerprint_list(
 def _compare_expected(
     preview: dict[str, Any],
     expected_plan: Any,
-    keep_daily: int,
-    keep_release: int,
+    retention: dict[str, Any],
     legacy_names: frozenset[str],
 ) -> None:
     plan = expected_plan
@@ -1481,17 +1710,33 @@ def _compare_expected(
             if expected_runtime != Path(preview["runtime"]).resolve():
                 raise RotationConflict("清理计划 runtime 与当前运行目录不一致")
         plan = plan["plan"]
-    if isinstance(plan, dict):
+    if retention["mode"] == "total":
+        # 全局计划必须自带模式标记；旧分类计划没有该标记，绝不能被误执行。
+        if not isinstance(plan, dict):
+            raise RotationConflict("全局清理计划必须是包含 mode/policy 的字典")
+        if plan.get("policy") != "global" or plan.get("mode") != "total":
+            raise RotationConflict(
+                "清理计划不是全局总量计划，拒绝按全局模式执行"
+            )
+        if plan.get("keep_total") != retention["keep_total"]:
+            raise RotationConflict("清理计划 keep_total 与本次参数不一致")
+    elif isinstance(plan, dict):
+        policy = plan.get("policy")
+        mode = plan.get("mode")
+        if policy is not None and policy != "category":
+            raise RotationConflict("清理计划是全局总量计划，拒绝按分类模式执行")
+        if mode is not None and mode != "category":
+            raise RotationConflict("清理计划是全局总量计划，拒绝按分类模式执行")
         for key, expected_value in (
-            ("keep_daily", keep_daily),
-            ("keep_release", keep_release),
+            ("keep_daily", retention["keep_daily"]),
+            ("keep_release", retention["keep_release"]),
         ):
             if key in plan and plan[key] != expected_value:
                 raise RotationConflict(f"清理计划 {key} 与本次参数不一致")
-        if "legacy_release_names" in plan:
-            names = plan["legacy_release_names"]
-            if not isinstance(names, list) or set(map(str, names)) != set(legacy_names):
-                raise RotationConflict("清理计划 legacy_release_names 与本次白名单不一致")
+    if isinstance(plan, dict) and "legacy_release_names" in plan:
+        names = plan["legacy_release_names"]
+        if not isinstance(names, list) or set(map(str, names)) != set(legacy_names):
+            raise RotationConflict("清理计划 legacy_release_names 与本次白名单不一致")
 
     actual_delete = [
         entry["fingerprint"]
@@ -1513,14 +1758,17 @@ def _compare_expected(
 
 def apply_rotation(
     runtime: Path | str,
-    keep_daily: int = DEFAULT_KEEP_DAILY,
-    keep_release: int = DEFAULT_KEEP_RELEASE,
+    keep_daily: int | None = None,
+    keep_release: int | None = None,
     expected_plan: Any = None,
     legacy_release_names: Any = None,
+    keep_total: int | None = None,
 ) -> dict[str, Any]:
-    """显式执行清理：重新校验候选身份与保留副本后才删除明确候选。"""
-    keep_daily = validate_keep(keep_daily, "keep_daily")
-    keep_release = validate_keep(keep_release, "keep_release")
+    """显式执行清理：重新校验候选身份与保留副本后才删除明确候选。
+
+    默认全局保留最新 ``DEFAULT_KEEP_TOTAL`` 份；显式分类参数保持旧语义。
+    """
+    retention = _resolve_retention(keep_daily, keep_release, keep_total)
     runtime = Path(runtime)
     if not runtime.is_dir():
         raise BackupError(f"运行目录不存在：{runtime}")
@@ -1533,14 +1781,13 @@ def apply_rotation(
             effective_names = _normalize_legacy_release_names(legacy_release_names)
         preview = backup_inventory(
             runtime,
-            keep_daily,
-            keep_release,
+            keep_daily=retention["keep_daily"],
+            keep_release=retention["keep_release"],
             legacy_release_names=effective_names,
+            keep_total=retention["keep_total"],
         )
         if expected_plan is not None:
-            _compare_expected(
-                preview, expected_plan, keep_daily, keep_release, effective_names
-            )
+            _compare_expected(preview, expected_plan, retention, effective_names)
 
         delete_entries = [
             entry for entry in preview["entries"] if entry["action"] == "delete"
@@ -1578,13 +1825,21 @@ def apply_rotation(
                 raise RotationConflict(f"保留副本已不再是普通文件：{path}")
             if _fingerprint(st, path.name) != entry["fingerprint"]:
                 raise RotationConflict(f"保留副本 stat 已变化：{path}")
-            valid, reason = _check_backup_file(path)
-            if not valid:
-                raise RotationConflict(f"保留副本校验失败：{path}（{reason}）")
+            # 全局模式的 inventory 已对保留副本做过完整校验；这里只确认
+            # 强指纹未变，避免同一批次重复扫描整个数据库。
+            if retention["policy"] == "category":
+                valid, reason = _check_backup_file(path)
+                if not valid:
+                    raise RotationConflict(f"保留副本校验失败：{path}（{reason}）")
 
-        # 删除前先可靠登记“当前可验证”的名单；登记失败则一份都不删。
+        # 删除前先可靠登记名单；登记失败则一份都不删。全局模式下待删旧副本
+        # 可能已损坏，只做路径/非链接/普通文件的元数据登记。
         registered_before = _read_allowlist(runtime)
-        safe_names = _validated_allowlist_names(runtime, effective_names)
+        safe_names = _validated_allowlist_names(
+            runtime,
+            effective_names,
+            metadata_only=retention["mode"] == "total",
+        )
         registration_changed = safe_names != registered_before
         if registration_changed:
             _write_allowlist(runtime, safe_names)
@@ -1632,6 +1887,11 @@ def apply_rotation(
             "protected": preview["protected"],
             "errors": preview["errors"],
             "sufficient": preview["sufficient"],
+            "policy": retention["policy"],
+            "mode": retention["mode"],
+            "keep_total": retention["keep_total"],
+            "keep_daily": retention["keep_daily"],
+            "keep_release": retention["keep_release"],
             "blocked": preview["plan"]["blocked_reason"],
             "categories": preview["plan"]["categories"],
             "legacy_release_names": sorted(effective_names),

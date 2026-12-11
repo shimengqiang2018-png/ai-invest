@@ -94,11 +94,15 @@ def backup_database(destination, code_root=None):
 
 
 def rotate_database_backups(code_root):
-    """Rotate recognized backups only after a successful deployment."""
+    """Rotate recognized backups only after a successful deployment.
+
+    Uses the default global retention policy (newest N across daily and release
+    backups). No separate preview pass is needed: apply builds and validates its
+    own plan inside the maintenance lock.
+    """
     code = ('import json,sys; sys.path.insert(0,sys.argv[1]); '
-            'from modules.etf_workspace.storage.backup import backup_inventory,apply_rotation; '
-            'plan=backup_inventory(sys.argv[2]); '
-            'print(json.dumps(apply_rotation(sys.argv[2],expected_plan=plan)))')
+            'from modules.etf_workspace.storage.backup import apply_rotation; '
+            'print(json.dumps(apply_rotation(sys.argv[2])))')
     return json.loads(run('runuser', '-u', 'ai-invest-monitor', '--', sys.executable,
                           '-c', code, str(code_root), str(RUNTIME), capture_output=True).stdout)
 

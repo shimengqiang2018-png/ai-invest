@@ -292,17 +292,17 @@ class TradingRepository:
         return self.backend.backup(destination)
     def daily_backup(self,day,keep=None):
         from datetime import date
-        from .backup import (apply_rotation,backup_inventory,maintenance_lock,
-                             validate_keep,DEFAULT_KEEP_DAILY,DEFAULT_KEEP_RELEASE)
-        keep=DEFAULT_KEEP_DAILY if keep is None else keep
-        validate_keep(keep)
+        from .backup import apply_rotation,maintenance_lock,validate_keep
         name=str(day)
         if date.fromisoformat(name).isoformat()!=name:
             raise ValueError('每日备份日期必须是 YYYY-MM-DD')
+        # 默认走全局总量策略（日备与发布共用一份额度）；显式 keep 保留旧的
+        # “每日组保留 N 份”分类语义。
+        options={} if keep is None else {'keep_daily':validate_keep(keep)}
         with maintenance_lock(self.runtime):
             result=self.backup(self.runtime/'backups'/(name+'.sqlite3'))
-            plan=backup_inventory(self.runtime,keep_daily=keep,keep_release=DEFAULT_KEEP_RELEASE)
-            apply_rotation(self.runtime,keep_daily=keep,keep_release=DEFAULT_KEEP_RELEASE,expected_plan=plan)
+            # 直接 apply 生成带校验的当前计划，避免先 inventory 再 apply 的重复 IO。
+            apply_rotation(self.runtime,**options)
             return result
     def status(self):
         with self.backend.transaction() as c:

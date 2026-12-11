@@ -46,11 +46,13 @@
 /usr/bin/python3.11 modules/etf_workspace/trading_db_admin.py backup --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json --destination /安全目录/交易备份.sqlite3
 ```
 
-收盘复盘保存后使用SQLite在线备份API写入`runtime/backups/YYYY-MM-DD.sqlite3`；备份不依赖直接复制正在写入的WAL主文件。每日备份轮换保留最近1份，迁移备份不参与轮换；数据库内历史信号和成交不删除。备份失败单独记录健康状态，不让已完成复盘丢失。
+收盘复盘保存后使用SQLite在线备份API写入`runtime/backups/YYYY-MM-DD.sqlite3`；备份不依赖直接复制正在写入的WAL主文件。每日备份与发布备份默认合计只保留最新1份，迁移备份不参与轮换；数据库内历史信号和成交不删除。备份失败单独记录健康状态，不让已完成复盘丢失。
 
-2026-12-11容量治理改造增加发布备份轮换（默认1份）、备份完整性与空间预检、每日容量健康记录。旧发布文件必须按精确文件名显式纳入，未知文件和迁移备份继续保护。日备和发布组独立轮换，某组有效副本不足时保留该组全部，不阻断另一组正常轮换。
+2026-12-11容量治理改造增加全局备份轮换、备份完整性与空间预检、每日容量健康记录。日备和成功发布均自动执行全局策略；`storage_admin rotate --keep-total N`可显式设置合计份数，不传保留参数默认为1份。只有显式使用`--keep-daily`或`--keep-release`才进入兼容的分类模式，未指定的另一类默认保留1份；总量参数不能与分类参数混用。全局模式仅整库校验需保留的最新副本，删除候选验证路径和文件指纹；最新副本损坏则全部不删，不回退旧副本后继续清理。
 
-历史`market_snapshots`、`evaluations`、`market_quotes`、`event_journal`可按月迁入`runtime/archives/`，默认保留当前月及上月在线；所有实时业务写入继续使用主库原有事务。月库先持久化，之后主库同一事务登记清单并删除已校验流水；账本、成交、持仓、状态文档及信号留在主库。历史查询和显式导出会合并月库。
+旧发布文件必须按精确文件名显式登记后才能进入候选，未知文件和迁移备份继续保护。自动轮换只管理`runtime/backups/`，不扫描任意服务器目录。本次用户已确认对交易库历史备份做一次性全范围整理，外部备份目录仍须单独盘点和复核；该说明不表示清理已经完成。
+
+历史`market_snapshots`、`evaluations`、`market_quotes`、`event_journal`可按月迁入`runtime/archives/`，默认保留当前月及上月在线；所有实时业务写入继续使用主库原有事务。月库先持久化，之后主库同一事务登记清单并删除已校验流水；账本、成交、持仓、状态文档及信号留在主库。历史查询和显式导出会合并月库。月度归档和VACUUM尚未执行，物理缩库须单独安排停机窗口及空间预算。
 
 归档后的完整备份由主SQLite文件、其`.manifests`目录和同级`archives/`共同组成。恢复请使用`modules/etf_workspace/storage_admin.py restore`到全新目录，不要仅复制主库。旧版无归档引用的自包含数据库备份仍支持恢复。详细方案、命令、维护窗口和回滚限制见[SQLite容量治理与历史归档方案](sqlite-capacity-archive-plan.md)。
 

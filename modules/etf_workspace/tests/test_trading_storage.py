@@ -100,6 +100,25 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(len(list((self.root/'backups').glob('2026-*.sqlite3'))),1)
         self.assertTrue((self.root/'backups/post-migration.sqlite3').exists());self.assertEqual(repo.status()['integrity'],'ok')
 
+    def test_daily_backup_default_shares_one_retention_with_release(self):
+        repo=open_repository(self.root);repo.initialize(self.seed())
+        repo.backup(self.root/'backups/release-20261201T120000.sqlite3')
+        for day in ('2026-12-01','2026-12-02','2026-12-03'):repo.daily_backup(day)
+        # 默认全局总量为 1：日备与发布备份一共只留最新一份。
+        self.assertEqual(
+            sorted(p.name for p in (self.root/'backups').glob('*.sqlite3')),
+            ['2026-12-03.sqlite3'])
+
+    def test_daily_backup_explicit_keep_uses_category_semantics(self):
+        repo=open_repository(self.root);repo.initialize(self.seed())
+        release=self.root/'backups/release-20261201T120000.sqlite3'
+        repo.backup(release)
+        for day in ('2026-12-01','2026-12-02','2026-12-03','2026-12-04'):repo.daily_backup(day,keep=2)
+        # 显式 keep 仍表示“每日组保留 N 份”，发布组按分类默认保留 1 份。
+        self.assertEqual(
+            sorted(p.name for p in (self.root/'backups').glob('*.sqlite3')),
+            ['2026-12-03.sqlite3','2026-12-04.sqlite3',release.name])
+
     def test_unknown_backend_does_not_silently_switch(self):
         import os
         with patch.dict(os.environ,{'TRADING_DB_DRIVER':'postgres-not-implemented'}):
