@@ -97,7 +97,7 @@ class StorageTests(unittest.TestCase):
     def test_backup_rotation_keeps_canonical_and_migration_backup(self):
         repo=open_repository(self.root);repo.initialize(self.seed());repo.backup(self.root/'backups/post-migration.sqlite3')
         for day in ('2026-11-09','2026-11-10','2026-11-11','2026-11-12'):repo.daily_backup(day)
-        self.assertEqual(len(list((self.root/'backups').glob('2026-*.sqlite3'))),3)
+        self.assertEqual(len(list((self.root/'backups').glob('2026-*.sqlite3'))),1)
         self.assertTrue((self.root/'backups/post-migration.sqlite3').exists());self.assertEqual(repo.status()['integrity'],'ok')
 
     def test_unknown_backend_does_not_silently_switch(self):

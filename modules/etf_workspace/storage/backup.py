@@ -37,6 +37,8 @@ from .schema import SCHEMA_VERSION, TABLES
 
 
 RESERVE_BYTES = 1024 * 1024 * 1024
+DEFAULT_KEEP_DAILY = 1
+DEFAULT_KEEP_RELEASE = 1
 LOCK_NAME = ".storage-maintenance.lock"
 MANIFEST_FORMAT = "etf-storage-backup/v1"
 CHUNK = 1024 * 1024
@@ -1275,8 +1277,8 @@ def _missing_legacy_entry(path: Path, name: str) -> dict[str, Any]:
 
 def backup_inventory(
     runtime: Path | str,
-    keep_daily: int = 3,
-    keep_release: int = 3,
+    keep_daily: int = DEFAULT_KEEP_DAILY,
+    keep_release: int = DEFAULT_KEEP_RELEASE,
     legacy_release_names: Any = None,
 ) -> dict[str, Any]:
     """只读预览：精确清单、删除候选、保护项与容量信息。"""
@@ -1311,7 +1313,7 @@ def backup_inventory(
     recognized = [entry for entry in entries if entry["recognized"]]
     daily = [entry for entry in recognized if entry["kind"] == "daily"]
     # Explicitly enrolled old release files share the same retention budget as
-    # new release files. Keeping three of each would silently double storage.
+    # new release files. Separate budgets would silently double storage.
     release = [entry for entry in recognized if entry["kind"] == "release"]
     daily_valid = [entry for entry in daily if entry["valid"]]
     release_valid = [entry for entry in release if entry["valid"]]
@@ -1511,8 +1513,8 @@ def _compare_expected(
 
 def apply_rotation(
     runtime: Path | str,
-    keep_daily: int = 3,
-    keep_release: int = 3,
+    keep_daily: int = DEFAULT_KEEP_DAILY,
+    keep_release: int = DEFAULT_KEEP_RELEASE,
     expected_plan: Any = None,
     legacy_release_names: Any = None,
 ) -> dict[str, Any]:

@@ -290,17 +290,19 @@ class TradingRepository:
         return [json.loads(r[0]) for r in rows]
     def backup(self,destination):
         return self.backend.backup(destination)
-    def daily_backup(self,day,keep=3):
+    def daily_backup(self,day,keep=None):
         from datetime import date
-        from .backup import apply_rotation,backup_inventory,maintenance_lock,validate_keep
+        from .backup import (apply_rotation,backup_inventory,maintenance_lock,
+                             validate_keep,DEFAULT_KEEP_DAILY,DEFAULT_KEEP_RELEASE)
+        keep=DEFAULT_KEEP_DAILY if keep is None else keep
         validate_keep(keep)
         name=str(day)
         if date.fromisoformat(name).isoformat()!=name:
             raise ValueError('每日备份日期必须是 YYYY-MM-DD')
         with maintenance_lock(self.runtime):
             result=self.backup(self.runtime/'backups'/(name+'.sqlite3'))
-            plan=backup_inventory(self.runtime,keep_daily=keep,keep_release=3)
-            apply_rotation(self.runtime,keep_daily=keep,keep_release=3,expected_plan=plan)
+            plan=backup_inventory(self.runtime,keep_daily=keep,keep_release=DEFAULT_KEEP_RELEASE)
+            apply_rotation(self.runtime,keep_daily=keep,keep_release=DEFAULT_KEEP_RELEASE,expected_plan=plan)
             return result
     def status(self):
         with self.backend.transaction() as c:

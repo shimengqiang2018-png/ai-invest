@@ -100,7 +100,7 @@ class GovernanceIntegrationTests(unittest.TestCase):
         self.repo.backup(self.runtime / 'backups/release-20261201T120000.sqlite3')
         for day in ('2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04'):
             self.repo.daily_backup(day)
-        self.assertEqual(len(list((self.runtime / 'backups').glob('2026-??-??.sqlite3'))), 3)
+        self.assertEqual(len(list((self.runtime / 'backups').glob('2026-??-??.sqlite3'))), 1)
         self.assertTrue((self.runtime / 'backups/release-20261201T120000.sqlite3').is_file())
 
     def test_invalid_daily_retention_cannot_create_a_backup(self):

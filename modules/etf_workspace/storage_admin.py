@@ -27,6 +27,9 @@ def nonnegative_int(value):
 
 
 def parser():
+    from modules.etf_workspace.storage.backup import (
+        DEFAULT_KEEP_DAILY, DEFAULT_KEEP_RELEASE,
+    )
     command = argparse.ArgumentParser(description=__doc__)
     commands = command.add_subparsers(dest='action', required=True)
     capacity = commands.add_parser('capacity', help='read-only capacity inventory')
@@ -37,8 +40,8 @@ def parser():
     backup.add_argument('--reserve-bytes', type=nonnegative_int, default=1024**3)
     rotate = commands.add_parser('rotate', help='preview rotation, or apply an unchanged saved plan')
     rotate.add_argument('--runtime', type=Path, required=True)
-    rotate.add_argument('--keep-daily', type=positive_int, default=3)
-    rotate.add_argument('--keep-release', type=positive_int, default=3)
+    rotate.add_argument('--keep-daily', type=positive_int, default=DEFAULT_KEEP_DAILY)
+    rotate.add_argument('--keep-release', type=positive_int, default=DEFAULT_KEEP_RELEASE)
     rotate.add_argument('--legacy-release', action='append', default=None, metavar='BASENAME',
                         help='explicitly enroll an old release backup by exact filename')
     rotate.add_argument('--plan', type=Path, required=True)

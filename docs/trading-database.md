@@ -46,9 +46,9 @@
 /usr/bin/python3.11 modules/etf_workspace/trading_db_admin.py backup --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json --destination /安全目录/交易备份.sqlite3
 ```
 
-收盘复盘保存后使用SQLite在线备份API写入`runtime/backups/YYYY-MM-DD.sqlite3`；备份不依赖直接复制正在写入的WAL主文件。每日备份轮换保留最近3份，迁移备份不参与轮换；数据库内历史信号和成交不删除。备份失败单独记录健康状态，不让已完成复盘丢失。
+收盘复盘保存后使用SQLite在线备份API写入`runtime/backups/YYYY-MM-DD.sqlite3`；备份不依赖直接复制正在写入的WAL主文件。每日备份轮换保留最近1份，迁移备份不参与轮换；数据库内历史信号和成交不删除。备份失败单独记录健康状态，不让已完成复盘丢失。
 
-2026-12-11容量治理改造增加发布备份轮换（默认3份）、备份完整性与空间预检、每日容量健康记录。旧发布文件必须按精确文件名显式纳入，未知文件和迁移备份继续保护。日备和发布组独立轮换，某组有效副本不足时保留该组全部，不阻断另一组正常轮换。
+2026-12-11容量治理改造增加发布备份轮换（默认1份）、备份完整性与空间预检、每日容量健康记录。旧发布文件必须按精确文件名显式纳入，未知文件和迁移备份继续保护。日备和发布组独立轮换，某组有效副本不足时保留该组全部，不阻断另一组正常轮换。
 
 历史`market_snapshots`、`evaluations`、`market_quotes`、`event_journal`可按月迁入`runtime/archives/`，默认保留当前月及上月在线；所有实时业务写入继续使用主库原有事务。月库先持久化，之后主库同一事务登记清单并删除已校验流水；账本、成交、持仓、状态文档及信号留在主库。历史查询和显式导出会合并月库。
 
