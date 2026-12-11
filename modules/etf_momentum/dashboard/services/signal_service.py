@@ -49,7 +49,7 @@ _DEFAULT_SIGNAL_POOLS = {
 }
 
 _INTRADAY_PRICES_FILE = (
-    _PROJECT_DIR / "modules/etf_momentum/data/cache/intraday_prices.json"
+    MODULE_CACHE_DIR / "intraday_prices.json"
 )
 
 _DEFAULT_BACKTEST_PRESETS = {

@@ -84,7 +84,7 @@ STATIC_DIR = ROOT / "static"
 # 工具脚本已随模块迁移：momentum_* 及 dashboard 调用的 audit/screener 等均在 modules/etf_momentum。
 TOOLS_DIR = PROJECT_DIR / "modules" / "etf_momentum"
 DATA_DIR = PROJECT_DIR / "modules/etf_momentum/data"
-INTRADAY_PRICES_FILE = DATA_DIR / "cache" / "intraday_prices.json"
+INTRADAY_PRICES_FILE = MODULE_CACHE_DIR / "intraday_prices.json"
 
 CODE_RE = re.compile(r"^\d{6}(,\d{6})*$")
 
@@ -1205,7 +1205,7 @@ def _enum_db_row_to_data(row: dict) -> dict:
 
 def _latest_enum_data() -> tuple[dict, str]:
     """最新枚举结果 (data, 来源描述)。读取顺序：重算缓存 → MySQL → 仓库快照。"""
-    live_path = DATA_DIR / "cache" / "enum_backtest_latest.json"
+    live_path = MODULE_CACHE_DIR / "enum_backtest_latest.json"
     enum_path = DATA_DIR / "enum_backtest_veteran_c3_25d.json"
     if not enum_path.exists():
         enum_path = DATA_DIR / "enum_backtest_15c3.json"
@@ -1273,7 +1273,7 @@ def api_etf_scan(params):
     top = min(max(int(params.get("top", ["100"])[0]), 1), 640)
     category = params.get("category", [""])[0]
     # 优先读取后台重算（/api/etf-scan/recalc）写入的最新结果，回退仓库内快照。
-    data = _read_json_file(DATA_DIR / "cache" / "etf_backtest_results.json", None)
+    data = _read_json_file(MODULE_CACHE_DIR / "etf_backtest_results.json", None)
     if data is None or not data.get("results"):
         data = _read_json_file(DATA_DIR / "etf_backtest_results.json", {})
     results = data.get("results", [])
@@ -1481,7 +1481,7 @@ def api_enum_recalc(params=None):
         )
         data = parse_json_output(stdout)
         # 写入可再生成的缓存，供 /api/enum 优先读取（不再依赖仓库内冻结快照）。
-        live_path = DATA_DIR / "cache" / "enum_backtest_latest.json"
+        live_path = MODULE_CACHE_DIR / "enum_backtest_latest.json"
         try:
             live_path.write_text(
                 json.dumps(data, ensure_ascii=False), encoding="utf-8"
@@ -1619,7 +1619,7 @@ def api_walk_forward(params=None):
         if out.get("error"):
             raise ValueError(out["error"])
         # 持久化最近一次样本外验证结果，供信号扫描/总览等页面读取。
-        live_path = DATA_DIR / "cache" / "walk_forward_latest.json"
+        live_path = MODULE_CACHE_DIR / "walk_forward_latest.json"
         try:
             live_path.write_text(
                 json.dumps(
@@ -1681,7 +1681,7 @@ def api_walk_forward(params=None):
 
 def api_walk_forward_latest(params=None):
     """返回最近一次样本外验证结果（未运行过则为 null）。"""
-    data = _read_json_file(DATA_DIR / "cache" / "walk_forward_latest.json", None)
+    data = _read_json_file(MODULE_CACHE_DIR / "walk_forward_latest.json", None)
     if data is None or not data.get("candidates"):
         db_row = db.latest_backtest_result("walk_forward")
         if db_row and (db_row.get("payload") or {}).get("candidates"):
@@ -1794,7 +1794,7 @@ def api_walk_forward_fixed(params=None):
             "test_months": test_months,
             "step_months": step_months,
         }
-        live_path = DATA_DIR / "cache" / "walk_forward_fixed_latest.json"
+        live_path = MODULE_CACHE_DIR / "walk_forward_fixed_latest.json"
         try:
             live_path.write_text(
                 json.dumps(
@@ -1854,7 +1854,7 @@ def api_walk_forward_fixed(params=None):
 
 def api_walk_forward_fixed_latest(params=None):
     """返回最近一次固定池滚动优化结果（未运行过则为 null）。"""
-    data = _read_json_file(DATA_DIR / "cache" / "walk_forward_fixed_latest.json", None)
+    data = _read_json_file(MODULE_CACHE_DIR / "walk_forward_fixed_latest.json", None)
     if data is None or not data.get("candidates"):
         db_row = db.latest_backtest_result("walk_forward_fixed")
         if db_row and (db_row.get("payload") or {}).get("candidates"):
@@ -1924,7 +1924,7 @@ def api_meta_label(params=None):
         )
         if out.get("error"):
             raise ValueError(out["error"])
-        live_path = DATA_DIR / "cache" / "meta_label_latest.json"
+        live_path = MODULE_CACHE_DIR / "meta_label_latest.json"
         try:
             live_path.write_text(
                 json.dumps(
@@ -1982,7 +1982,7 @@ def api_meta_label(params=None):
 
 def api_meta_label_latest(params=None):
     """返回最近一次元标签结果（未运行过则为 null）。"""
-    data = _read_json_file(DATA_DIR / "cache" / "meta_label_latest.json", None)
+    data = _read_json_file(MODULE_CACHE_DIR / "meta_label_latest.json", None)
     if data is None or not data.get("cv"):
         db_row = db.latest_backtest_result("meta_label")
         if db_row and (db_row.get("payload") or {}).get("cv"):
@@ -2120,7 +2120,7 @@ def api_backtest_sensitivity(params=None):
             "rows": rows,
             "n_cells": n_cells,
         }
-        live_path = DATA_DIR / "cache" / "backtest_sensitivity_latest.json"
+        live_path = MODULE_CACHE_DIR / "backtest_sensitivity_latest.json"
         try:
             live_path.write_text(
                 json.dumps(
@@ -2170,7 +2170,7 @@ def api_backtest_sensitivity(params=None):
 
 def api_backtest_sensitivity_latest(params=None):
     """返回最近一次费率/滑点敏感性结果（未运行过则为 null）。"""
-    data = _read_json_file(DATA_DIR / "cache" / "backtest_sensitivity_latest.json", None)
+    data = _read_json_file(MODULE_CACHE_DIR / "backtest_sensitivity_latest.json", None)
     if data is None or not data.get("rows"):
         db_row = db.latest_backtest_result("backtest_sensitivity")
         if db_row and (db_row.get("payload") or {}).get("rows"):
@@ -2197,7 +2197,7 @@ def api_etf_scan_recalc(params=None):
     source = (params.get("source", ["auto"])[0] or "auto").strip()
     if source not in {"auto", "eastmoney", "tencent", "sina"}:
         raise ValueError("source 需为 auto/eastmoney/tencent/sina")
-    out_file = DATA_DIR / "cache" / "etf_backtest_results.json"
+    out_file = MODULE_CACHE_DIR / "etf_backtest_results.json"
 
     existing = _running_job_id("etf_scan")
     if existing:
@@ -2282,13 +2282,13 @@ def api_preset_pool_build(params=None):
     min_bars = _job_int_param(params, "min-bars", 0, 0, 3000, "最少历史K线条数")
     min_size = float((params.get("min-size", ["100000000"])[0] or "100000000").strip())
     min_turnover = float((params.get("min-turnover", ["0"])[0] or "0").strip())
-    scan_source = DATA_DIR / "cache" / "etf_backtest_results.json"
+    scan_source = MODULE_CACHE_DIR / "etf_backtest_results.json"
     if not scan_source.exists():
         scan_source = DATA_DIR / "etf_backtest_results.json"
 
     def job(job_id):
         # 先跑四维选品（离线缓存），把四维分/相关性矩阵缓存下来，合并进预设池生成。
-        screener_path = DATA_DIR / "cache" / "screener_latest.json"
+        screener_path = MODULE_CACHE_DIR / "screener_latest.json"
         try:
             stdout = run_script(["etf_screener.py", "--json"], timeout=300, offline=True)
             screener_payload = parse_json_output(stdout)
@@ -2316,7 +2316,7 @@ def api_preset_pool_build(params=None):
         job_started = time.time()
         stdout = run_script(args, timeout=300, offline=True)
         data = parse_json_output(stdout)
-        live_path = DATA_DIR / "cache" / "preset_pool_latest.json"
+        live_path = MODULE_CACHE_DIR / "preset_pool_latest.json"
         try:
             live_path.write_text(
                 json.dumps(data, ensure_ascii=False), encoding="utf-8"
@@ -2360,8 +2360,8 @@ def api_preset_pool(params=None):
             "defensive_code": row.get("defensive_code"),
             "enabled": bool(row.get("enabled")),
         })
-    latest = _read_json_file(DATA_DIR / "cache" / "preset_pool_latest.json", None)
-    scan = _read_json_file(DATA_DIR / "cache" / "etf_backtest_results.json", None)
+    latest = _read_json_file(MODULE_CACHE_DIR / "preset_pool_latest.json", None)
+    scan = _read_json_file(MODULE_CACHE_DIR / "etf_backtest_results.json", None)
     if scan is None or not scan.get("results"):
         scan = _read_json_file(DATA_DIR / "etf_backtest_results.json", {})
     return {

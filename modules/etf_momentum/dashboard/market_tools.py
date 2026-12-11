@@ -21,7 +21,7 @@ PROJECT_DIR = ROOT.parent.parent.parent  # 仓库根（modules/etf_momentum/dash
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
-from modules.etf_momentum import MODULE_CACHE_DIR, seed_module_cache_from_legacy
+from modules.etf_momentum import MODULE_CACHE_DIR, LEGACY_CACHE_DIR, seed_module_cache_from_legacy
 from modules.etf_momentum.dashboard.bizlog import _log  # noqa: E402 - 日志
 
 
@@ -36,13 +36,18 @@ def _read_json_file(path, default=None):
     path = Path(path)
     if not path.exists():
         try:
-            relative = path.relative_to(DATA_DIR)
+            relative = path.relative_to(MODULE_CACHE_DIR)
         except ValueError:
-            pass
+            try:
+                relative = path.relative_to(DATA_DIR)
+            except ValueError:
+                legacy = None
+            else:
+                legacy = PROJECT_DIR / "data" / relative
         else:
-            legacy = PROJECT_DIR / "data" / relative
-            if legacy.is_file():
-                path = legacy
+            legacy = LEGACY_CACHE_DIR / relative
+        if legacy is not None and legacy.is_file():
+            path = legacy
     try:
         with open(path, encoding="utf-8") as handle:
             return json.load(handle)
@@ -96,7 +101,7 @@ def _kline_from_cache(code, count):
 
     返回 (bars, meta)；找不到返回 (None, None)。
     """
-    cache_dir = DATA_DIR / "cache"
+    cache_dir = MODULE_CACHE_DIR
     v2_hits = sorted(
         cache_dir.glob(f"etf_v2_*_{code}_qfq_*.json"),
         key=lambda p: p.stat().st_mtime,
@@ -374,7 +379,7 @@ def _compute_technicals(bars: list) -> dict | None:
 
 def _grid_screener_technicals(codes: set[str]) -> dict:
     """从 K 线缓存直接读取各标的近期技术指标（避免逐个 load 太慢）。"""
-    cache_dir = DATA_DIR / "cache"
+    cache_dir = MODULE_CACHE_DIR
     out: dict[str, dict] = {}
     for path in cache_dir.glob("etf_v2_*_qfq_2000.json"):
         code = path.name.split("_")[3]
@@ -393,7 +398,7 @@ def _grid_screener_technicals(codes: set[str]) -> dict:
 
 def _single_code_technicals(code: str) -> dict:
     """读取单个标的 K 线缓存计算近期技术指标（vol20/trend20/rsi/bb）。"""
-    for path in (DATA_DIR / "cache").glob(f"etf_v2_*_{code}_qfq_2000.json"):
+    for path in (MODULE_CACHE_DIR).glob(f"etf_v2_*_{code}_qfq_2000.json"):
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
             tech = _compute_technicals(payload.get("bars") or [])

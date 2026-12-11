@@ -16,13 +16,14 @@ if __package__ in (None, ""):
     import sys as _sys
     from pathlib import Path as _Path
     _sys.path[:0] = [str(_Path(__file__).resolve().parents[2]), str(_Path(__file__).resolve().parents[2] / "tools")]
+from modules.etf_momentum import MODULE_CACHE_DIR
 
 
 import json, math, os, subprocess, time
 from datetime import datetime
 
 _TIMEOUT = 15
-_CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cache")
+_CACHE_DIR = str(MODULE_CACHE_DIR)
 
 # ==============================================================================
 # 候选 ETF 池（全市场代表性品种，按类别分组）

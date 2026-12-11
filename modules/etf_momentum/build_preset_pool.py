@@ -31,12 +31,13 @@ import math
 import os
 import time
 from collections import defaultdict
+from modules.etf_momentum import MODULE_CACHE_DIR
 
 
 _PROJECT_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 # 优先使用全市场扫描（/api/etf-scan/recalc 或 etf_full_backtest.py）写入的最新结果；
 # 尚未跑过扫描时回退到仓库内旧快照。
-_CACHE_SOURCE = os.path.join(_PROJECT_DATA, "cache", "etf_backtest_results.json")
+_CACHE_SOURCE = str(MODULE_CACHE_DIR / "etf_backtest_results.json")
 DEFAULT_SOURCE = (
     _CACHE_SOURCE
     if os.path.exists(_CACHE_SOURCE)
@@ -52,7 +53,6 @@ CATEGORY_BOUNDS = {
 }
 
 
-from modules.etf_momentum import MODULE_CACHE_DIR
 def _return_series(code: str) -> dict[str, float] | None:
     """从本地缓存取日 K，返回 {date: 对数收益}；无可用数据返回 None。"""
     try:

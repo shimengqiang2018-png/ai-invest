@@ -29,6 +29,7 @@ for _path in (ROOT, PROJECT_DIR):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
+from modules.etf_momentum import MODULE_CACHE_DIR
 from modules.etf_momentum.dashboard.intraday_data import (  # noqa: E402
     fetch_backfill_minute,
     fetch_today_minute,
@@ -37,7 +38,7 @@ from modules.etf_momentum.dashboard import db  # noqa: E402
 
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-INTRADAY_PRICES_FILE = PROJECT_DIR / "modules/etf_momentum/data/cache/intraday_prices.json"
+INTRADAY_PRICES_FILE = MODULE_CACHE_DIR / "intraday_prices.json"
 
 
 def _valid_rows(rows: list[dict]) -> list[dict]:

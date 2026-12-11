@@ -53,3 +53,11 @@ class ModulePathsTests(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(module.MODULE_ROOT/name), '--help'],
                                         cwd=directory, env=environment, capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_empty_legacy_cache_does_not_create_module_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            new, old = Path(directory)/'new', Path(directory)/'old'
+            old.mkdir()
+            with patch.object(module, 'MODULE_CACHE_DIR', new), patch.object(module, 'LEGACY_CACHE_DIR', old):
+                self.assertEqual(module.seed_module_cache_from_legacy('*.json'), 0)
+                self.assertFalse(new.exists())

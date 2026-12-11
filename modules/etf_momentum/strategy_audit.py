@@ -18,6 +18,7 @@ if __package__ in (None, ""):
 import json, math, os, sys, time
 from datetime import datetime, timedelta
 
+from modules.etf_momentum import MODULE_CACHE_DIR
 try:
     from modules.etf_momentum.momentum_etf_backtest import run_backtest
     from modules.etf_momentum.momentum_core import rsrs_factor
@@ -27,7 +28,7 @@ except ModuleNotFoundError:  # 支持直接执行 modules/etf_momentum/strategy_
     from modules.etf_momentum.momentum_core import rsrs_factor
 
 POOL = {"518880": "黄金ETF", "513100": "纳指ETF", "159915": "创业板ETF", "159920": "恒生ETF"}
-CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cache")
+CACHE_DIR = str(MODULE_CACHE_DIR)
 
 
 def spearman_rank_ic(scores, returns, min_samples=10):

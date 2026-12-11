@@ -14,7 +14,7 @@
 
 ## 数据归属
 
-- 动量模块原有4份已入库ETF元数据/回测资料移到 `modules/etf_momentum/data/`。新缓存写入该模块的 `data/cache/`，缺失时可只读使用原 `data/cache/`；不删除旧缓存。动量数据库继续使用原配置，不新建或迁移MySQL账户数据。
+- 动量模块原有4份已入库ETF元数据/回测资料移到 `modules/etf_momentum/data/`。新缓存默认写入该模块的 `data/cache/`；生产以 `AI_INVEST_MOMENTUM_CACHE_DIR` 指向 `/var/lib/ai-invest-intraday/etf-momentum/cache/`，缺失时可只读使用原 `data/cache/`；不删除旧缓存。动量数据库继续使用原配置，不新建或迁移MySQL账户数据。
 - 工作台本地新运行目录为 `modules/etf_workspace/data/runtime/`；生产仍由参数指定 `/var/lib/ai-invest-intraday/`，权威库为 `trading.sqlite3`，不因目录重构新建空账户或切换策略。
 - 尾盘本地新研究库位于 `modules/overnight/data/`；已有 `data/overnight.sqlite3` 兼容读取。生产尾盘信号仍在 `/var/lib/ai-invest-intraday/live-tail/`，观察采集目录及历史归档保持原位置。
 - 公共原始行情 `data/market-history/`、生产 `/var/lib/ai-invest-market-history/`，以及既有 `research/` 与日期化研究输入均保留。它们是历史证据，不随代码迁移重算、删除或重写。
@@ -39,7 +39,7 @@ node modules/etf_workspace/tests/check_signal_review.cjs
 
 ## 生产发布
 
-在服务器以root运行 `python3 scripts/deploy-production.py --commit <完整提交哈希>`，脚本从GitHub拉取指定提交到独立发布目录，先运行隔离回归，再备份业务库、更新实际安装unit中的路径、原子切换 `current` 并验证服务。生产路径、环境配置、timer时刻及既有策略不变。仅在盘后维护窗口执行。
+在服务器以root运行 `python3 scripts/deploy-production.py --commit <完整提交哈希>`，脚本从GitHub拉取指定提交到独立发布目录，先运行隔离回归，再备份业务库、更新实际安装unit中的路径、原子切换 `current` 并验证服务。生产路径、环境配置、timer时刻及既有策略不变。仅在工作日08:50前或16:10后的维护窗口执行，并在切换前再次检查窗口与定时任务状态。
 
 发布测试使用独立systemd挂载命名空间，对生产运行库、行情档案和凭据不可见。发布证据和私有数据库备份保存在 `/var/backups/ai-invest/modules-<提交>-<时刻>/`。切换失败恢复代码、unit和原活动服务；不自动覆盖数据库，避免抹除新成交。
 

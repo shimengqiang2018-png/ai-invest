@@ -20,6 +20,7 @@ if __package__ in (None, ""):
     import sys as _sys
     from pathlib import Path as _Path
     _sys.path[:0] = [str(_Path(__file__).resolve().parents[2]), str(_Path(__file__).resolve().parents[2] / "tools")]
+from modules.etf_momentum import MODULE_CACHE_DIR
 
 
 import argparse
@@ -39,7 +40,7 @@ DEFAULT_POOL = [
     "162719", "513090", "159582", "162411", "159995", "160723",
     "159667", "512200",
 ]
-CACHE_DIR = Path(__file__).resolve().parent / "data" / "cache"
+CACHE_DIR = MODULE_CACHE_DIR
 
 
 def fetch_hist_em(symbols: list[str], start: str, end: str, key: str) -> dict:

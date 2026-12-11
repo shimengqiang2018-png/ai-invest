@@ -1,4 +1,5 @@
 """Validate deployment guards without touching services or production data."""
+from datetime import datetime
 import importlib.util
 from pathlib import Path
 import sqlite3
@@ -34,3 +35,9 @@ class DeploymentGuardsTests(unittest.TestCase):
             run.return_value.stdout = '{}'
             self.assertEqual(deploy.business_snapshot(), {})
             self.assertEqual(run.call_args.args[:4], ('runuser', '-u', 'ai-invest-monitor', '--'))
+
+    def test_maintenance_window_leaves_preopen_analysis_buffer(self):
+        deploy.require_maintenance_window(datetime(2026, 12, 11, 8, 49))
+        with self.assertRaises(RuntimeError):
+            deploy.require_maintenance_window(datetime(2026, 12, 11, 8, 50))
+        deploy.require_maintenance_window(datetime(2026, 12, 11, 16, 10))

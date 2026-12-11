@@ -39,12 +39,13 @@ import sys
 import time
 from datetime import datetime
 
+from modules.etf_momentum import MODULE_CACHE_DIR
 from tools.etf_market_data import MarketDataSeries, load_etf_series
 from modules.etf_momentum.momentum_core import MomentumConfig
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 META_FILE = os.path.join(DATA_DIR, "etf_meta.json")
-CACHE_DIR = os.path.join(DATA_DIR, "cache")
+CACHE_DIR = str(MODULE_CACHE_DIR)
 OUTPUT_FILE = os.path.join(DATA_DIR, "etf_backtest_results.json")
 
 # ── 默认过滤条件 ──

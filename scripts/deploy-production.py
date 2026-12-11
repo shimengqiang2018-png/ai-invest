@@ -117,6 +117,12 @@ def link_release(target):
     os.replace(next_link, APP / 'current')
 
 
+def require_maintenance_window(now=None):
+    now = now or datetime.now(ZoneInfo('Asia/Shanghai'))
+    if now.weekday() < 5 and '08:50' <= now.strftime('%H:%M') < '16:10':
+        raise RuntimeError('Deploy before 08:50 or after 16:10; scheduled jobs must also be idle')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--commit', required=True)
@@ -127,8 +133,7 @@ def main():
     lock = open('/run/ai-invest-deploy.lock', 'a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     now = datetime.now(ZoneInfo('Asia/Shanghai'))
-    if now.weekday() < 5 and '08:30' <= now.strftime('%H:%M') < '16:10':
-        raise RuntimeError('Deploy outside business hours')
+    require_maintenance_window(now)
     if not (APP / 'current').is_symlink():
         raise RuntimeError('Expected an existing production release')
     if not REPO.exists():
@@ -168,6 +173,7 @@ def main():
                         '--setenv=AI_INVEST_NOTIFICATION_ENV=/tmp/ai-invest-test-notifications.env',
                         '--setenv=AI_INVEST_LOG_ROOT=/tmp/ai-invest-test-logs',
                         '--setenv=AI_INVEST_MOMENTUM_LOG_ROOT=/tmp/ai-invest-test-momentum-logs',
+                        '--setenv=AI_INVEST_MOMENTUM_CACHE_DIR=/tmp/ai-invest-test-momentum-cache',
                         '--setenv=PYTHONPATH=/opt/ai-invest-live-tail-deps:' + str(release),
                         '/usr/bin/python3.11', '-m', 'unittest', 'discover', '-s', 'tests'],
                        stdout=output, stderr=subprocess.STDOUT, check=True)
@@ -192,6 +198,8 @@ def main():
         for old, new in replacements.items():
             if old.startswith('tools/'):
                 updated = updated.replace('-m ' + old.removesuffix('.py').replace('/', '.'), '-m ' + new.removesuffix('.py').replace('/', '.'))
+        if '/opt/ai-invest-intraday/current' in updated and '[Service]' in updated and 'AI_INVEST_MOMENTUM_CACHE_DIR=' not in updated:
+            updated = updated.replace('[Service]', '[Service]\nEnvironment=AI_INVEST_MOMENTUM_CACHE_DIR=/var/lib/ai-invest-intraday/etf-momentum/cache', 1)
         for relative in re.findall(r'/opt/ai-invest-intraday/current/([^\s\"\']+)', updated):
             if not (release / relative).exists():
                 raise RuntimeError('Installed unit references missing release path: ' + relative)
@@ -208,8 +216,16 @@ def main():
         if destination.is_file():
             file_changes[str(destination)] = (destination.read_bytes(), source_path.read_bytes())
             (log_dir / ('previous-' + destination.name)).write_bytes(destination.read_bytes())
+    momentum_cache = RUNTIME / 'etf-momentum/cache'
+    momentum_cache.mkdir(parents=True, exist_ok=True)
+    owner = pwd.getpwnam('ai-invest-monitor')
+    os.chown(momentum_cache.parent, owner.pw_uid, owner.pw_gid)
+    os.chown(momentum_cache, owner.pw_uid, owner.pw_gid)
+    os.chmod(momentum_cache.parent, 0o750)
+    os.chmod(momentum_cache, 0o750)
     stopped = False
     try:
+        require_maintenance_window()
         stopped = True
         run('systemctl', 'stop', *[u for u in TIMERS if enabled_before[u]])
         require_idle_jobs()

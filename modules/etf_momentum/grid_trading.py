@@ -273,7 +273,7 @@ RISK_TOTAL_LOSS_EXIT = Decimal("15")   # 总亏损清仓线（%）
 # ============================================================
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-VOLUME_FILE = os.path.join(SCRIPT_DIR, "data", "grid_volume_history.json")
+VOLUME_FILE = str(MODULE_CACHE_DIR.parent / "grid_volume_history.json")
 _MODULE_VOLUME_FILE = VOLUME_FILE
 _LEGACY_VOLUME_FILE = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", "data", "grid_volume_history.json"))
 

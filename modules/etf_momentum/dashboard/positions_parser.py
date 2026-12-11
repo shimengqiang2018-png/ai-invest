@@ -25,6 +25,7 @@ _PROJECT_DIR = Path(__file__).resolve().parents[3]  # 仓库根
 if str(_PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(_PROJECT_DIR))
 
+from modules.etf_momentum import MODULE_CACHE_DIR
 from modules.etf_momentum.dashboard.models import chat_json, load_config  # noqa: E402
 
 
@@ -296,7 +297,7 @@ def _is_one_digit_diff(code_a: str, code_b: str) -> bool:
 def _cached_last_close(code: str) -> float | None:
     """读取该代码 K 线缓存的最新收盘价（用于 OCR 代码纠错的价格校验）。"""
     try:
-        for path in (DATA_DIR / "cache").glob(
+        for path in (MODULE_CACHE_DIR).glob(
             f"etf_v2_*_{code}_qfq_2000.json"
         ):
             payload = json.loads(path.read_text(encoding="utf-8"))

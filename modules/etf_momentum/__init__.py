@@ -14,6 +14,7 @@ missing from the module cache. Writes always target MODULE_CACHE_DIR.
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -22,7 +23,7 @@ MODULE_ROOT = Path(__file__).resolve().parent
 REPO_ROOT = MODULE_ROOT.parent.parent
 DASHBOARD_ROOT = MODULE_ROOT / "dashboard"
 
-MODULE_CACHE_DIR = MODULE_ROOT / "data" / "cache"
+MODULE_CACHE_DIR = Path(os.environ.get("AI_INVEST_MOMENTUM_CACHE_DIR", str(MODULE_ROOT / "data" / "cache")))
 LEGACY_CACHE_DIR = REPO_ROOT / "data" / "cache"
 
 
@@ -63,11 +64,11 @@ def seed_module_cache_from_legacy(pattern: str) -> int:
     Lets consumers that only accept a single cache directory keep reading
     historical data after the move while all new writes go to the module dir.
     """
-    MODULE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     copied = 0
     for path in LEGACY_CACHE_DIR.glob(pattern):
         target = MODULE_CACHE_DIR / path.name
         if not target.exists():
+            MODULE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
             copied += 1
     return copied
