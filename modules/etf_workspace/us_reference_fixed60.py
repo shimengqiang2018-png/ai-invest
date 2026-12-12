@@ -28,8 +28,8 @@ from urllib.parse import quote, urlencode
 from modules.etf_workspace import daily_plan_data as data
 from modules.etf_workspace import intraday_t_monitor as monitor
 
-VERSION = 'portfolio-us-reference-fixed60-v1'
-NAME = '海外参考动量＋固定60%仓位'
+from modules.etf_workspace.strategy_presentation import FIXED60 as VERSION, FIXED60_NAME as NAME
+
 CODES = ('159915', '159941', '513030', '513520', '159985', '518880', '513100', '513500')
 SYMBOLS = tuple(('sz' if a.startswith('1') else 'sh') + a for a in (*CODES, '511010'))
 NAMES = dict(zip(SYMBOLS, ('创业板ETF', '纳指ETF', '德国ETF', '日经ETF', '豆粕ETF', '黄金ETF', '纳指ETF', '标普500ETF', '国债ETF')))

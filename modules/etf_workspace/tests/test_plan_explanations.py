@@ -3,6 +3,8 @@ from datetime import date,datetime
 from decimal import Decimal
 import unittest
 from unittest.mock import patch
+import modules.etf_workspace.plan_explanations as explanations
+from modules.etf_workspace import strategy_presentation
 import modules.etf_workspace.tests.test_daily_trading as fixtures
 
 gen=fixtures.gen
@@ -40,6 +42,36 @@ class ExplanationTests(unittest.TestCase):
         text=gen.execution_summary([p]);self.assertIn('0个允许条件入场',text);self.assertIn('全部暂停新增T仓',text)
         p['config'].update(entry_enabled=True,planned_quantity=500,allowed_entry_sides=['short'])
         text=gen.execution_summary([p]);self.assertIn('允许反T',text);self.assertIn('500份',text)
+    def test_generator_reexports_shared_explanation_layer(self):
+        for name in ('EXPLANATION_VERSION','CONSTRAINT_LABELS','candidate_rejection_reasons','execution_summary','apply_execution_explanation'):
+            with self.subTest(name=name):self.assertIs(getattr(gen,name),getattr(explanations,name))
+    def plan(self,policy,symbol,action,quantity,strategy_name=None):
+        cfg={'symbol':symbol,'portfolio_policy':policy,'allocation':{'action':action,'planned_quantity':quantity}}
+        if strategy_name:cfg['strategy_name']=strategy_name
+        return {'config':cfg}
+    def test_portfolio_summary_names_each_policy_from_public_strategy_name(self):
+        fixed=explanations.execution_summary([self.plan(strategy_presentation.FIXED60,'sz159941','buy',1200)])
+        equal=explanations.execution_summary([self.plan(strategy_presentation.WEEKLY,'sh513310','hold',0)])
+        self.assertEqual(fixed,'海外参考动量＋固定60%仓位。159941 买入，预计1200份。')
+        self.assertNotIn('周再平衡',fixed)
+        self.assertEqual(equal,'四ETF等权周再平衡。513310 持有，预计0份。')
+    def test_portfolio_summary_prefers_config_strategy_name_override(self):
+        text=explanations.execution_summary([self.plan(strategy_presentation.FIXED60,'sz159941','buy',1200,'自定义组合策略。')])
+        self.assertEqual(text,'自定义组合策略。159941 买入，预计1200份。')
+    def test_portfolio_execution_status_follows_allocation_without_touching_config(self):
+        for action,enabled in (('buy',True),('hold',False)):
+            with self.subTest(action=action):
+                plan={'config':{'symbol':'sz159941','portfolio_policy':'portfolio-equal20-weekly-v1',
+                                'allocation':{'action':action,'planned_quantity':0 if action=='hold' else 600,'blocked_reasons':['周内非调仓日']}},
+                      'analysis':{'rationale':'模型原文','disabled_reasons':['旧原因']}}
+                original=copy.deepcopy(plan)
+                explanations.apply_execution_explanation(plan)
+                self.assertEqual(plan['config'],original['config'])
+                self.assertEqual({k:v for k,v in plan['analysis'].items() if k!='execution_status'},original['analysis'])
+                self.assertEqual(plan['analysis']['execution_status'],
+                                 {'version':'portfolio-equal20-weekly-v1','entry_enabled':enabled,
+                                  'planned_quantity':0 if action=='hold' else 600,'action':action,
+                                  'disabled_reasons':['周内非调仓日']})
     def test_model_rationale_audited_and_program_reason_used_for_rejected_candidate(self):
         _,risk=self.cap(choice={**self.choice,'take_profit':1.015})
         p={'config':{'entry_enabled':False,'trade_quantity':100},'analysis':{'mode':'observe','rationale':'资金不足不能交易','disabled_reasons':['无可用交易份额或模型建议观望'],'chosen_candidate':{'cap':0,'risk':risk}}}

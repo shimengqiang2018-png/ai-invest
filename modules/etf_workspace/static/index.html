@@ -5,7 +5,7 @@
   <meta name="page-type" content="software"><meta name="site-kind" content="software">
   <meta name="description" content="多标的 ETF 每日交易计划、联动信号与实际成交工作台。">
   <meta name="theme-color" content="#f6f7f9"><title>ETF交易台 · AI Invest</title>
-  <link rel="icon" href="/favicon.svg"><script src="/theme.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/ui-v2.css"><script src="/ui-shell.js" defer></script><script src="/app.js" defer></script>
+  <link rel="icon" href="/favicon.svg"><script src="/theme.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/ui-v2.css"><script src="/ui-shell.js" defer></script><link rel="stylesheet" href="/etf-pool.css"><script src="/etf-pool.js" defer></script><script src="/app.js" defer></script>
 </head>
 <body class="strategy-page">
 <!-- Software utility: live market UI; compact workspace replaces marketing hero/section choreography. -->
@@ -25,13 +25,31 @@
     </div>
   </nav>
   <main id="workspace" class="workspace">
-    <div class="page-heading"><div><div class="eyebrow">ETF TRADING DESK</div><h1>ETF交易台 <span id="selected-title">每日计划与执行</span></h1></div><div class="heading-right"><span id="plan-date" class="tag">读取计划</span><span id="refresh-text">页面每3秒同步</span></div></div>
-    <section class="plan-toolbar panel" aria-label="计划选择"><div class="toolbar-field"><label for="filter-date">计划日期</label><input id="filter-date" type="date"></div><div class="toolbar-field symbol-field"><label for="filter-plan">标的与计划</label><select id="filter-plan" aria-label="选择标的计划"></select></div><span id="selected-status" class="mini-tag">—</span><div class="toolbar-buttons"><button id="open-account" class="button primary">核对持仓与资金</button></div></section>
-    <section class="panel automation-panel" aria-label="盘前自动分析"><div class="section-head"><div><h2>每日盘前分析</h2><span class="muted small">08:55 开始 · 09:10 前发布 · 失败自动重试</span></div><span id="generation-status" class="mini-tag">等待分析</span></div><p id="generation-summary">结合真实持仓、可用资金、前日行情、消息与技术指标生成计划。</p><div class="account-strip"><span>可用现金 <b id="account-cash">—</b></span><span>整体净值底线 <b id="account-floor">—</b></span><span>账户核对 <b id="account-confirmed">—</b></span><span id="generation-time">—</span></div><p class="small muted">成交登记后自动更新现金与份额；券商中其他交易、出入金需在账户档案核对。</p></section>
-    <p id="strategy-policy-note" class="small muted" hidden></p><div id="notice" class="notice" role="status"></div>
+    <div class="page-heading"><div><div class="eyebrow">ETF WORKSPACE</div><h1>ETF交易台 </h1></div><div class="heading-right"><span id="plan-date" class="tag">读取计划</span><span id="refresh-text">页面每3秒同步</span></div></div>
+    <section class="plan-toolbar panel" aria-label="计划选择"><div class="toolbar-field"><label for="filter-date">计划日期</label><input id="filter-date" type="date"></div><div class="desk-strategy"><strong id="pool-strategy"></strong><span id="pool-cutoff"></span></div><div class="toolbar-buttons"><button id="open-account" class="button primary">核对持仓与资金</button></div></section>
+    <section class="panel automation-panel" aria-label="账户与盘前分析">
+      <div class="account-strip"><span>当前可用现金 <b id="account-cash">—</b></span><span>净值底线 <b id="account-floor">—</b></span><span>账户核对 <b id="account-confirmed">—</b></span></div>
+      <details><summary><span id="generation-status" class="mini-tag">等待分析</span><span id="generation-summary">盘前分析</span></summary>
+        <p id="generation-time"></p><p id="strategy-policy-note" hidden></p></details>
+    </section>
+    <section class="panel etf-pool" id="etf-pool" aria-labelledby="pool-title" hidden>
+      <div class="pool-head"><h2 id="pool-title">标的池</h2><span id="pool-count" aria-live="polite"></span>
+        <input type="search" id="pool-search" placeholder="搜索名称或代码" aria-label="搜索名称或代码">
+      </div>
+      <div class="pool-tools">
+        <div id="pool-filters" aria-label="筛选计划" role="group">
+          <button data-scope="all" aria-pressed="true">全部</button><button data-scope="target" aria-pressed="false">目标配置</button><button data-scope="trade" aria-pressed="false">有调仓</button><button data-scope="held" aria-pressed="false">当前持仓</button>
+        </div>
+        <select id="pool-sort" aria-label="标的排序"><option value="rank">策略优先</option><option value="score">动量降序</option><option value="weight">目标权重</option><option value="symbol">代码升序</option></select>
+      </div>
+      <div class="pool-grid pool-labels" aria-hidden="true"><span>标的 / 代码</span><span>策略状态</span><span>动量分</span><span>目标权重</span><span>当前持仓 / 份</span><span>计划变动 / 份</span><span></span></div>
+      <div id="pool-rows"></div>
+      <p class="pool-help">动量分仅显示通过筛选的候选。计划变动为盘前数量，实际剩余量和交易限制见标的详情。</p>
+    </section>
+    <div id="notice" class="notice" role="status"></div>
     <div id="no-plan" class="panel empty" hidden>这个日期还没有自动计划。系统会在交易日09:10前完成分析；失败原因可在盘前分析区域查看。</div>
     <div id="plan-workspace">
-    <section class="panel research-panel"><details id="research-detail" open><summary>当日计划依据与风险</summary><div id="research-content" class="research-grid"></div><div id="research-sources" class="research-sources"></div></details></section>
+    <div id="instrument" tabindex="-1"><button id="back-pool" type="button">↑ 标的池</button><h2 id="selected-title">标的详情</h2><div class="toolbar-field symbol-field"><label for="filter-plan">标的与计划</label><select id="filter-plan" aria-label="选择标的计划"></select></div><span id="selected-status" class="mini-tag">—</span></div>
     <section class="overview-grid" aria-label="当前监控摘要">
       <article class="panel quote-panel"><div class="panel-kicker"><span id="asset-name">标的行情</span><span id="asset-code" class="muted">—</span></div><div class="price-row"><strong id="etf-price">—</strong><span id="etf-change" class="change">—</span></div><div class="quote-meta"><span>开盘 <b id="etf-open">—</b></span><span>最高 <b id="etf-high">—</b></span><span>最低 <b id="etf-low">—</b></span></div><div class="panel-foot"><span id="quote-time">等待行情</span><span id="quote-fresh" class="mini-tag">待检查</span></div></article>
       <article class="panel signal-panel"><div class="panel-kicker">当前策略状态<span class="mini-tag">仅提醒</span></div><div class="signal-heading"><span id="signal-symbol" class="signal-symbol">·</span><strong id="signal-title">等待监控</strong></div><p id="signal-description">读取服务器最新监控结果。</p><div class="panel-foot"><span id="monitor-time">—</span><span id="signal-quantity">每笔500份</span></div></article>
@@ -46,6 +64,7 @@
       </section>
       <aside id="references-panel" class="panel references-panel" aria-labelledby="references-title"><div class="section-head"><h2 id="references-title">联动参照</h2><span id="reference-weights" class="mini-tag">—</span></div><div id="references"></div><div class="reference-note">强弱使用已闭合5分钟线。过期或不同步的数据不会触发新增买卖信号。</div></aside>
     </div>
+    <section class="panel research-panel"><details id="research-detail"><summary>当日计划依据与风险</summary><div id="research-content" class="research-grid"></div><div id="research-sources" class="research-sources"></div></details></section>
     <section id="premium-panel" class="panel decision-panel" hidden><div class="section-head"><h2>溢价与隔夜背景</h2><span class="mini-tag">辅助观察 · 不单独触发交易</span></div><p id="premium-summary"></p><p id="premium-change" class="small muted"></p><p id="sox-summary" class="small muted"></p></section>
     <section class="panel decision-panel"><div class="section-head"><h2>实时判断依据</h2><span id="decision-at" class="muted small">每轮重新计算并留档</span></div><div id="decision-reasons" class="decision-reasons"></div><p id="decision-risk" class="small muted"></p><details><summary>最近判断记录</summary><div class="table-wrap"><table><thead><tr><th>时间</th><th>状态</th><th>价格 / 评分</th><th>触发 / 否决原因</th></tr></thead><tbody id="decision-history"></tbody></table></div></details></section>
     <section class="panel review-panel"><div class="section-head"><div><h2>收盘复盘</h2><span class="small muted">15:15 自动分析 · 按当前标的核对信号与分时、偏差原因及待验证改进</span></div><span id="review-status" class="mini-tag">等待收盘</span></div><p id="review-summary">按标的逐点核对信号、分时与当时判断依据。</p><div id="review-alignment"><p id="review-alignment-summary" class="small muted"></p><div class="chart-wrap"><svg id="review-chart" viewBox="0 0 940 310" role="img" aria-label="当前标的收盘走势与信号核对图"></svg></div><p id="review-chart-legend" class="small muted"></p><div class="table-wrap"><table><thead><tr><th>时间 / 价格</th><th>核对项目</th><th>结论</th><th>当时依据 / 偏差原因</th></tr></thead><tbody id="review-alignment-rows"></tbody></table></div><div id="review-actions"></div></div><div id="review-metrics" class="review-metrics"></div><div id="review-detail"></div></section>

@@ -18,7 +18,8 @@ from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from modules.etf_workspace import daily_plan_data as data
 from modules.etf_workspace import intraday_t_monitor as monitor
 
-VERSION = 'portfolio-equal20-weekly-v1'
+from modules.etf_workspace.strategy_presentation import FIXED60, WEEKLY as VERSION, strategy_name
+
 SYMBOLS = ('sz159941', 'sh513290', 'sh512880', 'sh513310')
 NAMES = {'sz159941': '纳指ETF', 'sh513290': '纳指生物', 'sh512880': '证券ETF', 'sh513310': '中韩半导体ETF'}
 WEIGHT = Decimal('.2')
@@ -87,7 +88,7 @@ def phase_for(day, previous_report):
 
 
 def validate_config(cfg):
-    if cfg.get('portfolio_policy') == 'portfolio-us-reference-fixed60-v1':
+    if cfg.get('portfolio_policy') == FIXED60:
         try:
             from modules.etf_workspace.us_reference_fixed60 import validate_config as validate_new
         except ModuleNotFoundError:
@@ -347,7 +348,7 @@ def assess(cfg, state, account, quotes, now, analysis_ready=True, open_t=False, 
     action = allocation['action']
     if action == 'buy' and account.get('pending_reconciliation_count', 0):
         reasons.append('存在待核对的真实成交，暂停新增核心买入')
-    if cfg['portfolio_policy'] == 'portfolio-us-reference-fixed60-v1':
+    if cfg['portfolio_policy'] == FIXED60:
         confirmed = account.get('confirmed_at', '')[:10]
         if confirmed < allocation.get('account_confirmation_not_before',allocation['price_cutoff']):
             reasons.append('账户持仓及现金尚未按最新交易日确认，暂停新买卖建议')
@@ -409,7 +410,7 @@ def assess(cfg, state, account, quotes, now, analysis_ready=True, open_t=False, 
             return report
         budget = min(number(allocation['remaining_cash_budget']), number(account['cash']))
         quantity = floor_lot(budget/limit)
-        if cfg['portfolio_policy'] == 'portfolio-us-reference-fixed60-v1':
+        if cfg['portfolio_policy'] == FIXED60:
             quantity = min(quantity, allocation['forecast_remaining_quantity'])
         while quantity >= 100:
             fee = monitor.commission(limit, quantity, cfg)
@@ -430,7 +431,7 @@ def assess(cfg, state, account, quotes, now, analysis_ready=True, open_t=False, 
         return report
     report['status'] = 'portfolio_ready'
     weight = number(allocation['target_weight'])
-    message = f'{cfg.get("strategy_name", "核心仓周度调仓")}，目标{weight:.0%}，本次{action}建议{quantity}份，限价{limit}；根据真实成交更新剩余预算与份额'
+    message = f'{strategy_name(cfg)}，目标{weight:.0%}，本次{action}建议{quantity}份，限价{limit}；根据真实成交更新剩余预算与份额'
     report['events'].append(monitor.event('PORTFOLIO_BUY' if action == 'buy' else 'PORTFOLIO_SELL', message, quantity,
                                       action=action, price_limit=str(limit), purpose=PURPOSE,
                                       rule_version=cfg['portfolio_policy'], portfolio_policy=cfg['portfolio_policy'],

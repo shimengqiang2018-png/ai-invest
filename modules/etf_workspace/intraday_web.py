@@ -315,7 +315,7 @@ def handler_for(app):
                 name = "overnight.html" if path == "/overnight" else "overnight.js"
                 content_type = "text/html; charset=utf-8" if path == "/overnight" else "text/javascript; charset=utf-8"
                 return self.send(200, (OVERNIGHT_STATIC / name).read_bytes(), content_type)
-            if path in {"/", "/workspace", "/etf", "/app.js", "/landing.js", "/theme.js", "/styles.css", "/ui-shell.js", "/ui-v2.css", "/favicon.svg"}:
+            if path in {"/", "/workspace", "/etf", "/app.js", "/etf-pool.js", "/etf-pool.css", "/landing.js", "/theme.js", "/styles.css", "/ui-shell.js", "/ui-v2.css", "/favicon.svg"}:
                 name = "landing.html" if path == "/" else "strategies.html" if path == "/workspace" else "index.html" if path == "/etf" else path[1:]
                 types = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "svg": "image/svg+xml"}
                 return self.send(200, (STATIC/name).read_bytes(), types[name.rsplit(".", 1)[1]])

@@ -1,0 +1,101 @@
+#workspace .plan-toolbar{align-items:center;margin-bottom:0;border-radius:12px 12px 0 0;flex-wrap:wrap;gap:12px 24px}
+#workspace .plan-toolbar .toolbar-field{display:flex;align-items:center;gap:12px}
+#workspace .plan-toolbar label{margin:0}
+.desk-strategy{display:flex;flex-wrap:wrap;align-items:baseline;gap:5px 14px;font-size:14px}
+#pool-cutoff,.pool-help,#pool-count,.pool-name small,.pool-change small{font-size:12px;color:var(--muted)}
+#workspace .automation-panel{border-radius:0 0 12px 12px;border-top:0;padding:14px 20px}
+.automation-panel summary{cursor:pointer;line-height:1.65;font-size:13px}
+.automation-panel details{margin-top:12px}
+#generation-status{margin-right:10px}
+#etf-pool,#instrument{scroll-margin-top:84px}
+#workspace .etf-pool{padding:0;overflow:hidden;margin:16px 0}
+.pool-head,.pool-tools,#instrument,#pool-filters{display:flex;align-items:center;gap:12px}
+.pool-head,.pool-tools{padding:16px 20px 0}
+.pool-head h2,#instrument h2{margin:0;font-size:18px}
+.pool-tools{padding:12px 20px 16px;justify-content:space-between}
+#pool-search,#pool-sort{min-height:36px;height:36px;font-size:13px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:0 12px}
+#pool-search{margin-left:auto;width:230px}
+#pool-filters{gap:4px;background:var(--surface);border-radius:9px;padding:3px}
+#pool-filters button,#back-pool{background:transparent;color:var(--muted);font-size:13px;font-weight:550;border:0;border-radius:7px;min-height:34px;padding:0 14px;cursor:pointer}
+#pool-filters [aria-pressed=true],#back-pool{color:var(--accent);background:var(--panel);box-shadow:0 1px 4px #142d541a}
+.pool-grid{display:grid;grid-template-columns:minmax(150px,1.6fr) 1fr .8fr 1fr 1.2fr 1.25fr 18px;align-items:center;gap:10px;padding:0 20px;text-align:right;font-variant-numeric:tabular-nums}
+.pool-grid>span:nth-child(-n+2){text-align:left}
+.pool-labels{background:var(--surface);color:var(--muted);font-size:12px;height:36px}
+button.pool-row{width:100%;border:0;border-top:1px solid var(--line);border-radius:0;background:var(--panel);color:var(--ink);min-height:51px;font-size:14px;cursor:pointer;transition:background .15s}
+.pool-row:hover,.pool-row:focus-visible{background:var(--surface-strong);outline-offset:-3px}
+.pool-row[aria-current=true]{background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent)}
+.pool-name{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.pool-state{font-size:13px;color:var(--muted)}
+.in-target,.pool-arrow{color:var(--accent)}
+.pool-arrow{font-size:20px}
+.pool-change.buy{color:var(--red)}.pool-change.sell{color:var(--green)}
+.pool-change small{display:block}
+.pool-help{padding:12px 20px;margin:0;line-height:1.65;border-top:1px solid var(--line)}
+#instrument{margin:12px 0 16px;flex-wrap:wrap}
+#instrument .symbol-field{margin-left:auto}
+#instrument label{display:none}
+#instrument select{width:100%}
+#workspace .overview-grid:has(#score-panel[hidden]){grid-template-columns:repeat(3,minmax(0,1fr))}
+#workspace .middle-grid:has(#references-panel[hidden]){grid-template-columns:minmax(0,1fr)}
+@media(max-width:1160px){.pool-name{display:grid;gap:2px}.pool-grid{padding:0 12px;gap:6px;grid-template-columns:1.45fr 1fr .8fr .9fr 1.2fr 1.25fr 12px}}
+@media(max-width:900px){
+ #workspace .overview-grid:has(#score-panel[hidden]){grid-template-columns:1fr}
+ .pool-head,.pool-tools{padding:12px;flex-wrap:wrap;gap:8px}
+ .pool-tools{padding-top:0}
+ #pool-search{width:46%;min-width:120px}
+ #pool-filters{flex:1;justify-content:space-between;gap:0}
+ #pool-filters button{padding:0 6px;min-height:44px;white-space:nowrap;font-size:12px}
+ #pool-sort,#pool-search,#back-pool{min-height:44px}
+ .pool-labels,.pool-arrow{display:none}
+ button.pool-row{grid-template-columns:1.3fr 1fr 1fr;gap:9px 4px;padding:13px 12px;font-size:13px}
+ .pool-grid .pool-state{text-align:center}
+ .pool-change{grid-area:1/3}.pool-score{grid-area:2/1;text-align:left}.pool-weight{grid-area:2/2;text-align:center}.pool-held{grid-area:2/3}
+ .pool-score:before,.pool-held:before,.pool-weight:before{color:var(--muted);font-size:11px}
+ .pool-score:before{content:"动量 "}.pool-held:before{content:"现持 "}.pool-weight:before{content:"目标 "}
+ #instrument .symbol-field{order:3;flex-basis:100%;max-width:none;min-width:0}
+ #instrument h2{font-size:15px}
+ #workspace .plan-toolbar{padding:14px;gap:10px}
+ #workspace .plan-toolbar .toolbar-buttons{margin:0}
+ .desk-strategy{order:3;width:100%}
+}
+#pool-sort{width:auto;flex:none}
+#pool-filters button,#workspace .plan-toolbar label{white-space:nowrap}
+#workspace .plan-toolbar input{width:auto;min-width:0}
+#workspace .plan-toolbar{padding:12px 20px}
+#workspace .automation-panel{padding:10px 20px}
+#workspace .automation-panel details{margin-top:8px}
+#workspace .automation-panel summary{font-weight:400}
+#notice{scroll-margin-top:80px}
+#workspace .pool-head{padding-top:12px}
+#workspace .pool-tools{padding-top:8px;padding-bottom:10px}
+@media(min-width:901px){
+ #workspace .page-heading{margin-bottom:16px}
+ #workspace .pool-row{min-height:46px}
+}
+@media(max-width:760px){
+ #workspace .page-heading{display:none}
+ .app-shell #workspace{padding-top:12px}
+ #workspace .plan-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:12px;gap:10px 6px}
+ #workspace .plan-toolbar input{width:100%;min-width:0;padding:0 6px;height:44px}
+ #workspace .plan-toolbar .toolbar-field{gap:4px;min-width:0}
+ #workspace .plan-toolbar label{position:absolute;clip-path:inset(50%)}
+ #workspace .plan-toolbar .button{padding:0 9px;min-height:44px}
+ .desk-strategy{grid-column:1/-1;gap:4px 10px;font-size:13px}
+ #workspace .automation-panel{padding:10px 12px}
+ .account-strip{gap:4px 10px;font-size:12px}
+ .automation-panel details:not([open]) #generation-summary{display:none}
+ .automation-panel details:not([open]) summary:after{content:"查看盘前摘要";color:var(--muted)}
+ #workspace .etf-pool{margin-top:10px}
+ #workspace .pool-head{padding-bottom:0}
+ #pool-sort{font-size:12px;padding:0 5px}
+ #pool-filters{flex-basis:100%}
+ #workspace .etf-pool:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+ .pool-head,.pool-tools{display:contents}
+ #pool-title{grid-column:1;grid-row:1;padding:14px 12px 0;font-size:16px}
+ #pool-count{grid-column:2;grid-row:1;padding:14px 12px 0;text-align:right}
+ #pool-search{grid-column:1;grid-row:2;width:calc(100% - 12px);min-width:0}
+ #pool-sort{grid-column:2;grid-row:2;margin-right:12px}
+ #pool-filters{grid-column:1/-1;grid-row:3;margin:0 12px}
+ #pool-rows,.pool-help{grid-column:1/-1}
+ #instrument{gap:6px}
+}

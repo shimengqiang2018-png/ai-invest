@@ -36,6 +36,7 @@ from tools import feishu_notify
 from tools import service_logging
 from modules.etf_workspace import storage as storage
 from modules.etf_workspace import wyckoff_signal as wyckoff
+from modules.etf_workspace import signal_notifications
 
 ROOT = Path(__file__).resolve().parents[2]
 CN = ZoneInfo("Asia/Shanghai")
@@ -913,16 +914,7 @@ def process_report(report, state, cfg, runtime, now, channel, dry_run):
             continue  # One accepted order reminder per plan and side. Live quotes remain on the dashboard.
         if last and now.timestamp() - last < cooldown:
             continue
-        if cfg.get('portfolio_policy'):
-            message = (f"{now:%m-%d %H:%M:%S} | {e['kind']}\n{e['message']}\n"
-                       f"{cfg.get('name', cfg['symbol'])} {cfg['symbol']}｜计划 {cfg['plan_date']}\n"
-                       f"参考限价={e.get('price_limit',report.get('price','未知'))}，份额={e['quantity']}\n"
-                       f"按周调整仓位；请核对最新盘口，成交后登记核心调仓。")
-        else:
-            message = (f"{now:%m-%d %H:%M:%S} | {e['kind']}\n{e['message']}\n"
-                   f"{cfg.get('name', cfg['symbol'])} {cfg['symbol']}｜计划 {cfg['plan_date']}\n"
-                   f"价格={report.get('price', '未知')}，份额={e['quantity']}，联动评分={report.get('score')}\n"
-                   f"参照={report.get('directions')}；仅提醒，成交后请登记。")
+        message = signal_notifications.build_notification(e, report, cfg, now)
         if dry_run:
             print("[DRY-RUN] " + message, flush=True)
             continue

@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 import modules.etf_workspace.intraday_t_monitor as m
+from modules.etf_workspace import signal_notifications
 
 
 class MonitorTests(unittest.TestCase):
@@ -312,6 +313,66 @@ class ManualCliIdempotencyTests(unittest.TestCase):
                                 '--request-id', self.REQ)
         self.assertEqual(again['id'], record['id'])
         self.assertEqual(len(self.state()['history']), 1)
+
+
+class NotificationPresentationTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = m.load_config(m.DEFAULT_CONFIG)
+        self.now = datetime(2026, 11, 12, 10, 0, 20, tzinfo=m.CN)
+        self.new = {**self.cfg, "portfolio_policy": "portfolio-us-reference-fixed60-v1"}
+
+    def test_notification_uses_frozen_plan_policy_and_order_limit(self):
+        for version, cadence in [("portfolio-equal20-weekly-v1", "按周调整仓位"),
+                                 ("portfolio-us-reference-fixed60-v1", "先卖后买")]:
+            cfg = {**self.cfg, "portfolio_policy": version}
+            event = m.event("PORTFOLIO_SELL", "目标0%", 8700, price_limit="0.962")
+            text = signal_notifications.build_notification(event, {"price": 0.965}, cfg, self.now)
+            self.assertIn(cadence, text)
+            self.assertIn("参考限价=0.962，份额=8700", text)
+            if cfg == self.new:
+                self.assertNotIn("按周", text)
+
+    def test_process_report_dedup_retry_and_audit_with_new_strategy(self):
+        event = m.event(
+            "PORTFOLIO_BUY",
+            "海外参考动量＋固定60%仓位，目标60%，本次buy建议500份，限价3.66；根据真实成交更新剩余预算与份额",
+            500, action="buy", price_limit="3.66")
+        report = {"events": [event], "price": 3.67}
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            state = {"position": None, "completed": {}, "notified": {}}
+            with patch.object(m, "notify", return_value={"accepted_channels": ["feishu"]}) as send, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                m.process_report(report, state, self.new, runtime, self.now, "feishu", False)
+                self.assertEqual(send.call_count, 1)
+                self.assertIn("先卖后买", send.call_args.args[0])
+                m.process_report(report, state, self.new, runtime, self.now, "feishu", False)
+                self.assertEqual(send.call_count, 1)
+            signals = [json.loads(line) for line in (runtime / "signals.jsonl").read_text().splitlines()]
+            self.assertEqual(len(signals), 1)
+            self.assertEqual(signals[0]["kind"], "PORTFOLIO_BUY")
+            self.assertEqual(signals[0]["notification"], "accepted")
+            state["notified"] = {}
+            with patch.object(m, "notify", side_effect=RuntimeError("offline")), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                m.process_report(report, state, self.new, runtime, self.now, "feishu", False)
+            self.assertEqual(state["notified"], {})
+            with patch.object(m, "notify") as retry, contextlib.redirect_stdout(io.StringIO()):
+                m.process_report(report, state, self.new, runtime, self.now, "feishu", False)
+            self.assertEqual(retry.call_count, 1)
+            signals = [json.loads(line) for line in (runtime / "signals.jsonl").read_text().splitlines()]
+            self.assertEqual(len(signals), 2)
+
+    def test_rebalance_reminder_once_still_suppresses_repeat(self):
+        cfg = {**self.new, "rebalance_reminder_once": True}
+        report = {"events": [m.event("PORTFOLIO_SELL", "目标0%", 500, price_limit="3.70")]}
+        with tempfile.TemporaryDirectory() as tmp:
+            state = {"position": None, "completed": {}, "notified": {}}
+            with patch.object(m, "notify") as send, contextlib.redirect_stdout(io.StringIO()):
+                m.process_report(report, state, cfg, Path(tmp), self.now, "feishu", False)
+                later = self.now + timedelta(hours=1)
+                m.process_report(report, state, cfg, Path(tmp), later, "feishu", False)
+            self.assertEqual(send.call_count, 1)
 
 
 if __name__ == "__main__":

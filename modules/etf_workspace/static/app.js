@@ -14,7 +14,9 @@ async function api(path,body){const res=await fetch(path,{method:body?"POST":"GE
 function showLogin(){csrf="";window.location.assign("/");}
 function showApp(){$("app").hidden=false;}
 function isPortfolioPlan(plan){return ["portfolio-equal20-weekly-v1","portfolio-us-reference-fixed60-v1"].includes(plan?.portfolio_policy);}
-function portfolioName(plan){return plan?.strategy_name||"四ETF等权周再平衡";}
+function isFixed60(plan){return plan?.portfolio_policy==="portfolio-us-reference-fixed60-v1";}
+function portfolioName(plan){return plan?.strategy_name||(isFixed60(plan)?"海外参考动量＋固定60%仓位":"四ETF等权周再平衡");}
+function portfolioSchedule(plan){return isFixed60(plan)?"每日盘前评估，调仓时先卖后买，只使用已确认现金。":"每周首个共同交易日卖出，下一共同交易日买入。";}
 function portfolioAllocation(data){const allocation={...(data.plan?.allocation||{}),...(data.report?.allocation||{})};if(data.report?.status==="portfolio_blocked")allocation.blocked_reasons=[...(allocation.blocked_reasons||[]),...(data.report.reasons||[]).map(r=>typeof r==="string"?r:r.label||r.reason||"等待核验")];return allocation;}
 function portfolioEvent(data){
  const action=portfolioAllocation(data).action;
@@ -31,7 +33,7 @@ function configurePortfolioView(data){
  $("portfolio-plan-levels").hidden=!core;$("allocation-reason").hidden=!core;
  $("position-panel-title").textContent="已登记T仓";
  $("position-entry-label").textContent="本轮成交价";$("position-net-label").textContent="已完成T净额";
- $("execution-note").textContent=core?(data.plan.strategy_name?"海外参考动量：先卖后买，实际成交后逐笔登记；风险目标60%，国债条件满足时总仓位最高95%。":"每周首个共同交易日卖出，下一共同交易日买入。实际分批成交后逐笔登记。"):"成交后手动登记，系统才会跟踪该笔T仓的退出条件。";
+ $("execution-note").textContent=core?portfolioSchedule(data.plan)+"实际成交后逐笔登记。":"成交后手动登记，系统才会跟踪该笔T仓的退出条件。";
  if(core&&chartMode!=="price")setChart("price");
 }
 function renderPortfolioSummary(data){
@@ -47,7 +49,7 @@ function renderPortfolioSummary(data){
  const progress=`已登记 ${allocation.completed_quantity??0}份`+(allocation.action==="buy"?` · 剩余预算 ¥${fmt(allocation.remaining_cash_budget??allocation.cash_budget,2)} · 已用含佣金 ¥${fmt(allocation.spent_cash??0,2)}`:"");
  $("allocation-reason").textContent=[allocation.reason||allocation.rationale,progress,...blocked].filter(Boolean).join("。 ");
  $("signal-quantity").textContent=`${portfolioAction(allocation)} · 剩余 ${remaining}份`;
- if(position){$("execution-note").textContent="已有登记T仓继续按原退出条件处理。核心组合按每周首日卖出、次日买入安排。";return;}
+ if(position){$("execution-note").textContent="已有登记T仓继续按原退出条件处理。"+portfolioSchedule(data.plan);return;}
  $("position-panel-title").textContent="实际核心持仓";$("position-tag").textContent=`目标${fmt(Number(allocation.target_weight)*100,0)}%`;
  const holding=(data.account?.holdings||[]).find(item=>item.symbol===data.plan.symbol);
  $("position-quantity").textContent=Number(holding?.quantity??0).toLocaleString();
@@ -69,7 +71,7 @@ function renderPortfolioSummary(data){
 }
 function renderPortfolioResearch(data){
  const root=$("research-content"),allocation=portfolioAllocation(data),analysis=data.selected_analysis;
- const strategy=node("article");strategy.append(node("h3",portfolioName(data.plan)),node("p",data.plan.strategy_name?"风险ETF按海外参考动量择一，目标60%；国债条件满足时使用剩余仓位至总仓位95%。先卖后买，只使用已确认现金。":`四只ETF各目标${fmt(Number(allocation.target_weight)*100,0)}%，其余为现金。每周首个共同交易日卖出，下一共同交易日买入；各标的买入预算独立冻结。`));root.append(strategy);
+ const strategy=node("article");strategy.append(node("h3",portfolioName(data.plan)),node("p",(isFixed60(data.plan)?"风险ETF择一，目标60%。国债条件满足时总仓位最高95%。":"四只ETF等权配置，各标的买入预算独立冻结。")+portfolioSchedule(data.plan)));root.append(strategy);
  const execution=node("article");execution.append(node("h3",portfolioAction(allocation)),node("p",allocation.reason||allocation.rationale||"依据已核对持仓、账户净值与前收盘价确定调仓数量。"),node("p",`目标 ${fmt(Number(allocation.target_weight??.2)*100,0)}% · 价格截至 ${allocation.price_cutoff||"等待核验"} · 前收盘 ${fmt(allocation.reference_close)} · 剩余 ${portfolioRemaining(allocation)}份`));
  for(const reason of portfolioBlocked(allocation))execution.append(node("p",reason));root.append(execution);
  if(analysis?.news){const item=node("article");item.append(node("h3","消息与执行风险"),node("p",analysis.news));root.append(item);}
@@ -79,7 +81,7 @@ function renderPortfolioResearch(data){
 function renderPortfolioDecision(data){
  const allocation=portfolioAllocation(data),root=$("decision-reasons");root.replaceChildren();
  $("decision-at").textContent=`本轮 ${clock(data.report.at)}`;
- root.append(node("span",`四ETF等权周再平衡 · ${portfolioAction(allocation)} · 目标${fmt(Number(allocation.target_weight)*100,0)}%`,"condition"));
+ root.append(node("span",`${portfolioName(data.plan)} · ${portfolioAction(allocation)} · 目标${fmt(Number(allocation.target_weight)*100,0)}%`,"condition"));
  root.append(node("span",`冻结预算 ¥${fmt(allocation.cash_budget,2)} · 剩余 ${portfolioRemaining(allocation)}份 · 价格截至 ${allocation.price_cutoff||"等待核验"}`,"condition"));
  for(const reason of portfolioBlocked(allocation))root.append(node("span",reason,"condition pending"));
  for(const event of data.report.events||[])root.append(node("span",event.message||labels[event.kind]||event.kind,"condition"));
@@ -98,8 +100,8 @@ function renderPortfolioDecision(data){
 }
 $("logout").addEventListener("click",async()=>{try{await api("/api/logout",{});}finally{showLogin();}});
 $("refresh").addEventListener("click",()=>refresh());
-async function refresh(){if(!csrf||refreshing)return;refreshing=true;try{const requested=selectedPlanId;const received=await api("/api/state"+(requested?"?plan_id="+encodeURIComponent(requested):""));if(requested&&requested!==selectedPlanId)return;snapshot=received;render(snapshot);$("connection").textContent="已连接";$("live-dot").className="dot";}catch(err){$("connection").textContent="连接中断";$("live-dot").className="dot offline";if(!$("app").hidden){$("notice").textContent="连接中断，当前显示上次数据；新的买卖信号尚未确认。";$("notice").className="notice warning";}}finally{refreshing=false;}}
-function render(data){renderAutomation(data);if(!renderPlanSelection(data))return;configurePortfolioView(data);renderResearch(data);renderDecision(data);refreshResearch(data);const {plan,report,state,market}=data;refNames=Object.fromEntries(Object.entries(data.plan_references||{}).map(([key,spec])=>[key,[spec.name,spec.symbol,plan.weights?.[key]]]));$("account-name").textContent=data.username||"admin";$("selected-title").textContent=plan.name||plan.symbol;$("asset-name").textContent=plan.name||"ETF";$("asset-code").textContent=plan.symbol.slice(2);$("primary-reference").textContent=(data.plan_references?.[plan.primary_reference||"chinext"]?.name||"主参照")+"主导";$("reference-weights").textContent=Object.values(plan.weights||{}).join(" / ");$("buy-score-threshold").textContent=`买点 ≥ +${plan.score_threshold}`;$("sell-score-threshold").textContent=`反T ≤ −${plan.score_threshold}`;$("fill-quantity").max=plan.max_trade_quantity;const feeds=market.feeds||{},etf=feeds.etf;$("clock").textContent=clock(data.now);$("plan-date").textContent=`计划 ${plan.plan_date}`;$("signal-quantity").textContent=plan.entry_enabled===false?"观望 · 不新增T仓":`每笔 ${plan.planned_quantity??plan.trade_quantity} 份`;
+async function refresh(){if(!csrf||refreshing)return;refreshing=true;try{const requested=selectedPlanId;const received=await api("/api/state"+(requested?"?plan_id="+encodeURIComponent(requested):""));if(requested!==selectedPlanId){setTimeout(refresh,0);return;}snapshot=received;render(snapshot);$("connection").textContent="已连接";$("live-dot").className="dot";}catch(err){$("connection").textContent="连接中断";$("live-dot").className="dot offline";if(!$("app").hidden){$("notice").textContent="连接中断，当前显示上次数据；新的买卖信号尚未确认。";$("notice").className="notice warning";}}finally{refreshing=false;}}
+function render(data){if(!renderPlanSelection(data))return;renderAutomation(data);configurePortfolioView(data);renderResearch(data);renderDecision(data);refreshResearch(data);const {plan,report,state,market}=data;refNames=Object.fromEntries(Object.entries(data.plan_references||{}).map(([key,spec])=>[key,[spec.name,spec.symbol,plan.weights?.[key]]]));$("account-name").textContent=data.username||"admin";$("selected-title").textContent=plan.name||plan.symbol;$("asset-name").textContent=plan.name||"ETF";$("asset-code").textContent=plan.symbol.slice(2);$("primary-reference").textContent=(data.plan_references?.[plan.primary_reference||"chinext"]?.name||"主参照")+"主导";$("reference-weights").textContent=Object.values(plan.weights||{}).join(" / ");$("buy-score-threshold").textContent=`买点 ≥ +${plan.score_threshold}`;$("sell-score-threshold").textContent=`反T ≤ −${plan.score_threshold}`;$("fill-quantity").max=plan.max_trade_quantity;const feeds=market.feeds||{},etf=feeds.etf;$("clock").textContent=clock(data.now);$("plan-date").textContent=`计划 ${plan.plan_date}`;$("signal-quantity").textContent=plan.entry_enabled===false?"观望 · 不新增T仓":`每笔 ${plan.planned_quantity??plan.trade_quantity} 份`;
  const today=data.now.slice(0,10), age=report.at?(new Date(data.now)-new Date(report.at))/1000:Infinity;
  let notice=plan.entry_enabled===false&&data.plan_active?"盘前分析建议观望，不产生新增买卖点；已有登记T仓继续跟踪退出。":data.plan_status==="draft"?"当前计划为草稿，不会触发交易信号。复核后发布才会启用监控。":data.plan_status==="archived"?"当前计划已归档，仅供回看历史信号与成交。":!data.plan_active?(today<plan.plan_date?`计划将在 ${plan.plan_date} 生效。当前只显示行情与历史记录。`:`${plan.plan_date} 计划已过期，新增买卖点已暂停；请复盘后更新计划。`):!data.market_open?"当前休市。页面继续同步监控状态，行情显示各自最后报价时间。":age>120?"监控状态超过120秒未更新，请检查服务器服务；当前信号不可用于执行。":"监控运行中。信号使用闭合5分钟K线；真实成交请及时登记。";
  $("notice").textContent=notice;$("notice").className="notice"+(age>120||today>plan.plan_date?" warning":"");
@@ -205,20 +207,41 @@ $("fill-form").addEventListener("submit",async e=>{
 $("keep-reduction").addEventListener("click",async()=>{if(!confirm("确认本轮反T未买回，并将已卖份额保留为减仓？"))return;try{await api("/api/fills",{action:"keep_reduction",request_id:crypto.randomUUID(),plan_id:selectedPlanId});toast("已记录减仓，本轮不计算T利润。");await refresh();}catch(err){toast(err.message);}});
 (async()=>{try{const session=await api("/api/session");csrf=session.csrf;$("account-name").textContent=session.username;showApp();await refresh();}catch{showLogin();}})();setInterval(()=>{if(!document.hidden)refresh();},3000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});
 
+let jumpToDetail=false;
+function choosePlan(id){
+ $("fill-dialog").close();
+ selectedPlanId=id;
+ jumpToDetail=true;
+ if(snapshot?.plan_id===id){render(snapshot);return;}
+ $("plan-workspace").hidden=true;
+ $("notice").textContent="正在读取标的详情…";
+ refresh();
+}
+const renderPool=createPool(choosePlan);
 function renderPlanSelection(data){
  const plans=data.plans||[];if(!filterDate)filterDate=data.plan.plan_date;
  const options=plans.filter(p=>p.config.plan_date===filterDate).sort((a,b)=>a.config.symbol.localeCompare(b.config.symbol));
- if(!options.some(p=>p.id===selectedPlanId))selectedPlanId=options[0]?.id||"";
+ if(!options.some(p=>p.id===selectedPlanId))selectedPlanId=options.find(p=>p.analysis?.decision?.selected===p.config.symbol)?.id||options.find(p=>p.id===data.plan_id)?.id||options[0]?.id||"";
  $("filter-date").value=filterDate;const select=$("filter-plan");select.replaceChildren();
  for(const p of options){const option=node("option",`${p.config.name||p.config.symbol} · ${p.config.symbol.slice(2)} · ${{draft:"草稿",published:"已发布",archived:"已归档"}[p.status]}`);option.value=p.id;select.append(option);}select.value=selectedPlanId;
- $("plan-workspace").hidden=!selectedPlanId;$("no-plan").hidden=!!selectedPlanId;
+ renderPool(options,data.account,selectedPlanId,filterDate);
+ const cfg=options.find(p=>p.id===selectedPlanId)?.config;
+ $("pool-strategy").textContent=cfg?(isPortfolioPlan(cfg)?portfolioName(cfg):"日内交易计划"):"暂无计划";
+ $("pool-cutoff").textContent=cfg?.allocation?.price_cutoff?"价格截至 "+cfg.allocation.price_cutoff:"";
+ $("plan-date").textContent="计划 "+filterDate;
+ document.querySelector(".automation-panel").hidden=data.plan.plan_date!==filterDate;
+ $("plan-workspace").hidden=!selectedPlanId||data.plan_id!==selectedPlanId;$("no-plan").hidden=!!selectedPlanId;
  if(!selectedPlanId){$("notice").textContent=`${filterDate} 尚无自动计划，请等待盘前分析或选择其他日期。`;$("selected-status").textContent="无计划";return false;}
  const selected=plans.find(p=>p.id===selectedPlanId);$("selected-status").textContent={draft:"草稿",published:"已发布",archived:"已归档"}[selected.status];
- if(data.plan_id!==selectedPlanId){setTimeout(refresh,0);return false;}
+ if(data.plan_id!==selectedPlanId){$("notice").textContent="正在读取标的详情…";setTimeout(refresh,0);return false;}
+ if(jumpToDetail){
+   jumpToDetail=false;
+   requestAnimationFrame(()=>{$("instrument").focus({preventScroll:true});$("notice").scrollIntoView({block:"start"});});
+ }
  return true;
 }
-$("filter-date").addEventListener("change",()=>{filterDate=$("filter-date").value;selectedPlanId="";if(snapshot){render(snapshot);if(selectedPlanId)refresh();}});
-$("filter-plan").addEventListener("change",()=>{selectedPlanId=$("filter-plan").value;$("fill-dialog").close();refresh();});
+$("filter-date").addEventListener("change",()=>{$("fill-dialog").close();jumpToDetail=false;filterDate=$("filter-date").value;selectedPlanId="";if(snapshot)render(snapshot);});
+$("filter-plan").addEventListener("change",()=>choosePlan($("filter-plan").value));
 let accountEditing=null,researchFetchAt=0,researchFetchKey="",researchLoading=false;
 const analysisCache=new Map();
 function researchKey(data){return `${data.plan_id}/${data.plan.plan_date}/${data.plan.analysis_id||""}/${data.plan_revision||0}`;}
@@ -226,7 +249,7 @@ const pct=v=>v===null||v===undefined?"—":`${(Number(v)*100).toFixed(2)}%`;
 function renderAutomation(data){
  const g=data.generation||{},a=data.account;
  const policy=data.strategy_policy;$("strategy-policy-note").hidden=!policy?.version;
- $("strategy-policy-note").textContent=policy?.version?`${policy.name||"四ETF等权周再平衡"}自 ${policy.effective_date||"生效日待确认"} 启用。所选计划按其当日规则展示；新策略等待当日数据和账户核验。`:"";
+ $("strategy-policy-note").textContent=policy?.version?`${policy.name||portfolioName({portfolio_policy:policy.version})}自 ${policy.effective_date||"生效日待确认"} 启用。所选计划按其当日规则展示。`:"";
  $("generation-status").textContent=({complete:"分析完成",failed:"分析失败 · 暂停新入场",running:"正在分析",not_generated:"等待盘前分析"})[g.status]||g.status||"等待分析";
  $("generation-summary").textContent=g.summary||g.message||"每天从实际持仓与可用资金出发，获取前一交易日行情、最新消息和海外市场，再由模型分析并经过资金风控校验。";
  $("generation-time").textContent=g.finished_at?`生成 ${shortTime(g.finished_at)} · 数据截至 ${g.data_cutoff||"—"}${g.model?.model?" · 模型 "+g.model.model+(g.model.fallback_used?"（备用）":""):""}`:"08:55 开始，09:00 / 09:05 失败重试";
