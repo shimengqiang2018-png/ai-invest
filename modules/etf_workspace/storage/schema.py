@@ -23,6 +23,7 @@ INDEXES = [
  'CREATE UNIQUE INDEX IF NOT EXISTS uq_schema_comments ON schema_comments(table_name,column_name)',
  'CREATE UNIQUE INDEX IF NOT EXISTS uq_holdings_snapshot ON holdings(account_revision,symbol)',
  'CREATE INDEX IF NOT EXISTS ix_evaluation_day ON evaluations(context_key,trade_date,evaluated_at)',
+ 'CREATE INDEX IF NOT EXISTS ix_quotes_evaluation ON market_quotes(evaluation_id)',
  'CREATE INDEX IF NOT EXISTS ix_fills_context ON trade_fills(context_key,recorded_at)',
  'CREATE INDEX IF NOT EXISTS ix_signals_context ON signals(context_key,emitted_at)',
  'CREATE INDEX IF NOT EXISTS ix_news_date ON news_items(published_at)',

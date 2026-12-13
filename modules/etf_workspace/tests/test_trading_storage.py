@@ -71,6 +71,52 @@ class StorageTests(unittest.TestCase):
         self.assertNotIn('TEMP B-TREE', details)
         self.assertEqual(repo.journal(self.root/'events.jsonl', 1)[0]['value'], 1)
 
+    def test_quotes_evaluation_index_used_by_foreign_key_delete_plan(self):
+        repo = open_repository(self.root)
+        repo.initialize(self.seed())
+        at = '2026-11-12T10:00:00+08:00'
+        repo.append_evaluation(self.root, {
+            'at': at, 'symbol': 'sh513310',
+            'config': {'rule_version': 'test-v1'},
+            'report': {'status': 'pass', 'price': '1.0', 'events': []},
+            'feeds': {'etf': {'source': 'test', 'quote_at': at,
+                              'price': '1.0', 'delay_seconds': 0}},
+        })
+        with sqlite3.connect(repo.path) as conn:
+            conn.execute('PRAGMA foreign_keys=ON')
+            evaluation_id = conn.execute(
+                'SELECT evaluation_id FROM evaluations LIMIT 1').fetchone()[0]
+            indexes = {row[1] for row in conn.execute(
+                'PRAGMA index_list(market_quotes)')}
+            self.assertIn('ix_quotes_evaluation', indexes)
+            plan = conn.execute(
+                'EXPLAIN QUERY PLAN DELETE FROM evaluations WHERE evaluation_id=?',
+                (evaluation_id,)).fetchall()
+        details = ' '.join(str(row[3]) for row in plan)
+        self.assertIn('ix_quotes_evaluation', details)
+        self.assertNotIn('SCAN market_quotes', details)
+
+        # Causality: without the index the FK action must scan the child table.
+        with sqlite3.connect(repo.path) as conn:
+            conn.execute('PRAGMA foreign_keys=ON')
+            conn.execute('DROP INDEX ix_quotes_evaluation')
+            plan = conn.execute(
+                'EXPLAIN QUERY PLAN DELETE FROM evaluations WHERE evaluation_id=?',
+                (evaluation_id,)).fetchall()
+        details = ' '.join(str(row[3]) for row in plan)
+        self.assertIn('SCAN market_quotes', details)
+
+        # An existing database gets the idempotent index on the next setup call.
+        repo.initialize(self.seed())
+        with sqlite3.connect(repo.path) as conn:
+            conn.execute('PRAGMA foreign_keys=ON')
+            plan = conn.execute(
+                'EXPLAIN QUERY PLAN DELETE FROM evaluations WHERE evaluation_id=?',
+                (evaluation_id,)).fetchall()
+        details = ' '.join(str(row[3]) for row in plan)
+        self.assertIn('ix_quotes_evaluation', details)
+        self.assertNotIn('SCAN market_quotes', details)
+
     def test_comments_cover_every_table_and_column(self):
         repo=open_repository(self.root);repo.initialize(self.seed());comments={(r['table_name'],r['column_name']) for r in repo.comments()}
         for t,(_,cols) in TABLES.items():
