@@ -94,6 +94,7 @@ class StorageTests(unittest.TestCase):
                 (evaluation_id,)).fetchall()
         details = ' '.join(str(row[3]) for row in plan)
         self.assertIn('ix_quotes_evaluation', details)
+        self.assertNotIn('SCAN TABLE market_quotes', details)
         self.assertNotIn('SCAN market_quotes', details)
 
         # Causality: without the index the FK action must scan the child table.
@@ -104,7 +105,7 @@ class StorageTests(unittest.TestCase):
                 'EXPLAIN QUERY PLAN DELETE FROM evaluations WHERE evaluation_id=?',
                 (evaluation_id,)).fetchall()
         details = ' '.join(str(row[3]) for row in plan)
-        self.assertIn('SCAN market_quotes', details)
+        self.assertTrue('SCAN TABLE market_quotes' in details or 'SCAN market_quotes' in details)
 
         # An existing database gets the idempotent index on the next setup call.
         repo.initialize(self.seed())
@@ -115,6 +116,7 @@ class StorageTests(unittest.TestCase):
                 (evaluation_id,)).fetchall()
         details = ' '.join(str(row[3]) for row in plan)
         self.assertIn('ix_quotes_evaluation', details)
+        self.assertNotIn('SCAN TABLE market_quotes', details)
         self.assertNotIn('SCAN market_quotes', details)
 
     def test_comments_cover_every_table_and_column(self):
