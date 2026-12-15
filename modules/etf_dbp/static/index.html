@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DBP 动态择债策略台</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>DBP 动态择债策略台 <span class="tag">仅推送建议 · 人工下单</span></h1>
+  <div id="userbox"><span id="user"></span><button id="logout" hidden>退出</button></div>
+</header>
+<main>
+  <section id="login-panel" class="card">
+    <h2>登录</h2>
+    <form id="login-form">
+      <label>用户名 <input id="login-user" value="admin" autocomplete="username"></label>
+      <label>密码 <input id="login-pass" type="password" autocomplete="current-password"></label>
+      <button type="submit">登录</button>
+      <div id="login-error" class="error"></div>
+    </form>
+  </section>
+  <section id="app" hidden>
+    <div class="toolbar">
+      <label>日期 <input id="date" type="date"></label>
+      <button id="refresh">刷新</button>
+      <button id="pause"></button>
+      <span id="risk-summary"></span>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <h2>今日计划</h2>
+        <div id="plan"></div>
+      </div>
+      <div class="card">
+        <h2>委托建议</h2>
+        <div id="orders"></div>
+      </div>
+      <div class="card">
+        <h2>账户速览</h2>
+        <div id="portfolio"></div>
+      </div>
+      <div class="card">
+        <h2>登记成交</h2>
+        <form id="fill-form">
+          <label>账户 <select id="fill-account"><option value="manual">手动实盘</option><option value="paper">纸面</option></select></label>
+          <label>方向 <select id="fill-side"><option value="buy">买入</option><option value="sell">卖出</option></select></label>
+          <label>标的 <input id="fill-symbol" required placeholder="518880"></label>
+          <label>数量(股) <input id="fill-shares" type="number" step="100" min="100" required></label>
+          <label>价格 <input id="fill-price" type="number" step="0.001" required></label>
+          <label>费用 <input id="fill-fee" type="number" step="0.01" placeholder="自动"></label>
+          <label>备注 <input id="fill-note"></label>
+          <button type="submit">登记</button>
+          <div id="fill-msg"></div>
+        </form>
+      </div>
+      <div class="card">
+        <h2>历史</h2>
+        <div id="history"></div>
+      </div>
+      <div class="card">
+        <h2>冻结回测 / 风险</h2>
+        <div id="backtest"></div>
+      </div>
+    </div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

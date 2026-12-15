@@ -1,0 +1,11 @@
+[Unit]
+Description=Run ETF DBP preopen job in Asia/Shanghai
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08:45 08:55:00 Asia/Shanghai
+AccuracySec=5s
+Persistent=true
+Unit=ai-invest-dbp-plan.service
+
+[Install]
+WantedBy=timers.target

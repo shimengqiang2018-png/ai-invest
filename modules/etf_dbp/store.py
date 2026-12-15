@@ -1,0 +1,97 @@
+"""SQLite storage for the DBP strategy module (independent from existing trading DBs)."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+CN = ZoneInfo("Asia/Shanghai")
+MODULE_ROOT = Path(__file__).resolve().parent
+
+
+def default_runtime() -> Path:
+    return Path(os.getenv("ETF_DBP_RUNTIME", "/var/lib/ai-invest-dbp"))
+
+
+def now_cn() -> datetime:
+    return datetime.now(CN)
+
+
+def now_iso() -> str:
+    return now_cn().isoformat(timespec="seconds")
+
+
+class Store:
+    def __init__(self, runtime=None):
+        self.runtime = Path(runtime) if runtime else default_runtime()
+        self.runtime.mkdir(parents=True, exist_ok=True)
+        self.path = self.runtime / "dbp.sqlite3"
+
+    def connect(self):
+        conn = sqlite3.connect(self.path, timeout=10)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def initialize(self):
+        schema = (MODULE_ROOT / "schema.sql").read_text()
+        with self.connect() as conn:
+            conn.executescript(schema)
+            conn.execute(
+                "INSERT OR IGNORE INTO risk_state(id, paused, peak_nav, last_drawdown, updated_at) "
+                "VALUES (1, 0, '60000', '0', ?)", (now_iso(),))
+            conn.commit()
+
+    @contextmanager
+    def tx(self):
+        conn = self.connect()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def event(self, event_type, detail=None, plan_date=None):
+        with self.tx() as conn:
+            conn.execute(
+                "INSERT INTO events(created_at, event_type, plan_date, detail_json) VALUES(?,?,?,?)",
+                (now_iso(), event_type, plan_date, json.dumps(detail or {}, ensure_ascii=False)))
+
+    def get_risk(self):
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM risk_state WHERE id=1").fetchone()
+            return dict(row) if row else {"paused": 0, "peak_nav": "60000", "last_drawdown": "0"}
+
+    def update_risk(self, **fields):
+        allowed = {"paused", "peak_nav", "last_drawdown"}
+        sets = []
+        args = []
+        for key, value in fields.items():
+            if key not in allowed:
+                continue
+            sets.append(f"{key}=?")
+            args.append(value)
+        if not sets:
+            return
+        sets.append("updated_at=?")
+        args.append(now_iso())
+        with self.tx() as conn:
+            conn.execute(f"UPDATE risk_state SET {', '.join(sets)} WHERE id=1", args)
+
+    def snapshot_get(self, key):
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM data_snapshots WHERE snapshot_key=?", (key,)).fetchone()
+            return dict(row) if row else None
+
+    def snapshot_put(self, key, payload, source="local", fetched_at=None):
+        with self.tx() as conn:
+            conn.execute(
+                "INSERT INTO data_snapshots(snapshot_key, fetched_at, source, payload_json) VALUES(?,?,?,?) "
+                "ON CONFLICT(snapshot_key) DO UPDATE SET fetched_at=excluded.fetched_at, source=excluded.source, payload_json=excluded.payload_json",
+                (key, fetched_at or now_iso(), source, json.dumps(payload, ensure_ascii=False)))
