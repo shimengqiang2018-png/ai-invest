@@ -15,7 +15,7 @@ Environment=AI_INVEST_LOG_ROOT=/data/log/ai-invest
 EnvironmentFile=/etc/ai-invest-web.env
 EnvironmentFile=-/etc/ai-invest-intraday.env
 EnvironmentFile=-/etc/ai-invest-dbp.env
-ExecStart=/usr/bin/python3.11 -m modules.etf_dbp.scheduler --job close
+ExecStart=/usr/bin/python3.11 -m modules.etf_workspace.dbp.scheduler --job close
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

@@ -21,12 +21,12 @@ function showApp(username) {
 async function login(ev) {
   ev.preventDefault();
   try {
-    const r = await api('login', {method: 'POST', body: JSON.stringify({username: $('login-user').value, password: $('login-pass').value})});
+    const r = await api('api/dbp/login', {method: 'POST', body: JSON.stringify({username: $('login-user').value, password: $('login-pass').value})});
     csrf = r.csrf; showApp(r.username);
   } catch (e) { $('login-error').textContent = '登录失败: ' + e.message; }
 }
 async function logout() {
-  try { await api('logout', {method: 'POST', body: '{}'}); } catch (e) {}
+  try { await api('api/dbp/logout', {method: 'POST', body: '{}'}); } catch (e) {}
   csrf = null; showLogin();
 }
 async function refresh() {

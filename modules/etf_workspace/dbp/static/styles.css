@@ -18,3 +18,5 @@ th, td { text-align:left; padding:5px 6px; border-bottom:1px solid var(--border)
 th { color:var(--muted); font-weight:500; }
 .muted { color:var(--muted); font-size:12px; } .error { color:#f87171; font-size:12px; margin-top:8px; }
 @media (max-width:640px) { .grid { grid-template-columns:1fr; } main { padding:10px; } }
+
+.nav { display:flex; gap:10px; align-items:center; font-size:12px; } .nav a { color:var(--muted); text-decoration:none; padding:3px 6px; border-radius:6px; } .nav a[aria-current="page"] { color:var(--fg); background:var(--border); }

@@ -7,10 +7,10 @@ import urllib.request
 from decimal import Decimal as D
 from pathlib import Path
 
-from modules.etf_dbp import account, risk, scheduler
-from modules.etf_dbp.store import Store
-from modules.etf_dbp.strategy import orders, reference
-from modules.etf_dbp import server
+from modules.etf_workspace.dbp import account, risk, scheduler
+from modules.etf_workspace.dbp.store import Store
+from modules.etf_workspace.dbp.strategy import orders, reference
+from modules.etf_workspace.dbp import server
 
 
 class ParityTests(unittest.TestCase):

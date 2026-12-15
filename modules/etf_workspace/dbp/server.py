@@ -18,12 +18,12 @@ from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
 if __package__ in (None, ""):
-    sys.path[:0] = [str(Path(__file__).resolve().parents[2]),
-                    str(Path(__file__).resolve().parents[2] / "tools")]
+    sys.path[:0] = [str(Path(__file__).resolve().parents[3]),
+                    str(Path(__file__).resolve().parents[3] / "tools")]
 
-from modules.etf_dbp import account, data, risk, scheduler  # noqa: E402
-from modules.etf_dbp.store import Store, now_iso  # noqa: E402
-from modules.etf_dbp.strategy import reference  # noqa: E402
+from modules.etf_workspace.dbp import account, data, risk, scheduler  # noqa: E402
+from modules.etf_workspace.dbp.store import Store, now_iso  # noqa: E402
+from modules.etf_workspace.dbp.strategy import reference  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 SESSION_COOKIE = "dbp_session"
@@ -85,7 +85,7 @@ class Handler(BaseHTTPRequestHandler):
             jar.load(raw)
         except CookieError:
             return None
-        morsel = jar.get(SESSION_COOKIE)
+        morsel = jar.get("intraday_session") or jar.get(SESSION_COOKIE)
         return read_session(morsel.value, self.server.secret) if morsel else None
 
     def send_json(self, code, payload, cookie=None):
