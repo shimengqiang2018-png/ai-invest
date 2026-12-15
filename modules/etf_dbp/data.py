@@ -49,4 +49,9 @@ def prices_for(day: str, store=None):
         if snap:
             payload = json.loads(snap["payload_json"])
             return payload["prices"], snap["fetched_at"]
+    if store is not None:
+        from .strategy import live
+        prices, asof = live.market_prices(day, store.runtime)
+        store.snapshot_put(f"prices:{day}", {"prices": prices}, source="live_daily", fetched_at=asof)
+        return prices, asof
     raise RuntimeError(f"no verified price snapshot for {day}; refusal to generate orders")

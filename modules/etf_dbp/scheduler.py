@@ -52,7 +52,15 @@ def _manual_state(store, prices):
 def preopen(store, day, do_notify=True):
     store.initialize()
     try:
-        ref_day, weights = reference.target_for(day)
+        live_diag = None
+        try:
+            ref_day, weights = reference.target_for(day)
+        except ValueError as ref_err:
+            from .strategy import live
+            weights, bond_live, live_diag = live.live_plan(day, store.runtime)
+            ref_day = live_diag.get("reference_day", "")
+            if "live_signal_error" in live_diag:
+                raise ref_err
         prices, asof = data.prices_for(day, store)
     except Exception as exc:
         store.event("preopen_fail_closed", {"day": day, "error": str(exc)}, day)
@@ -67,7 +75,10 @@ def preopen(store, day, do_notify=True):
             notify.send(f"[DBP] {day} 风控阻止：{', '.join(reasons)}")
         return {"status": "blocked", "reasons": reasons}
     bond = next((s for s in sorted(weights, key=lambda k: -weights[k]) if s in order_mod.BONDS), None)
-    _save_plan(store, day, weights, bond, {"reference_day": ref_day, "prices_date": asof, "nav": str(nav)})
+    diagnostics = {"reference_day": ref_day, "prices_date": asof, "nav": str(nav)}
+    if live_diag:
+        diagnostics.update(live_diag)
+    _save_plan(store, day, weights, bond, diagnostics)
     auction = order_mod.plan_orders(weights, nav, prices, holdings, window="auction", cash=cash)
     saved = _save_orders(store, day, auction)
     store.event("preopen_done", {"day": day, "orders": len(saved), "reference_day": ref_day}, day)

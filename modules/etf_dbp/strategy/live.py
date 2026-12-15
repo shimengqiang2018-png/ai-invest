@@ -1,0 +1,119 @@
+"""Live market data and DBP target refresh.
+
+Current live mode refreshes daily ETF prices and the dynamic bond sleeve from
+real market data. The frozen DBP core risk weights are carried forward until
+the full factor engine port is enabled; this is recorded in diagnostics and
+must not be presented as a full live factor signal.
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import date, datetime, timedelta
+from decimal import Decimal as D
+from pathlib import Path
+
+from . import reference
+
+RISK = reference.reference()["pool"]
+BONDS = reference.reference()["bonds"]
+ALL = RISK + BONDS
+
+
+def _load_series(symbols, runtime, count=252):
+    if os.getenv("ETF_DBP_LIVE_DISABLED") == "1":
+        raise RuntimeError("live data disabled by ETF_DBP_LIVE_DISABLED")
+    from tools import etf_market_data
+    cache_dir = str(Path(runtime) / "market-cache")
+    Path(cache_dir).mkdir(parents=True, exist_ok=True)
+    out = {}
+    for s in symbols:
+        series = etf_market_data.load_etf_series(s, count=count, cache_dir=cache_dir, refresh=False)
+        bars = [b for b in series.bars if isinstance(b, dict) and b.get("date") and b.get("close") is not None]
+        # drop today's possibly incomplete bar; only use strictly earlier dates
+        out[s] = bars
+    return out
+
+
+def _closes_before(bars, day, n=121):
+    vals = [(b["date"], float(b["close"])) for b in bars if b["date"] < day and float(b["close"]) > 0]
+    vals = vals[-n:]
+    return vals
+
+
+def _bond_pick(histories, day):
+    best = None
+    for b in BONDS:
+        vals = _closes_before(histories.get(b, []), day)
+        if len(vals) < 121:
+            continue
+        px = [v for _, v in vals]
+        r120 = px[-1] / px[-121] - 1
+        peak = px[0]
+        mdd = 0.0
+        for v in px:
+            peak = max(peak, v)
+            mdd = max(mdd, 1 - v / peak)
+        score = r120 - mdd
+        if best is None or score > best[0] or (score == best[0] and b < best[1]):
+            best = (score, b, vals[-1][0])
+    return best
+
+
+def live_plan(day, runtime):
+    """Build a live plan for day > reference end using live daily data.
+
+    Returns (weights, bond_pick, diagnostics). Raises RuntimeError when live
+    daily data is missing/stale so the scheduler fails closed.
+    """
+    histories = _load_series(ALL, runtime)
+    missing = [s for s in BONDS if len(_closes_before(histories.get(s, []), day)) < 121]
+    if missing:
+        raise RuntimeError("live bond history unavailable: " + ",".join(missing))
+    best = _bond_pick(histories, day)
+    if not best:
+        raise RuntimeError("live dynamic bond selection failed")
+    _, bond, latest_bond_date = best
+    # freshness: latest bond bar must be recent relative to plan day
+    try:
+        lag = (date.fromisoformat(day) - date.fromisoformat(latest_bond_date)).days
+    except ValueError:
+        lag = 999
+    if lag < 1 or lag > 10:
+        raise RuntimeError(f"live bond data stale: latest {latest_bond_date} for plan {day}")
+    ref_day, ref_weights = reference.latest_decision_on_or_before(reference.reference()["last_reference_date"])
+    risk = {s: float(w) for s, w in ref_weights.items() if s not in BONDS and float(w) > 0}
+    risk_sum = sum(risk.values())
+    bond_target = round(min(0.35, max(0.0, 0.90 - risk_sum)), 10)
+    weights = dict(risk)
+    if bond_target > 0:
+        weights[bond] = bond_target
+    if sum(weights.values()) > 0.95:
+        scale = 0.95 / sum(weights.values())
+        weights = {s: v * scale for s, v in weights.items()}
+    diag = {"signal_source": "frozen_core_live_bond",
+            "warning": "核心风险权重沿用冻结 DBP 决策，仅动态债券按实时数据刷新",
+            "reference_day": ref_day, "bond_latest_date": latest_bond_date, "bond_pick": bond}
+    return weights, bond, diag
+
+
+def market_prices(day, runtime):
+    """Latest prior-close prices for the pool, using live daily data."""
+    histories = _load_series(ALL, runtime)
+    prices = {}
+    dates = []
+    for s in ALL:
+        vals = _closes_before(histories.get(s, []), day, n=1)
+        if vals:
+            prices[s] = vals[-1][1]
+            dates.append(vals[-1][0])
+    missing = [s for s in RISK if s not in prices]
+    if missing:
+        raise RuntimeError("live prices unavailable: " + ",".join(missing))
+    latest = max(dates) if dates else None
+    if not latest:
+        raise RuntimeError("no live prices")
+    lag = (date.fromisoformat(day) - date.fromisoformat(latest)).days
+    if lag < 1 or lag > 10:
+        raise RuntimeError(f"live prices stale: {latest} for {day}")
+    return prices, latest + "T15:00:00+08:00"

@@ -104,10 +104,19 @@ class SchedulerTests(unittest.TestCase):
             self.assertEqual(c["status"], "ok")
 
     def test_preopen_future_fail_closed(self):
-        with tempfile.TemporaryDirectory() as d:
-            store = Store(d)
-            r = scheduler.preopen(store, "2026-12-02", do_notify=False)
-            self.assertEqual(r["status"], "fail_closed")
+        import os
+        old = os.environ.get("ETF_DBP_LIVE_DISABLED")
+        os.environ["ETF_DBP_LIVE_DISABLED"] = "1"
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                store = Store(d)
+                r = scheduler.preopen(store, "2026-12-02", do_notify=False)
+                self.assertEqual(r["status"], "fail_closed")
+        finally:
+            if old is None:
+                os.environ.pop("ETF_DBP_LIVE_DISABLED", None)
+            else:
+                os.environ["ETF_DBP_LIVE_DISABLED"] = old
 
 
 class ServerTests(unittest.TestCase):
