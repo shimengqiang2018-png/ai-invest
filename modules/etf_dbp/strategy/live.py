@@ -20,20 +20,53 @@ BONDS = reference.reference()["bonds"]
 ALL = RISK + BONDS
 
 
-def _load_series(symbols, runtime, count=252):
+def _fetch_tencent_daily(symbol, count=200):
+    import urllib.request
+    code = ("sh" if symbol.startswith(("5", "6")) else "sz") + symbol
+    errors = []
+    for host in ("https://web.ifzq.gtimg.cn", "https://proxy.finance.qq.com/ifzqgtimg", "https://ifzq.gtimg.cn"):
+        url = f"{host}/appstock/app/fqkline/get?param={code},day,,,{count},qfq"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0",
+                                                       "Referer": "https://gu.qq.com/"})
+            raw = urllib.request.urlopen(req, timeout=6).read().decode("utf-8", "replace")
+            payload = json.loads(raw)
+            node = (payload.get("data") or {}).get(code) or {}
+            arr = node.get("qfqday") or node.get("day") or []
+            bars = []
+            for row in arr:
+                if len(row) >= 6:
+                    bars.append({"date": row[0], "open": float(row[1]), "close": float(row[2]),
+                                 "high": float(row[3]), "low": float(row[4]), "volume": float(row[5])})
+            if bars:
+                return bars
+        except Exception as exc:
+            errors.append(f"{host}:{type(exc).__name__}")
+    raise RuntimeError(f"tencent kline failed for {symbol}: " + "; ".join(errors))
+
+
+def _load_series(symbols, runtime, count=200):
     if os.getenv("ETF_DBP_LIVE_DISABLED") == "1":
         raise RuntimeError("live data disabled by ETF_DBP_LIVE_DISABLED")
-    from tools import etf_market_data
-    cache_dir = str(Path(runtime) / "market-cache")
-    Path(cache_dir).mkdir(parents=True, exist_ok=True)
+    cache_dir = Path(runtime) / "market-cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    today = date.today().isoformat()
     out = {}
     for s in symbols:
-        series = etf_market_data.load_etf_series(s, count=count, cache_dir=cache_dir, refresh=False)
-        bars = [b for b in series.bars if isinstance(b, dict) and b.get("date") and b.get("close") is not None]
-        # drop today's possibly incomplete bar; only use strictly earlier dates
+        path = cache_dir / f"{s}.json"
+        bars = None
+        if path.exists():
+            try:
+                cached = json.loads(path.read_text())
+                if cached.get("fetched_date") == today and cached.get("bars"):
+                    bars = cached["bars"]
+            except Exception:
+                bars = None
+        if bars is None:
+            bars = _fetch_tencent_daily(s, count)
+            path.write_text(json.dumps({"fetched_date": today, "bars": bars}, ensure_ascii=False))
         out[s] = bars
     return out
-
 
 def _closes_before(bars, day, n=121):
     vals = [(b["date"], float(b["close"])) for b in bars if b["date"] < day and float(b["close"]) > 0]
