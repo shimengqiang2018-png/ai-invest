@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import sqlite3
+from time import monotonic
+from uuid import uuid4
+from tools.service_logging import exception_text
 import json
 from datetime import date
 from decimal import Decimal as D
 
 from tools.trading_calendar import previous_session, trading_day
 from math import isfinite
-from . import account, data, paper, risk
+from . import account, audit, data, paper, risk
 from .store import Store, now_cn, now_iso
 from .strategy import live, execution
 from .strategy.factors import POOL
@@ -55,15 +59,40 @@ def _available(conn, day, phase):
             raise ValueError("上一窗口未正常完成")
 
 
-def _start(store, day):
+def _lock_error(exc):
+    return isinstance(exc, sqlite3.Error) and any(
+        marker in str(exc).lower() for marker in ("locked", "busy")
+    )
+
+
+def _start(store, day, context=None):
     view = live.market(day)
+    if context is not None:
+        context.update(
+            fetch_source=view.get("source"),
+            fetch_asof=view.get("asof"),
+            signal_source=view.get("signal_source"),
+            observed=view.get("observed"),
+        )
+    expected = previous_session(date.fromisoformat(day)).isoformat()
+    missing = sorted(set(POOL) - set(view.get("prices", {})))
+    try:
+        invalid = sorted(
+            s for s, value in view.get("prices", {}).items()
+            if not isfinite(value) or value <= 0
+        )
+    except (TypeError, ValueError):
+        invalid = ["non_numeric"]
     if (
-        view["asof"] != previous_session(date.fromisoformat(day)).isoformat()
+        view["asof"] != expected
         or set(view["prices"]) != set(POOL)
         or view["signal_source"] != live.SOURCE
         or any(not isfinite(v) or v <= 0 for v in view["prices"].values())
     ):
-        raise ValueError("信号不完整")
+        raise ValueError(
+            "信号不完整: asof=%s expected=%s source=%s missing=%s invalid=%s"
+            % (view.get("asof"), expected, view.get("signal_source"), missing, invalid)
+        )
     pf = account.portfolio(store, "paper", view["prices"], as_of=day)
     with store.connect() as conn:
         row = conn.execute(
@@ -83,7 +112,20 @@ def _start(store, day):
     )
 
 
-def _advance(store, day, phase, now):
+def _plan_meta(plan):
+    return {
+        "kind": plan.get("kind"),
+        "signal_source": plan.get("signal_source"),
+        "source": plan.get("source"),
+        "observed": plan.get("observed"),
+        "asof": plan.get("asof"),
+        "nav": plan.get("nav"),
+        "weights": plan.get("weights"),
+        "wanted": plan.get("wanted"),
+    }
+
+
+def _advance(store, day, phase, now, context=None):
     with store.connect() as conn:
         plan = _record(conn, day, "preopen")["plan"]
         opening = _record(conn, day, "auction") or {}
@@ -97,18 +139,33 @@ def _advance(store, day, phase, now):
             )
         ]
         high = max(D(60000), D(store.get_risk()["peak_nav"]))
+    if context is not None:
+        context.update(
+            fetch_source=plan.get("source"),
+            fetch_asof=plan.get("asof"),
+            signal_source=plan.get("signal_source"),
+            observed=plan.get("observed"),
+            window_time=now.isoformat(),
+        )
     if plan["signal_source"] != live.SOURCE:
         raise ValueError("禁止使用冻结计划")
+    meta = _plan_meta(plan)
     if phase == "auction":
         symbols = sorted(set(plan["opening"]) | {o["symbol"] for o in previous["orders"]})
         prints = data.opening_prints(day, symbols)
-        return dict(prints=prints, orders=[], fills=[], asof=now.isoformat(), prices={})
+        return dict(
+            prints=prints, orders=[], fills=[], asof=now.isoformat(), prices={}, plan=meta
+        )
     symbols = set(plan["opening"]) | set(plan["wanted"])
     cutoff = {"open": "0932", "followup": "1032", "close": "1500"}[phase]
     tapes = data.minute_tapes(day, symbols, cutoff)
     positions = plan["opening"].copy()
     cash, _ = paper.apply(positions, D(plan["opening_cash"]), old)
-    result = dict(orders=[], asof=day + "T" + cutoff[:2] + ":" + cutoff[2:] + ":00+08:00")
+    result = dict(
+        orders=[],
+        asof=day + "T" + cutoff[:2] + ":" + cutoff[2:] + ":00+08:00",
+        plan=meta,
+    )
     if phase == "open":
         prints = opening.get("prints", {})
         receipts = [f for o in previous["orders"] if (f := execution.cross(o, prints.get(o["symbol"])))]
@@ -219,9 +276,10 @@ def _commit(store, day, phase, result):
                 ),
             )
             conn.execute("UPDATE daily_plans SET status='closed' WHERE plan_date=?", (day,))
+            result["paused"] = int(result["worst"] >= 0.08)
             conn.execute(
                 "UPDATE risk_state SET peak_nav=?,last_drawdown=?,paused=?,updated_at=? WHERE id=1",
-                (result["peak"], str(result["drawdown"]), int(result["worst"] >= 0.08), now_iso()),
+                (result["peak"], str(result["drawdown"]), result["paused"], now_iso()),
             )
         conn.execute(
             "INSERT INTO data_snapshots(snapshot_key,fetched_at,source,payload_json) VALUES(?,?,?,?)",
@@ -247,20 +305,80 @@ def _commit(store, day, phase, result):
 
 
 def _run(store, day, phase):
-    store.initialize()
+    started = monotonic()
+    run_id = uuid4().hex[:12]
+    context = {}
+    audit.log("phase_start", day=day, phase=phase, run_id=run_id, status="start")
+    audit.text("phase_start", day=day, phase=phase, run_id=run_id, status="start")
     try:
+        store.initialize()
+        audit.store_event(
+            store, day, "phase_start", phase=phase, run_id=run_id, status="start"
+        )
         now = _guard(day, phase)
         with store.connect() as conn:
             if _record(conn, day, phase):
+                details = dict(
+                    phase=phase,
+                    run_id=run_id,
+                    status="duplicate",
+                    elapsed_ms=audit.elapsed(started),
+                )
+                audit.record(store, day, "duplicate", **details)
+                audit.text("phase_duplicate", day=day, **details)
                 return {"status": "duplicate", "orders": []}
             _available(conn, day, phase)
-        result = _start(store, day) if phase == "preopen" else _advance(store, day, phase, now)
+        result = (
+            _start(store, day, context)
+            if phase == "preopen"
+            else _advance(store, day, phase, now, context)
+        )
         out = _commit(store, day, phase, result)
     except Exception as exc:
-        message = str(exc)[:240]
-        store.event("paper_fail_closed", {"phase": phase, "reason": message}, day)
+        message = exception_text(exc, 240)
+        details = dict(
+            phase=phase,
+            status="fail_closed",
+            reason=message,
+            error_type=type(exc).__name__,
+            locked=_lock_error(exc),
+            run_id=run_id,
+            elapsed_ms=audit.elapsed(started),
+        )
+        for key, value in context.items():
+            if value is not None:
+                details[key] = value
+        audit.record(store, day, "paper_fail_closed", **details)
+        audit.text(
+            "phase_failed",
+            day=day,
+            phase=phase,
+            status="fail_closed",
+            run_id=run_id,
+            elapsed_ms=details["elapsed_ms"],
+            reason=message,
+        )
         return {"status": "fail_closed", "error": message, "orders": []}
-    store.event("paper_" + phase, {"orders": len(out["orders"]), "blocked": out.get("blocked", [])}, day)
+    if out["status"] == "ok":
+        try:
+            audit.settlement(store, day, phase, result, started, run_id)
+        except Exception as exc:
+            audit.log(
+                "audit_failure",
+                day=day,
+                phase=phase,
+                run_id=run_id,
+                reason=exception_text(exc, 240),
+            )
+    elif out["status"] == "duplicate":
+        details = dict(
+            phase=phase,
+            run_id=run_id,
+            status="duplicate",
+            elapsed_ms=audit.elapsed(started),
+        )
+        audit.record(store, day, "duplicate", **details)
+        audit.text("phase_duplicate", day=day, **details)
     return out
 
 
@@ -284,10 +402,25 @@ JOBS = {"preopen": preopen, "open": open_orders, "followup": followup, "close": 
 
 
 def run(job, day=None, runtime=None, do_notify=False):
-    if day is None and not trading_day(now_cn().date()):
+    now = now_cn()
+    if day is None and not trading_day(now.date()):
+        today = now.date().isoformat()
+        try:
+            store = Store(runtime)
+            store.initialize()
+            audit.record(store, today, "holiday", job=job, status="holiday")
+        except Exception as exc:
+            audit.log(
+                "holiday",
+                day=today,
+                job=job,
+                status="holiday",
+                reason=exception_text(exc),
+            )
+        audit.text("holiday", day=today, job=job, status="holiday")
         return {"status": "holiday"}
-    day = day or now_cn().date().isoformat()
-    if job == "preopen" and "0925" <= now_cn().strftime("%H%M") < "0930":
+    day = day or now.date().isoformat()
+    if job == "preopen" and "0925" <= now.strftime("%H%M") < "0930":
         return _run(Store(runtime), day, "auction")
     return JOBS[job](Store(runtime), day, False)
 
@@ -299,7 +432,28 @@ def main(argv=None):
     parser.add_argument("--runtime")
     parser.add_argument("--no-notify", action="store_true")
     args = parser.parse_args(argv)
-    result = run(args.job, args.date, args.runtime)
+    audit.setup("scheduler")
+    audit.log("task_start", job=args.job, date=args.date)
+    try:
+        result = run(args.job, args.date, args.runtime)
+    except Exception as exc:
+        reason = exception_text(exc, 300)
+        audit.log("task_failure", job=args.job, date=args.date, reason=reason)
+        audit.text("task_failure", job=args.job, date=args.date, reason=reason)
+        try:
+            store = Store(args.runtime)
+            store.initialize()
+            audit.store_event(
+                store,
+                args.date or now_cn().date().isoformat(),
+                "task_failure",
+                job=args.job,
+                reason=reason,
+            )
+        except Exception:
+            pass
+        print(json.dumps({"status": "error", "error": reason}, ensure_ascii=False))
+        raise SystemExit(1)
     print(json.dumps({k: v for k, v in result.items() if k != "orders"}, ensure_ascii=False))
     if result["status"] == "fail_closed":
         raise SystemExit(1)

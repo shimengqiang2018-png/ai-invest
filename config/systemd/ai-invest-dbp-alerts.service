@@ -1,0 +1,29 @@
+[Unit]
+Description=DBP paper ETF events to Feishu
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ai-invest-monitor
+Group=ai-invest-monitor
+WorkingDirectory=/opt/ai-invest-dbp/current
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=ETF_DBP_RUNTIME=/var/lib/ai-invest-dbp
+Environment=AI_INVEST_LOG_ROOT=/data/log/ai-invest
+Environment=ETF_DBP_PAPER_ALERTS=1
+EnvironmentFile=/etc/ai-invest-intraday.env
+EnvironmentFile=/etc/ai-invest-dbp.env
+UnsetEnvironment=ETF_DBP_NOTIFY_ENABLE ETF_DBP_NOTIFY_CHANNELS
+ExecStart=/usr/bin/python3.11 -m modules.etf_workspace.dbp.alerts
+Restart=on-failure
+RestartSec=15s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ai-invest-dbp /data/log/ai-invest
+
+[Install]
+WantedBy=multi-user.target

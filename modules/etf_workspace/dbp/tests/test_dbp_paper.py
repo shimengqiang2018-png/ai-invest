@@ -1,13 +1,18 @@
+import io
 import json
+import sqlite3
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from modules.etf_workspace.dbp import account, scheduler, notify
+from modules.etf_workspace.dbp import account, scheduler, notify, alerts, audit, server
 from modules.etf_workspace.dbp.store import Store, CN
 from modules.etf_workspace.dbp.strategy import feeds, live, engine, factors
+from tools import service_logging
 
 DAY = "2026-12-16"
 
@@ -58,9 +63,139 @@ class PaperTests(TestCase):
             "now_cn",
             return_value=datetime.fromisoformat(DAY + "T" + clock).replace(tzinfo=CN),
         ):
-            out = scheduler.run(phase, runtime=self.store.runtime, do_notify=True)
+            with patch.object(scheduler, "now_iso", return_value=scheduler.now_cn().isoformat()):
+                out = scheduler.run(phase, runtime=self.store.runtime, do_notify=True)
         self.assertEqual(out["status"], expected, out)
         return out
+
+    def tick(self, clock, enabled="1"):
+        now = datetime.fromisoformat(DAY + "T" + clock).replace(tzinfo=CN)
+        with (
+            patch.dict("os.environ", {alerts.SWITCH: enabled}),
+            patch.object(alerts, "now_cn", return_value=now),
+        ):
+            return alerts.tick(self.store)
+
+    def log_root(self):
+        service_logging.reset()
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        env = patch.dict("os.environ", {"AI_INVEST_LOG_ROOT": temp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.addCleanup(service_logging.reset)
+        return Path(temp.name)
+
+    def day_log(self, root):
+        return root / ("dbp-%s.log" % service_logging.today())
+
+    @staticmethod
+    def json_lines(text):
+        entries = []
+        for line in text.splitlines():
+            start = line.find('{"')
+            if start >= 0:
+                try:
+                    entries.append(json.loads(line[start:]))
+                except ValueError:
+                    pass
+        return entries
+
+    def test_paper_alerts_independent_from_settlement(self):
+        sender = self.start("alerts.feishu_notify.send_text")
+        self.phase("preopen", "08:45")
+        self.tick("08:45:04", "0")
+        sender.assert_not_called()
+        for _ in range(2):
+            self.assertTrue(self.tick("08:45:04"))
+        self.assertEqual(sender.call_count, 1)
+        self.assertIn("限价", sender.call_args.args[0])
+        self.phase("preopen", "09:26")
+        self.tick("09:26:03")
+        self.assertIn("模拟成交 09:25", sender.call_args.args[0])
+        self.phase("open", "09:33")
+        self.tick("09:33:05")
+        self.assertIn("模拟申报", sender.call_args.args[0])
+        self.assertNotIn("模拟成交", sender.call_args.args[0])
+        self.tick("09:34:04")
+        self.assertIn("模拟成交 09:34", sender.call_args.args[0])
+        self.assertEqual(sender.call_count, 4)
+        with self.store.connect() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM paper_fills").fetchone()[0], 1)
+        self.phase("followup", "10:33")
+        self.tick("10:33:06")
+        self.phase("close", "15:10")
+        self.tick("15:10:04")
+        self.assertEqual(sender.call_count, 4)
+        self.assertTrue(all("纸面模拟" in c.args[0] for c in sender.call_args_list))
+        with self.store.connect() as conn:
+            self.assertEqual(
+                conn.execute("SELECT count(*) FROM paper_alerts WHERE state='accepted'").fetchone()[0], 4
+            )
+            self.assertEqual(conn.execute("SELECT count(*) FROM fills").fetchone()[0], 0)
+            r = conn.execute(
+                "select detail_json from events where event_type='paper_followup'"
+            ).fetchone()
+            self.assertEqual(json.loads(r[0])["fills"], 2)
+
+    def test_lost_minute_reconciles_without_resending_expired_orders(self):
+        sender = self.start("alerts.feishu_notify.send_text")
+        self.phase("preopen", "08:45")
+        self.tick("08:55:00")
+        sender.assert_not_called()
+        self.phase("open", "09:33")
+        self.phase("followup", "10:33")
+        self.tick("10:33:04")
+        self.tick("10:34:04")
+        sender.assert_called_once()
+        self.assertIn("漏报或变更", sender.call_args.args[0])
+        self.assertNotIn("限价", sender.call_args.args[0])
+
+    def test_feishu_retry_and_redaction(self):
+        sender = self.start(
+            "alerts.feishu_notify.send_text", side_effect=[RuntimeError("token=hide_me"), {}]
+        )
+        self.phase("preopen", "08:45")
+        self.assertFalse(self.tick("08:45:02"))
+        self.assertTrue(self.tick("08:45:06"))
+        self.tick("08:45:08")
+        self.assertEqual(sender.call_count, 2)
+        with self.store.connect() as conn:
+            events = [
+                json.loads(row[0])
+                for row in conn.execute(
+                    "select detail_json from events where event_type='paper_delivery' order by id"
+                )
+            ]
+            self.assertEqual([e["state"] for e in events], ["failed", "accepted"])
+            self.assertNotIn("hide_me", str(events))
+            self.assertEqual(events[1]["latency_ms"], 6000)
+            report = audit.summary(conn, DAY)
+            self.assertEqual(report["delivery"]["retries"], 1)
+            self.assertEqual(report["accepted_p95_ms"], 6000)
+
+    def test_alert_pause_during_fetch_and_no_trade_day(self):
+        sender = self.start("alerts.feishu_notify.send_text")
+        self.phase("preopen", "08:45")
+        self.phase("open", "09:33")
+
+        def pause(s, d):
+            self.store.update_risk(paused=1)
+            return tape(s, d)
+
+        with patch.object(feeds, "minutes", side_effect=pause):
+            self.tick("09:33:04")
+        sender.assert_not_called()
+
+    def test_alert_idle_day_silent(self):
+        sender = self.start("alerts.feishu_notify.send_text")
+        self.live.return_value.update(signal=None)
+        self.phase("preopen", "08:45")
+        self.tick("08:45:12")
+        self.phase("open", "09:33")
+        with patch.object(feeds, "minutes", side_effect=AssertionError("idle account")):
+            self.tick("09:33:07")
+        sender.assert_not_called()
 
     def test_full_paper_session_is_idempotent_and_isolated(self):
         for job, time in [
@@ -177,6 +312,280 @@ class PaperTests(TestCase):
         self.assertEqual(ban, {"513100", "159941"})
         self.assertEqual(ban, fire)
         self.assertEqual(engine.exits(state, 7, set(), {}, None)[0], set())
+
+    def test_scheduler_logs_structured_file_and_sqlite_events(self):
+        root = self.log_root()
+        audit.setup("scheduler")
+        self.live.return_value.update(source="tencent", observed={"markets": ["cn"]})
+        self.phase("preopen", "08:45")
+        self.phase("preopen", "08:45", "duplicate")
+        log_path = self.day_log(root)
+        self.assertTrue(log_path.is_file())
+        raw = log_path.read_text(encoding="utf-8")
+        self.assertIn("phase_done day=%s phase=preopen status=ok" % DAY, raw)
+        self.assertIn("phase_duplicate day=%s phase=preopen" % DAY, raw)
+        self.assertIn("phase=preopen run_id=", raw)
+        self.assertIn("status=duplicate", raw)
+        lines = self.json_lines(raw)
+        names = [entry["event"] for entry in lines]
+        self.assertIn("phase_start", names)
+        self.assertIn("paper_preopen", names)
+        self.assertIn("duplicate", names)
+        pre = next(entry for entry in lines if entry["event"] == "paper_preopen")
+        self.assertEqual(pre["day"], DAY)
+        self.assertEqual(pre["phase"], "preopen")
+        self.assertEqual(pre["status"], "ok")
+        self.assertTrue(pre["run_id"])
+        self.assertGreaterEqual(pre["elapsed_ms"], 0)
+        self.assertEqual(pre["orders"], 1)
+        self.assertEqual(pre["fills"], 0)
+        self.assertEqual(pre["asof"], "2026-12-15T15:00:00+08:00")
+        self.assertEqual(pre["sources"], "tencent")
+        self.assertEqual(pre["signal_source"], live.SOURCE)
+        self.assertEqual(pre["plan_kind"], "rebalance")
+        self.assertTrue(pre["host"])
+        with self.store.connect() as conn:
+            rows = {
+                kind: json.loads(detail)
+                for kind, detail in conn.execute(
+                    "SELECT event_type,detail_json FROM events WHERE plan_date=?", (DAY,)
+                )
+            }
+            self.assertIn("phase_start", rows)
+            self.assertIn("paper_preopen", rows)
+            self.assertIn("duplicate", rows)
+            self.assertEqual(rows["paper_preopen"]["run_id"], pre["run_id"])
+            self.assertEqual(rows["paper_preopen"]["orders"], 1)
+            self.assertEqual(rows["paper_preopen"]["fills"], 0)
+            self.assertEqual(rows["paper_preopen"]["asof"], pre["asof"])
+            self.assertEqual(rows["paper_preopen"]["plan_kind"], "rebalance")
+            self.assertTrue(rows["phase_start"]["run_id"])
+            self.assertEqual(rows["duplicate"]["status"], "duplicate")
+            self.assertGreaterEqual(rows["duplicate"]["elapsed_ms"], 0)
+            self.assertTrue(
+                conn.execute(
+                    "SELECT 1 FROM paper_windows WHERE day=? AND phase='preopen'", (DAY,)
+                ).fetchone()
+            )
+
+    def test_fail_closed_logs_reason_source_and_host(self):
+        root = self.log_root()
+        audit.setup("scheduler")
+        self.live.return_value.update(asof="2026-12-14", source="tencent")
+        out = self.phase("preopen", "08:45", "fail_closed")
+        self.assertIn("asof=2026-12-14", out["error"])
+        raw = self.day_log(root).read_text(encoding="utf-8")
+        self.assertIn("phase_failed day=%s phase=preopen status=fail_closed" % DAY, raw)
+        lines = self.json_lines(raw)
+        fail = next(entry for entry in lines if entry["event"] == "paper_fail_closed")
+        self.assertEqual(fail["phase"], "preopen")
+        self.assertEqual(fail["status"], "fail_closed")
+        self.assertEqual(fail["error_type"], "ValueError")
+        self.assertFalse(fail["locked"])
+        self.assertEqual(fail["fetch_asof"], "2026-12-14")
+        self.assertEqual(fail["fetch_source"], "tencent")
+        self.assertTrue(fail["host"])
+        self.assertIn("asof=2026-12-14", fail["reason"])
+        with self.store.connect() as conn:
+            detail = json.loads(
+                conn.execute(
+                    "SELECT detail_json FROM events WHERE event_type='paper_fail_closed'"
+                ).fetchone()[0]
+            )
+        self.assertEqual(detail["run_id"], fail["run_id"])
+        self.assertEqual(detail["error_type"], "ValueError")
+        self.assertEqual(detail["fetch_asof"], "2026-12-14")
+        self.assertTrue(detail["host"])
+
+    def test_audit_redacts_secrets_and_logging_failures_never_crash(self):
+        root = self.log_root()
+        audit.setup("scheduler")
+        audit.record(
+            self.store,
+            DAY,
+            "probe",
+            reason=(
+                "send failed https://open.feishu.cn/open-apis/bot/v2/hook/s3cr3t "
+                "token=supersecret"
+            ),
+        )
+        raw = self.day_log(root).read_text(encoding="utf-8")
+        self.assertNotIn("s3cr3t", raw)
+        self.assertNotIn("supersecret", raw)
+        self.assertIn("[webhook已隐藏]", raw)
+        with self.store.connect() as conn:
+            detail = conn.execute(
+                "SELECT detail_json FROM events WHERE event_type='probe'"
+            ).fetchone()[0]
+        self.assertNotIn("s3cr3t", detail)
+        self.assertNotIn("supersecret", detail)
+        with patch.object(audit.logger, "info", side_effect=RuntimeError("logger broken")):
+            self.phase("preopen", "08:45")
+        with patch.object(Store, "event", side_effect=RuntimeError("db event broken")):
+            out = self.phase("open", "09:33")
+        self.assertEqual(out["status"], "ok")
+        raw = self.day_log(root).read_text(encoding="utf-8")
+        self.assertIn("audit_store_failure", raw)
+
+    def test_unwritable_log_root_falls_back_to_stderr(self):
+        service_logging.reset()
+        self.addCleanup(service_logging.reset)
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        blocker = Path(temp.name) / "blocker"
+        blocker.write_text("not a directory")
+        env = patch.dict("os.environ", {"AI_INVEST_LOG_ROOT": str(blocker)})
+        env.start()
+        self.addCleanup(env.stop)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            audit.setup("scheduler")
+            self.phase("preopen", "08:45")
+        text = err.getvalue()
+        self.assertIn("phase_done", text)
+        self.assertIn('"event":"paper_preopen"', text)
+        with self.store.connect() as conn:
+            self.assertEqual(
+                conn.execute(
+                    "SELECT count(*) FROM events WHERE event_type='paper_preopen'"
+                ).fetchone()[0],
+                1,
+            )
+
+    def test_lock_failure_logged_and_store_log_failure_never_crashes(self):
+        root = self.log_root()
+        audit.setup("scheduler")
+        with patch.object(
+            Store, "tx", side_effect=sqlite3.OperationalError("database is locked")
+        ):
+            out = self.phase("preopen", "08:45", "fail_closed")
+        self.assertIn("locked", out["error"])
+        raw = self.day_log(root).read_text(encoding="utf-8")
+        lines = self.json_lines(raw)
+        fail = next(entry for entry in lines if entry["event"] == "paper_fail_closed")
+        self.assertTrue(fail["locked"])
+        self.assertEqual(fail["error_type"], "OperationalError")
+        self.assertGreaterEqual(fail["elapsed_ms"], 0)
+        self.assertIn("audit_store_failure", raw)
+
+    def test_holiday_logs_to_file_and_events(self):
+        root = self.log_root()
+        audit.setup("scheduler")
+        holiday = datetime.fromisoformat("2026-12-19T10:00").replace(tzinfo=CN)
+        with patch.object(scheduler, "now_cn", return_value=holiday):
+            out = scheduler.run("preopen", runtime=self.store.runtime)
+        self.assertEqual(out["status"], "holiday")
+        raw = self.day_log(root).read_text(encoding="utf-8")
+        self.assertIn("holiday day=2026-12-19 job=preopen status=holiday", raw)
+        lines = self.json_lines(raw)
+        entry = next(item for item in lines if item["event"] == "holiday")
+        self.assertEqual(entry["day"], "2026-12-19")
+        self.assertEqual(entry["job"], "preopen")
+        with self.store.connect() as conn:
+            detail = json.loads(
+                conn.execute(
+                    "SELECT detail_json FROM events WHERE event_type='holiday'"
+                ).fetchone()[0]
+            )
+        self.assertEqual(detail["job"], "preopen")
+        self.assertEqual(detail["status"], "holiday")
+
+    def test_scheduler_main_logs_task_failure_without_secrets(self):
+        root = self.log_root()
+        output = io.StringIO()
+        with redirect_stdout(output):
+            with patch.object(
+                scheduler,
+                "run",
+                side_effect=RuntimeError(
+                    "boom https://open.feishu.cn/open-apis/bot/v2/hook/s3cr3t token=hide_me"
+                ),
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    scheduler.main(["--job", "preopen", "--runtime", str(self.store.runtime)])
+        self.assertEqual(ctx.exception.code, 1)
+        raw = self.day_log(root).read_text(encoding="utf-8")
+        self.assertIn("task_failure", raw)
+        self.assertIn("task_failure job=preopen", raw)
+        self.assertNotIn("s3cr3t", raw)
+        self.assertNotIn("hide_me", raw)
+
+    def test_alert_delivery_attempts_and_results_logged(self):
+        root = self.log_root()
+        audit.setup("alerts")
+        self.start(
+            "alerts.feishu_notify.send_text",
+            side_effect=[
+                RuntimeError(
+                    "failed https://open.feishu.cn/open-apis/bot/v2/hook/s3cr3t token=hide_me"
+                ),
+                {},
+            ],
+        )
+        self.phase("preopen", "08:45")
+        self.assertFalse(self.tick("08:45:02"))
+        self.assertTrue(self.tick("08:45:06"))
+        raw = self.day_log(root).read_text(encoding="utf-8")
+        self.assertNotIn("s3cr3t", raw)
+        self.assertNotIn("hide_me", raw)
+        self.assertIn("alert_attempt", raw)
+        self.assertIn("alert_delivery", raw)
+        self.assertIn("state=failed", raw)
+        self.assertIn("state=accepted", raw)
+        lines = self.json_lines(raw)
+        attempts = [entry for entry in lines if entry["event"] == "alert_attempt"]
+        deliveries = [entry for entry in lines if entry["event"] == "paper_delivery"]
+        self.assertEqual([entry["attempt"] for entry in attempts], [1, 2])
+        self.assertEqual([entry["state"] for entry in deliveries], ["failed", "accepted"])
+        self.assertEqual(attempts[0]["channel"], "feishu")
+
+    def test_server_logs_http_errors_without_query_or_cookies(self):
+        root = self.log_root()
+        audit.setup("web")
+        handler = object.__new__(server.Handler)
+        handler.command = "GET"
+        handler.path = "/api/dbp/status?date=2026-12-01&token=supersecret"
+        handler.log_message(
+            '"%s" %s %s',
+            "GET /api/dbp/status?token=supersecret",
+            "500",
+            "-",
+        )
+        raw = self.day_log(root).read_text(encoding="utf-8")
+        self.assertIn("http_error", raw)
+        self.assertNotIn("supersecret", raw)
+        entry = next(item for item in self.json_lines(raw) if item["event"] == "http_error")
+        self.assertEqual(entry["status"], 500)
+        self.assertEqual(entry["method"], "GET")
+        self.assertEqual(entry["path"], "/api/dbp/status")
+
+    def test_control_pause_and_resume_logged(self):
+        root = self.log_root()
+        audit.setup("web")
+
+        class FakeHandler:
+            def __init__(self, store):
+                self.store = store
+                self.sent = []
+
+            def send_json(self, code, payload):
+                self.sent.append((code, payload))
+
+        handler = FakeHandler(self.store)
+        server.Handler.control(handler, {"paused": True})
+        server.Handler.control(handler, {"paused": False})
+        raw = self.day_log(root).read_text(encoding="utf-8")
+        self.assertIn("action=pause", raw)
+        self.assertIn("action=resume", raw)
+        with self.store.connect() as conn:
+            events = [
+                json.loads(row[0])
+                for row in conn.execute(
+                    "SELECT detail_json FROM events WHERE event_type='control' ORDER BY id"
+                )
+            ]
+        self.assertEqual([event["action"] for event in events], ["pause", "resume"])
+        self.assertEqual([event["paused"] for event in events], [True, False])
 
 
 class NotificationTests(TestCase):

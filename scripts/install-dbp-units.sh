@@ -15,12 +15,12 @@ fi
 for unit in ai-invest-dbp-web.service ai-invest-dbp-plan.service ai-invest-dbp-plan.timer \
             ai-invest-dbp-open.service ai-invest-dbp-open.timer \
             ai-invest-dbp-followup.service ai-invest-dbp-followup.timer \
-            ai-invest-dbp-close.service ai-invest-dbp-close.timer; do
+            ai-invest-dbp-close.service ai-invest-dbp-close.timer ai-invest-dbp-alerts.service; do
   if [ -f "/etc/systemd/system/$unit" ]; then cp -a "/etc/systemd/system/$unit" "$BACKUP/"; fi
   install -m 644 "$UNIT_SRC/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
-systemctl enable --now ai-invest-dbp-web.service
+systemctl enable --now ai-invest-dbp-web.service ai-invest-dbp-alerts.service
 systemctl enable --now ai-invest-dbp-plan.timer ai-invest-dbp-open.timer \
   ai-invest-dbp-followup.timer ai-invest-dbp-close.timer
 if [ -f /etc/nginx/conf.d/ai-invest-web.conf ]; then

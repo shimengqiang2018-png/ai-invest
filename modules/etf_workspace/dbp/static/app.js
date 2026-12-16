@@ -38,7 +38,7 @@ async function refresh() {
     ]);
     renderStatus(status); renderOrders(orders); renderPortfolio(portfolio); renderHistory(history); renderBacktest(backtest);
   } catch (e) {
-    for(const id of ['orders','portfolio','history','progress','backtest']) $(id).replaceChildren();
+    for(const id of ['orders','portfolio','history','progress','backtest','delivery']) $(id).replaceChildren();
     $('plan').textContent='读取失败，请刷新重试';
   }
 }
@@ -55,6 +55,13 @@ function renderStatus(s) {
      <details><summary>数据来源及截止日</summary>${Object.entries(d.source||{}).map(([k,v])=>'<p>'+esc(k)+' · '+esc(v)+' '+esc(d.observed?.[k] || (k==='VXN'?d.observed?.ratio:k.startsWith('VIX')?d.observed?.term:''))+'</p>').join('')}</details>` : '<p>当日暂无有效计划</p>';
   $('progress').innerHTML=`<p><b>${s.sessions} / 60</b> 个完整交易日</p><progress max="60" value="${s.sessions}"></progress>
     <p>分钟最大回撤 ${s.max_drawdown==null?'待收盘':(s.max_drawdown*100).toFixed(2)+'%'}</p>`;
+  const delivery = s.delivery;
+  if (delivery) {
+    $('delivery').textContent = '飞书纸面提醒 · 已受理 ' + delivery.accepted +
+      ' 条，发送中 ' + delivery.sending + ' 条，失败 ' + delivery.failed +
+      ' 条，重试 ' + delivery.retries + ' 次' +
+      (delivery.last ? ' · 最近更新 ' + delivery.last.slice(11,19) : '');
+  }
   $('risk-summary').textContent=Number(s.risk.paused)?'已暂停':'仅纸面运行';
   $('pause').textContent=Number(s.risk.paused)?'恢复纸面验证':'暂停纸面验证';
   $('pause').dataset.paused=s.risk.paused;

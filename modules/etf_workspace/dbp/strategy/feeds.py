@@ -1,33 +1,100 @@
 """Unadjusted execution data and as-of overseas series. No broker connections."""
 
+import contextvars
 import csv
+import http.client
 import io
 import json
 import math
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, timedelta
-from urllib.parse import quote
+from urllib.error import HTTPError
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from .factors import POOL
 
+TIMEOUT = 8
+MAX_ATTEMPTS = 3
+BACKOFF_SECONDS = (0.3, 0.8)
+MAX_WORKERS = 4
+TRANSIENT_ERRORS = (OSError, http.client.HTTPException)
+_SINGLE_ATTEMPT = contextvars.ContextVar("dbp_feed_single_attempt", default=False)
 
-def fetch(url):
+TENCENT_BASES = (
+    "https://web.ifzq.gtimg.cn",
+    "https://ifzq.gtimg.cn",
+    "https://proxy.finance.qq.com/ifzqgtimg",
+)
+
+
+def _host(url):
+    return urlsplit(url).netloc or url.split("/")[2]
+
+
+def _describe(url, error):
+    host = _host(url)
+    if isinstance(error, HTTPError):
+        return f"{host} {type(error).__name__} HTTP {error.code}"
+    text = str(error).strip()
+    if len(text) > 120:
+        text = text[:120]
+    return f"{host} {type(error).__name__}" + (f": {text}" if text else "")
+
+
+def _delay(attempt):
+    return BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)]
+
+
+def _fetch_once(url):
     request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urlopen(request, timeout=8) as response:
+    with urlopen(request, timeout=TIMEOUT) as response:
         return response.read().decode("utf-8-sig")
 
 
-def read_first(urls, parse):
-    for url in urls:
+def fetch(url):
+    if _SINGLE_ATTEMPT.get():
+        return _fetch_once(url)
+    errors = []
+    for attempt in range(MAX_ATTEMPTS):
         try:
-            value = parse(fetch(url))
+            return _fetch_once(url)
+        except TRANSIENT_ERRORS as error:
+            errors.append(_describe(url, error))
+            if attempt + 1 < MAX_ATTEMPTS:
+                time.sleep(_delay(attempt))
+    raise RuntimeError(f"行情缺失 {_host(url)} ({'; '.join(errors)})")
+
+
+def _fetch_single(url):
+    token = _SINGLE_ATTEMPT.set(True)
+    try:
+        return fetch(url)
+    finally:
+        _SINGLE_ATTEMPT.reset(token)
+
+
+def read_first(urls, parse):
+    if not urls:
+        raise RuntimeError("行情缺失 empty")
+    errors = []
+    for attempt in range(MAX_ATTEMPTS):
+        url = urls[attempt % len(urls)]
+        try:
+            value = parse(_fetch_single(url))
             if value:
                 return value
-        except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
-            last = type(error).__name__
-    raise RuntimeError(f"行情缺失 {urls[0].split('/')[2]} {locals().get('last', 'empty')}")
+            errors.append(f"{_host(url)} empty")
+        except TRANSIENT_ERRORS as error:
+            errors.append(_describe(url, error))
+            if attempt + 1 < MAX_ATTEMPTS:
+                time.sleep(_delay(attempt))
+        except (ValueError, KeyError, IndexError, TypeError, RuntimeError) as error:
+            errors.append(_describe(url, error))
+    hosts = " ".join(dict.fromkeys(_host(url) for url in urls))
+    raise RuntimeError(f"行情缺失 {hosts} ({'; '.join(errors)})")
 
 
 def positive(x):
@@ -42,7 +109,7 @@ def code(s):
 
 
 def parallel(tasks):
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
         futures = {s: pool.submit(func, *args) for s, (func, *args) in tasks.items()}
         return {s: f.result() for s, f in futures.items()}
 
@@ -52,8 +119,8 @@ def tencent(s, adj="qfq"):
     name = s if us else code(s)
     method = "usfqkline" if us else "fqkline"
     urls = [
-        f"https://{host}/appstock/app/{method}/get?param={name},day,,,200,{adj}"
-        for host in ("web.ifzq.gtimg.cn", "ifzq.gtimg.cn")
+        f"{base}/appstock/app/{method}/get?param={name},day,,,200,{adj}"
+        for base in TENCENT_BASES
     ]
 
     def parse(raw):
@@ -169,7 +236,7 @@ def cboe(s, expected):
         if s == "VIX":
             rows[expected] = vix_close(rows, expected)
             return rows, "CBOE + CNBC"
-    except (ValueError, KeyError, OSError, TypeError):
+    except (ValueError, KeyError, OSError, TypeError, RuntimeError):
         pass
     return yahoo("^" + s), "Yahoo"
 
@@ -202,8 +269,8 @@ def domestic():
 def minutes(symbol, day):
     name = code(symbol)
     urls = [
-        f"https://{host}/appstock/app/minute/query?code={name}"
-        for host in ("web.ifzq.gtimg.cn", "ifzq.gtimg.cn")
+        f"{base}/appstock/app/minute/query?code={name}"
+        for base in TENCENT_BASES
     ]
 
     def parse(raw):

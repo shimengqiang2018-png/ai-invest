@@ -44,10 +44,10 @@ LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s [%(process)d] %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 _DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
-_WEBHOOK_RE = re.compile(r"https?://(?:open\.feishu\.cn|open\.larksuite\.com|qyapi\.weixin\.qq\.com)/\S+")
+_WEBHOOK_RE = re.compile(r"https?://(?:open\.feishu\.cn|open\.larksuite\.com|qyapi\.weixin\.qq\.com)/[^\s\"']+")
 _API_KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}")
 _SECRET_RE = re.compile(
-    r"(?i)\b(password|passwd|secret|token|api[_-]?key)\b(\s*[=:]\s*)[^\s,;]+")
+    r"(?i)\b(password|passwd|secret|token|api[_-]?key)\b(\s*[=:]\s*)[^\s,;\"']+")
 
 _configured: set = set()
 _lock = threading.Lock()

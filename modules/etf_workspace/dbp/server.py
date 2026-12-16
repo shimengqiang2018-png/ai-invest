@@ -24,9 +24,10 @@ if __package__ in (None, ""):
         str(Path(__file__).resolve().parents[3] / "tools"),
     ]
 
-from modules.etf_workspace.dbp import account, data  # noqa: E402
+from modules.etf_workspace.dbp import account, audit, data  # noqa: E402
 from modules.etf_workspace.dbp.store import Store, now_iso  # noqa: E402
 from modules.etf_workspace.dbp.strategy import reference  # noqa: E402
+from tools.service_logging import exception_text  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 SESSION_COOKIE = "dbp_session"
@@ -78,7 +79,15 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "ETFDBP/1.0"
 
     def log_message(self, fmt, *args):
-        sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
+        # Never log cookies, query strings, headers or user-provided request bodies.
+        if len(args) >= 2 and str(args[1]).isdigit() and int(args[1]) >= 400:
+            path = urlsplit(getattr(self, "path", "") or "").path
+            audit.log(
+                "http_error",
+                status=int(args[1]),
+                method=getattr(self, "command", ""),
+                path=path[:200],
+            )
 
     # ---- helpers ----
     @property
@@ -212,6 +221,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/dbp/backtest":
                 return self.send_json(200, self.backtest())
         except Exception as exc:
+            audit.log(
+                "http_exception",
+                status=500,
+                method="GET",
+                path=path[:200],
+                reason=exception_text(exc),
+            )
             return self.send_json(500, {"error": type(exc).__name__, "message": str(exc)})
         return self.send_json(404, {"error": "not_found"})
 
@@ -243,11 +259,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"ok": True}, cookie=cookie)
         if not self.require_csrf():
             return
-        if path == "/api/dbp/control":
-            return self.control(body)
-        if path == "/api/dbp/fills" or path.startswith("/api/dbp/orders/"):
-            return self.send_json(403, {"error": "paper_only"})
-        return self.send_json(404, {"error": "not_found"})
+        try:
+            if path == "/api/dbp/control":
+                return self.control(body)
+            if path == "/api/dbp/fills" or path.startswith("/api/dbp/orders/"):
+                return self.send_json(403, {"error": "paper_only"})
+            return self.send_json(404, {"error": "not_found"})
+        except Exception as exc:
+            audit.log(
+                "http_exception",
+                status=500,
+                method="POST",
+                path=path[:200],
+                reason=exception_text(exc),
+            )
+            return self.send_json(500, {"error": type(exc).__name__})
 
     def status(self, day):
         with self.store.connect() as c:
@@ -269,6 +295,7 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT detail_json FROM events WHERE plan_date=? AND event_type='paper_fail_closed' ORDER BY id DESC LIMIT 1",
                 (day,),
             ).fetchone()
+            delivery = audit.deliveries(c, day)
             last = json.loads(errors[0]) if errors else None
             if last and last.get("phase") in phases:
                 last = None
@@ -282,6 +309,7 @@ class Handler(BaseHTTPRequestHandler):
             mode="paper",
             plan=out,
             phases=phases,
+            delivery=delivery,
             risk=self.store.get_risk(),
             sessions=total[0],
             max_drawdown=total[1],
@@ -349,8 +377,19 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body.get("paused"), bool):
             return self.send_json(400, {"error": "invalid_control"})
         paused = body["paused"]
+        previous = int(self.store.get_risk().get("paused") or 0)
         self.store.update_risk(paused=int(paused))
-        self.store.event("control", {"paused": paused})
+        day = now_iso()[:10]
+        action = "pause" if paused else "resume"
+        audit.record(
+            self.store,
+            day,
+            "control",
+            paused=paused,
+            action=action,
+            previous_paused=previous,
+        )
+        audit.text("control", day=day, action=action, paused=paused, previous_paused=previous)
         return self.send_json(200, {"ok": True, "paused": paused})
 
 
@@ -401,9 +440,21 @@ def main(argv=None):
     if a.insecure_local:
         os.environ.setdefault("ETF_DBP_SESSION_SECRET", "local-dev-secret")
         os.environ.setdefault("ETF_DBP_PASSWORD_HASH", password_hash("local"))
+    audit.setup("web")
     srv = make_server(a.host, a.port, a.runtime, secure_cookie=not a.insecure_local)
+    audit.log("web_start", host=a.host, port=a.port)
+    audit.text("web_start", host=a.host, port=a.port)
     print(f"ETF DBP dashboard listening on http://{a.host}:{a.port}", flush=True)
-    srv.serve_forever()
+    try:
+        srv.serve_forever()
+    except BaseException as exc:
+        reason = exception_text(exc, 300)
+        audit.log("task_failure", component="web", reason=reason)
+        audit.text("task_failure", component="web", reason=reason)
+        raise
+    finally:
+        srv.server_close()
+        audit.log("web_stop", host=a.host, port=a.port)
 
 
 if __name__ == "__main__":

@@ -99,7 +99,18 @@ def _affordable(limit, qty, cash, minimum):
     )
 
 
-def simulated_window(day, plan, tapes, positions, cash, first_fills, second=False, minimum=MIN_FEE):
+def simulated_window(
+    day,
+    plan,
+    tapes,
+    positions,
+    cash,
+    first_fills,
+    second=False,
+    minimum=MIN_FEE,
+    *,
+    include_pending=False,
+):
     """Each ticket expires after one minute. No broker orders are submitted."""
     fills = []
     submitted = []
@@ -127,7 +138,11 @@ def simulated_window(day, plan, tapes, positions, cash, first_fills, second=Fals
         cap = 195 if s == "159915" and day >= "2020-08-24" else 95
         cumulative = done = 0
         clock = sorted(t for t in tapes[s] if start <= t <= end)
-        for t, next_t in zip(clock, clock[1:]):
+        # A live observation can price the current minute but cannot fill it yet.
+        for i, t in enumerate(clock):
+            pending = i + 1 == len(clock)
+            if pending and (not include_pending or t == end):
+                break
             price, volume = tapes[s][t]
             cumulative += volume
             room = min(n - done, cumulative // 10000 * 100 - done)
@@ -141,6 +156,9 @@ def simulated_window(day, plan, tapes, positions, cash, first_fills, second=Fals
             order = _send(slot, s, side, sent, limit)
             order["priced_at"] = t
             submitted.append(order)
+            if pending:
+                break
+            next_t = clock[i + 1]
             px, vol = tapes[s][next_t]
             current = round(px * 1000)
             if (
