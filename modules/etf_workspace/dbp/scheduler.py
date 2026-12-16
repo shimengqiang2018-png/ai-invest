@@ -397,14 +397,16 @@ def _run(store, day, phase, do_notify=True):
     started = monotonic()
     run_id = uuid4().hex[:12]
     context = {}
+    guard_checked = False
     audit.log("phase_start", day=day, phase=phase, run_id=run_id, status="start")
     audit.text("phase_start", day=day, phase=phase, run_id=run_id, status="start")
     try:
         store.initialize()
+        now = _guard(day, phase)
+        guard_checked = True
         audit.store_event(
             store, day, "phase_start", phase=phase, run_id=run_id, status="start"
         )
-        now = _guard(day, phase)
         with store.connect() as conn:
             existing = _record(conn, day, phase)
             if existing and (phase != "auction" or _auction_complete(conn, day)):
@@ -426,6 +428,12 @@ def _run(store, day, phase, do_notify=True):
         out = _commit(store, day, phase, result)
     except Exception as exc:
         message = exception_text(exc, 240)
+        if not guard_checked and (
+            "不在纸面观察窗口" in message or "仅允许当前沪深交易日" in message
+        ):
+            audit.log("phase_skipped", day=day, phase=phase, run_id=run_id, reason=message)
+            audit.text("phase_skipped", day=day, phase=phase, run_id=run_id, reason=message)
+            return {"status": "fail_closed", "error": message, "orders": [], "skipped": True}
         details = dict(
             phase=phase,
             status="fail_closed",
@@ -546,7 +554,7 @@ def main(argv=None):
         print(json.dumps({"status": "error", "error": reason}, ensure_ascii=False))
         raise SystemExit(1)
     print(json.dumps({k: v for k, v in result.items() if k != "orders"}, ensure_ascii=False))
-    if result["status"] == "fail_closed":
+    if result["status"] == "fail_closed" and not result.get("skipped"):
         raise SystemExit(1)
 
 
