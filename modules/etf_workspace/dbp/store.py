@@ -1,4 +1,5 @@
 """SQLite storage for the DBP strategy module (independent from existing trading DBs)."""
+
 from __future__ import annotations
 
 import json
@@ -42,13 +43,16 @@ class Store:
             conn.executescript(schema)
             conn.execute(
                 "INSERT OR IGNORE INTO risk_state(id, paused, peak_nav, last_drawdown, updated_at) "
-                "VALUES (1, 0, '60000', '0', ?)", (now_iso(),))
+                "VALUES (1, 0, '60000', '0', ?)",
+                (now_iso(),),
+            )
             conn.commit()
 
     @contextmanager
     def tx(self):
         conn = self.connect()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             yield conn
             conn.commit()
         except Exception:
@@ -61,7 +65,8 @@ class Store:
         with self.tx() as conn:
             conn.execute(
                 "INSERT INTO events(created_at, event_type, plan_date, detail_json) VALUES(?,?,?,?)",
-                (now_iso(), event_type, plan_date, json.dumps(detail or {}, ensure_ascii=False)))
+                (now_iso(), event_type, plan_date, json.dumps(detail or {}, ensure_ascii=False)),
+            )
 
     def get_risk(self):
         with self.connect() as conn:
@@ -82,6 +87,11 @@ class Store:
         sets.append("updated_at=?")
         args.append(now_iso())
         with self.tx() as conn:
+            if fields.get("paused"):
+                conn.execute(
+                    "UPDATE daily_plans SET status='cancelled' WHERE status IN ('paper','published')"
+                )
+                conn.execute("UPDATE orders SET status='expired' WHERE status='suggested'")
             conn.execute(f"UPDATE risk_state SET {', '.join(sets)} WHERE id=1", args)
 
     def snapshot_get(self, key):
@@ -94,4 +104,5 @@ class Store:
             conn.execute(
                 "INSERT INTO data_snapshots(snapshot_key, fetched_at, source, payload_json) VALUES(?,?,?,?) "
                 "ON CONFLICT(snapshot_key) DO UPDATE SET fetched_at=excluded.fetched_at, source=excluded.source, payload_json=excluded.payload_json",
-                (key, fetched_at or now_iso(), source, json.dumps(payload, ensure_ascii=False)))
+                (key, fetched_at or now_iso(), source, json.dumps(payload, ensure_ascii=False)),
+            )

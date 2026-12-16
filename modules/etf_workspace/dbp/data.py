@@ -1,57 +1,63 @@
-"""Market price snapshots and interface to live signal data (fail-closed)."""
-from __future__ import annotations
+"""Store prices by session and phase, never use an old mark as a new quote."""
 
 import json
-import urllib.parse
-import urllib.request
-from decimal import Decimal as D
-from pathlib import Path
-
-from .store import now_iso
+from .strategy import feeds
+from .strategy.factors import POOL
 from .strategy.reference import reference_prices
 
-CONFIG = Path(__file__).resolve().parent / "config"
+
+def prices_for(day, store=None):
+    if store:
+        for phase in ("close", "followup", "open", "preopen"):
+            row = store.snapshot_get(f"paper:{day}:{phase}")
+            if row:
+                return json.loads(row["payload_json"])["prices"], row["fetched_at"]
+    ref = reference_prices()
+    if ref["date"] == day:
+        return dict(ref["prices"]), day + "T15:00:00+08:00"
+    raise RuntimeError("该日暂无已核验的纸面价格")
 
 
-def reference_prices_for(day: str):
-    snap = reference_prices()
-    if snap["date"] == day:
-        return dict(snap["prices"]), snap["date"]
-    return None, None
+def minute_tapes(day, symbols, stamp):
+    tapes = feeds.parallel({s: (feeds.minutes, s, day) for s in symbols})
+    required = {f"{v // 60:02d}{v % 60:02d}" for v in (*range(571, 691), *range(781, 901))}
+    required = {k for k in required if k <= stamp}
+    for s, tape in tapes.items():
+        if stamp not in tape or required - set(tape):
+            raise ValueError(f"{s} 缺少 {stamp} 分时行情")
+        tapes[s] = {k: v for k, v in tape.items() if k in required}
+    return tapes
 
 
-def fetch_tencent_quotes(symbols):
-    """Fetch current/last quotes from Tencent public endpoint (used only for live snapshots)."""
-    codes = []
-    for s in symbols:
-        codes.append(("sh" if s.startswith(("5", "6")) else "sz") + s)
-    url = "https://qt.gtimg.cn/q=" + ",".join(codes)
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    text = urllib.request.urlopen(req, timeout=8).read().decode("gbk", "replace")
-    out = {}
-    for line in text.split(";"):
-        if "=" not in line or '"' not in line:
+def closing(day):
+    series = feeds.parallel({s: (feeds.tencent, s, "") for s in POOL})
+    if any(day not in v or v[day][2] <= 0 for v in series.values()):
+        raise ValueError("缺少当日收盘行情")
+    return {s: v[day][0] for s, v in series.items()}
+
+
+def opening_prints(day, symbols):
+    """Only use a time-stamped positive auction print recorded before continuous trading."""
+    if not symbols:
+        return {}
+    import urllib.request
+
+    url = "https://qt.gtimg.cn/q=" + ",".join(feeds.code(s) for s in symbols)
+    with urllib.request.urlopen(
+        urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=6
+    ) as response:
+        payload = response.read().decode("gbk", "replace")
+    result = {}
+    for line in payload.split(";"):
+        if '"' not in line:
             continue
-        key = line.split("=")[0].split("_")[-1][2:]
-        vals = line.split('"')[1].split("~")
-        if len(vals) > 4 and vals[3]:
-            out[key] = float(vals[3])
-    return out
-
-
-def prices_for(day: str, store=None):
-    """Return (prices, asof_iso) for a plan date; reference snapshot or fail-closed live fetch."""
-    prices, date = reference_prices_for(day)
-    if prices:
-        return prices, day + "T15:00:00+08:00"
-    if store is not None:
-        snap = store.snapshot_get(f"prices:{day}")
-        if snap:
-            payload = json.loads(snap["payload_json"])
-            return payload["prices"], snap["fetched_at"]
-    if store is not None:
-        from .strategy import live
-        prices, asof = live.market_prices(day, store.runtime)
-        store.snapshot_put(f"prices:{day}", {"prices": prices}, source="live_daily", fetched_at=asof)
-        return prices, asof
-    raise RuntimeError(f"no verified price snapshot for {day}; refusal to generate orders")
+        fields = line.split('"')[1].split("~")
+        if len(fields) < 31 or fields[2] not in symbols:
+            continue
+        at = fields[30]
+        if len(at) != 14 or at[:8] != day.replace("-", "") or not "0925" <= at[8:12] < "0930":
+            continue
+        price = float(fields[3] or 0)
+        if price > 0 and price == float(fields[5] or 0) and int(fields[6] or 0) > 0:
+            result[fields[2]] = (price, int(fields[6]) * 100)
+    return result

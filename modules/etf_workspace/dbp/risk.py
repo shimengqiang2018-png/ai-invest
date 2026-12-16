@@ -1,8 +1,10 @@
 """Risk guards for DBP execution suggestions."""
+
 from __future__ import annotations
 
 from decimal import Decimal as D
 from datetime import datetime
+from math import isfinite
 
 from .store import CN, now_cn
 
@@ -21,12 +23,16 @@ def data_fresh(asof_iso: str | None, now: datetime | None = None, max_age_minute
     return 0 <= age <= max_age_minutes
 
 
-def check_plan(weights: dict[str, float], risk_state: dict, data_ok: bool, drawdown: float) -> tuple[bool, list[str]]:
+def check_plan(
+    weights: dict[str, float], risk_state: dict, data_ok: bool, drawdown: float
+) -> tuple[bool, list[str]]:
     reasons = []
     if not data_ok:
         reasons.append("data_unavailable_or_stale")
     if int(risk_state.get("paused", 1)):
         reasons.append("kill_switch_paused")
+    if not isfinite(drawdown) or any(not isfinite(float(v)) or float(v) < 0 for v in weights.values()):
+        reasons.append("invalid_weight_or_drawdown")
     total = sum(float(v) for v in weights.values() if float(v) > 0)
     if total > 0.9500001:
         reasons.append("total_weight_exceeds_95pct")

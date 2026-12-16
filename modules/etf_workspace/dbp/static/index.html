@@ -8,7 +8,7 @@
 </head>
 <body>
 <header>
-  <h1>DBP策略台 <span class="tag">仅推送建议 · 人工下单</span></h1>
+  <h1>DBP策略台 <span class="tag">纯 ETF · 仅纸面验证</span></h1>
   <nav class="nav"><a href="/workspace">策略总览</a><a href="/etf">ETF交易台</a><a href="/overnight">尾盘选股</a><a href="/dbp/" aria-current="page">DBP策略台</a><a href="/stocks">股票数据</a></nav>
   <div id="userbox"><span id="user"></span><button id="logout" hidden>退出</button></div>
 </header>
@@ -31,37 +31,28 @@
     </div>
     <div class="grid">
       <div class="card">
-        <h2>今日计划</h2>
+        <h2>信号状态</h2>
         <div id="plan"></div>
       </div>
       <div class="card">
-        <h2>委托建议</h2>
+        <h2>分时模拟记录</h2>
         <div id="orders"></div>
       </div>
       <div class="card">
-        <h2>账户速览</h2>
+        <h2>纸面账户</h2>
         <div id="portfolio"></div>
       </div>
       <div class="card">
-        <h2>登记成交</h2>
-        <form id="fill-form">
-          <label>账户 <select id="fill-account"><option value="manual">手动实盘</option><option value="paper">纸面</option></select></label>
-          <label>方向 <select id="fill-side"><option value="buy">买入</option><option value="sell">卖出</option></select></label>
-          <label>标的 <input id="fill-symbol" required placeholder="518880"></label>
-          <label>数量(股) <input id="fill-shares" type="number" step="100" min="100" required></label>
-          <label>价格 <input id="fill-price" type="number" step="0.001" required></label>
-          <label>费用 <input id="fill-fee" type="number" step="0.01" placeholder="自动"></label>
-          <label>备注 <input id="fill-note"></label>
-          <button type="submit">登记</button>
-          <div id="fill-msg"></div>
-        </form>
+        <h2>验证进度</h2>
+        <div id="progress"></div>
+        <p class="muted">起始资金 60,000 元，闲置现金不计息。佣金万分之 0.5，每笔最低 0.2 元。只模拟成交，不推送下单建议。满 60 个交易日后仍须人工验收。</p>
       </div>
       <div class="card">
         <h2>历史</h2>
         <div id="history"></div>
       </div>
       <div class="card">
-        <h2>冻结回测 / 风险</h2>
+        <h2>历史模拟与风险</h2>
         <div id="backtest"></div>
       </div>
     </div>

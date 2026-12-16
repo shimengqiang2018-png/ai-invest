@@ -1,196 +1,308 @@
-"""Scheduled DBP jobs: preopen plan, open orders, 10:33 followup, close settlement."""
+"""DBP paper runner. One atomic settlement per window. Never sends actionable orders."""
+
 from __future__ import annotations
 
 import argparse
 import json
+from datetime import date
 from decimal import Decimal as D
 
-from . import account, data, notify, risk
-from .store import Store, now_iso
-from .strategy import orders as order_mod
-from .strategy import reference
+from tools.trading_calendar import previous_session, trading_day
+from math import isfinite
+from . import account, data, paper, risk
+from .store import Store, now_cn, now_iso
+from .strategy import live, execution
+from .strategy.factors import POOL
+
+PHASES = ("preopen", "open", "followup", "close")
+SLOTS = ("auction", "continuous", "followup")
+TIMES = {
+    "auction": ("0925", "0929"),
+    "preopen": ("0830", "0918"),
+    "open": ("0933", "0934"),
+    "followup": ("1033", "1034"),
+    "close": ("1510", "1540"),
+}
 
 
-def _save_plan(store, day, weights, bond_pick, diagnostics, status="published", asof=None):
-    with store.tx() as conn:
-        conn.execute(
-            "INSERT INTO daily_plans(plan_date, strategy_version, status, weights_json, bond_pick, diagnostics_json, data_asof, created_at) "
-            "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(plan_date) DO UPDATE SET strategy_version=excluded.strategy_version, status=excluded.status, "
-            "weights_json=excluded.weights_json, bond_pick=excluded.bond_pick, diagnostics_json=excluded.diagnostics_json, data_asof=excluded.data_asof, created_at=excluded.created_at",
-            (day, "dbp-dynamic-bond-v1", status, json.dumps(weights, ensure_ascii=False), bond_pick,
-             json.dumps(diagnostics, ensure_ascii=False), asof, now_iso()))
+def _guard(day, phase):
+    now = now_cn()
+    if day != now.date().isoformat() or not trading_day(now.date()):
+        raise ValueError("仅允许当前沪深交易日")
+    low, high = TIMES[phase]
+    if not low <= now.strftime("%H%M") <= high:
+        raise ValueError("不在纸面观察窗口")
+    return now
 
 
-def _save_orders(store, day, orders):
-    saved = []
-    with store.tx() as conn:
-        for o in orders:
-            cur = conn.execute(
-                "INSERT OR IGNORE INTO orders(plan_date, window, symbol, side, shares, limit_price, reason, status, created_at) "
-                "VALUES(?,?,?,?,?,?,?, 'suggested', ?)",
-                (day, o["window"], o["symbol"], o["side"], int(o["shares"]), str(o["limit_price"]), o.get("reason"), now_iso()))
-            if cur.rowcount:
-                saved.append(dict(o, id=cur.lastrowid))
-    return saved
+def _record(conn, day, phase):
+    row = conn.execute(
+        "SELECT payload FROM paper_windows WHERE day=? AND phase=?", (day, phase)
+    ).fetchone()
+    return json.loads(row[0]) if row else None
 
 
-def _load_plan(store, day):
+def _available(conn, day, phase):
+    if conn.execute("SELECT paused FROM risk_state WHERE id=1").fetchone()[0]:
+        raise ValueError("已暂停")
+    if phase != "preopen":
+        row = conn.execute(
+            "SELECT status,strategy_version FROM daily_plans WHERE plan_date=?", (day,)
+        ).fetchone()
+        if not row or tuple(row) != ("paper", live.VERSION):
+            raise ValueError("当日纸面计划无效")
+        if not _record(conn, day, "preopen" if phase == "auction" else PHASES[PHASES.index(phase) - 1]):
+            raise ValueError("上一窗口未正常完成")
+
+
+def _start(store, day):
+    view = live.market(day)
+    if (
+        view["asof"] != previous_session(date.fromisoformat(day)).isoformat()
+        or set(view["prices"]) != set(POOL)
+        or view["signal_source"] != live.SOURCE
+        or any(not isfinite(v) or v <= 0 for v in view["prices"].values())
+    ):
+        raise ValueError("信号不完整")
+    pf = account.portfolio(store, "paper", view["prices"], as_of=day)
     with store.connect() as conn:
-        row = conn.execute("SELECT * FROM daily_plans WHERE plan_date=?", (day,)).fetchone()
-    if not row:
-        raise RuntimeError("no daily plan for " + day)
-    out = dict(row)
-    out["weights"] = json.loads(out["weights_json"])
+        row = conn.execute(
+            "SELECT diagnostics_json FROM daily_plans WHERE plan_date<? AND status='closed' AND strategy_version=? ORDER BY plan_date DESC LIMIT 1",
+            (day, live.VERSION),
+        ).fetchone()
+    previous = json.loads(row[0]) if row else {}
+    if pf["positions"] and previous.get("index") != view["index"] - 1:
+        raise ValueError("纸面持仓存在未核验的交易日，需补账")
+    plan = paper.prepare(view, previous, pf)
+    ok, reasons = risk.check_plan(plan["weights"], store.get_risk(), True, float(pf["drawdown"]))
+    if not ok:
+        raise ValueError(",".join(reasons))
+    orders = execution.auction(plan)
+    return dict(
+        plan=plan, orders=orders, prices=view["prices"], asof=view["asof"] + "T15:00:00+08:00", fills=[]
+    )
+
+
+def _advance(store, day, phase, now):
+    with store.connect() as conn:
+        plan = _record(conn, day, "preopen")["plan"]
+        opening = _record(conn, day, "auction") or {}
+        previous = _record(
+            conn, day, "preopen" if phase == "auction" else PHASES[PHASES.index(phase) - 1]
+        )
+        old = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT * FROM paper_fills WHERE trade_date=? ORDER BY trade_time,id", (day,)
+            )
+        ]
+        high = max(D(60000), D(store.get_risk()["peak_nav"]))
+    if plan["signal_source"] != live.SOURCE:
+        raise ValueError("禁止使用冻结计划")
+    if phase == "auction":
+        symbols = sorted(set(plan["opening"]) | {o["symbol"] for o in previous["orders"]})
+        prints = data.opening_prints(day, symbols)
+        return dict(prints=prints, orders=[], fills=[], asof=now.isoformat(), prices={})
+    symbols = set(plan["opening"]) | set(plan["wanted"])
+    cutoff = {"open": "0932", "followup": "1032", "close": "1500"}[phase]
+    tapes = data.minute_tapes(day, symbols, cutoff)
+    positions = plan["opening"].copy()
+    cash, _ = paper.apply(positions, D(plan["opening_cash"]), old)
+    result = dict(orders=[], asof=day + "T" + cutoff[:2] + ":" + cutoff[2:] + ":00+08:00")
+    if phase == "open":
+        prints = opening.get("prints", {})
+        receipts = [f for o in previous["orders"] if (f := execution.cross(o, prints.get(o["symbol"])))]
+        result["unverified"] = len(
+            (set(plan["opening"]) | {o["symbol"] for o in previous["orders"]}) - prints.keys()
+        )
+    elif previous.get("blocked"):
+        receipts = []
+        result["blocked"] = previous["blocked"]
+    else:
+        attempts, receipts = execution.simulated_window(
+            day, plan, tapes, positions, cash, old, second=phase == "close"
+        )
+        result["orders"] = attempts
+    cash, _ = paper.apply(positions, cash, receipts)
+    prices = {s: rows[cutoff][0] for s, rows in tapes.items()}
+    result.update(fills=receipts, prices=prices)
+    for symbol, observation in opening.get("prints", {}).items():
+        tapes[symbol]["0925"] = observation
+    path, peak, dd = paper.trace(plan, tapes, old + receipts, high)
+    if phase != "close":
+        value = cash + D(plan["receivable"]) + sum(n * D(str(prices[s])) for s, n in positions.items())
+        ok, reasons = risk.check_plan(
+            plan["weights"], store.get_risk(), True, max(dd, float(1 - value / high))
+        )
+        if not ok:
+            result["blocked"] = reasons
+        return result
+    prices = data.closing(day)
+    if any(abs(prices[s] - rows["1500"][0]) > 0.00101 for s, rows in tapes.items()):
+        raise ValueError("收盘和分钟价格不一致")
+    nav = cash + D(plan["receivable"]) + sum(n * D(str(prices[s])) for s, n in positions.items())
+    peak = max(float(high), peak, float(nav))
+    dd = max(dd, 1 - float(nav) / peak)
+    result.update(
+        prices=prices,
+        nav=str(nav),
+        cash=str(cash),
+        positions=positions,
+        peak=str(peak),
+        worst=dd,
+        path=path,
+        drawdown=1 - float(nav) / peak,
+    )
+    return result
+
+
+def _commit(store, day, phase, result):
+    with store.tx() as conn:
+        _guard(day, phase)
+        _available(conn, day, phase)
+        if _record(conn, day, phase):
+            return {"status": "duplicate", "orders": []}
+        if phase == "preopen":
+            plan = result["plan"]
+            conn.execute(
+                "INSERT INTO daily_plans(plan_date,strategy_version,status,weights_json,bond_pick,diagnostics_json,data_asof,created_at) VALUES(?,?,'paper',?,?,?,?,?)",
+                (
+                    day,
+                    live.VERSION,
+                    json.dumps(plan["weights"]),
+                    plan["bond"],
+                    json.dumps(plan),
+                    result["asof"],
+                    now_iso(),
+                ),
+            )
+        elif phase != "auction":
+            prior = SLOTS[PHASES.index(phase) - 1]
+            for fill in result["fills"]:
+                conn.execute(
+                    "INSERT INTO paper_fills(trade_date,trade_time,symbol,side,shares,price,fee,note,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (
+                        day,
+                        fill["trade_time"],
+                        fill["symbol"],
+                        fill["side"],
+                        fill["shares"],
+                        fill["price"],
+                        fill["fee"],
+                        "paper:" + prior,
+                        now_iso(),
+                    ),
+                )
+        if phase == "close":
+            complete = not _record(conn, day, "open").get("unverified")
+            result["complete"] = complete
+            conn.execute(
+                "INSERT INTO paper_sessions VALUES(?,?,?,?,?,?)",
+                (
+                    day,
+                    result["peak"],
+                    str(result["worst"]),
+                    json.dumps(result.pop("path")),
+                    int(complete),
+                    now_iso(),
+                ),
+            )
+            conn.execute(
+                "INSERT INTO account_snapshots(account_kind,snapshot_date,cash,holdings_json,nav,drawdown,created_at) VALUES('paper',?,?,?,?,?,?)",
+                (
+                    day,
+                    result["cash"],
+                    json.dumps(result["positions"]),
+                    result["nav"],
+                    str(result["drawdown"]),
+                    now_iso(),
+                ),
+            )
+            conn.execute("UPDATE daily_plans SET status='closed' WHERE plan_date=?", (day,))
+            conn.execute(
+                "UPDATE risk_state SET peak_nav=?,last_drawdown=?,paused=?,updated_at=? WHERE id=1",
+                (result["peak"], str(result["drawdown"]), int(result["worst"] >= 0.08), now_iso()),
+            )
+        conn.execute(
+            "INSERT INTO data_snapshots(snapshot_key,fetched_at,source,payload_json) VALUES(?,?,?,?)",
+            (
+                f"paper:{day}:{phase}",
+                result["asof"],
+                live.SOURCE,
+                json.dumps({"prices": result["prices"]}),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO paper_windows VALUES(?,?,?,?)",
+            (day, phase, json.dumps(result, allow_nan=False), now_iso()),
+        )
+    return dict(
+        status="ok",
+        mode="paper",
+        phase=phase,
+        orders=result["orders"],
+        fills=len(result["fills"]),
+        blocked=result.get("blocked", []),
+    )
+
+
+def _run(store, day, phase):
+    store.initialize()
+    try:
+        now = _guard(day, phase)
+        with store.connect() as conn:
+            if _record(conn, day, phase):
+                return {"status": "duplicate", "orders": []}
+            _available(conn, day, phase)
+        result = _start(store, day) if phase == "preopen" else _advance(store, day, phase, now)
+        out = _commit(store, day, phase, result)
+    except Exception as exc:
+        message = str(exc)[:240]
+        store.event("paper_fail_closed", {"phase": phase, "reason": message}, day)
+        return {"status": "fail_closed", "error": message, "orders": []}
+    store.event("paper_" + phase, {"orders": len(out["orders"]), "blocked": out.get("blocked", [])}, day)
     return out
 
 
-def _manual_state(store, prices):
-    p = account.portfolio(store, "manual", prices)
-    return D(p["nav"]), D(p["cash"]), p["positions"], p
+def preopen(store, day, do_notify=False):
+    return _run(store, day, "preopen")
 
 
-def preopen(store, day, do_notify=True):
-    store.initialize()
-    try:
-        live_diag = None
-        try:
-            ref_day, weights = reference.target_for(day)
-        except ValueError as ref_err:
-            from .strategy import live
-            weights, bond_live, live_diag = live.live_plan(day, store.runtime)
-            ref_day = live_diag.get("reference_day", "")
-            if "live_signal_error" in live_diag:
-                raise ref_err
-        prices, asof = data.prices_for(day, store)
-    except Exception as exc:
-        store.event("preopen_fail_closed", {"day": day, "error": str(exc)}, day)
-        if do_notify:
-            notify.send(f"[DBP] {day} 盘前未生成计划：{exc}（fail-closed，不下单）")
-        return {"status": "fail_closed", "error": str(exc)}
-    nav, cash, holdings, pf = _manual_state(store, prices)
-    ok, reasons = risk.check_plan(weights, store.get_risk(), True, float(pf["drawdown"]))
-    if not ok:
-        store.event("preopen_blocked", {"day": day, "reasons": reasons}, day)
-        if do_notify:
-            notify.send(f"[DBP] {day} 风控阻止：{', '.join(reasons)}")
-        return {"status": "blocked", "reasons": reasons}
-    bond = next((s for s in sorted(weights, key=lambda k: -weights[k]) if s in order_mod.BONDS), None)
-    diagnostics = {"reference_day": ref_day, "prices_date": asof, "nav": str(nav)}
-    if live_diag:
-        diagnostics.update(live_diag)
-    _save_plan(store, day, weights, bond, diagnostics)
-    auction = order_mod.plan_orders(weights, nav, prices, holdings, window="auction", cash=cash)
-    saved = _save_orders(store, day, auction)
-    store.event("preopen_done", {"day": day, "orders": len(saved), "reference_day": ref_day}, day)
-    if do_notify:
-        lines = [f"[DBP] {day} 盘前计划（参考 {ref_day}）", "目标权重: " +
-                 ", ".join(f"{s} {w:.2%}" for s, w in sorted(weights.items(), key=lambda kv: -kv[1]))]
-        if saved:
-            lines.append("09:19 竞价委托建议:")
-            lines += [f"  {o['side']} {o['symbol']} {o['shares']}股 限价 {o['limit_price']}" for o in saved]
-        else:
-            lines.append("无竞价委托，09:33 等连续竞价窗口")
-        notify.send("\n".join(lines))
-    return {"status": "ok", "plan": weights, "reference_day": ref_day, "orders": saved}
+def open_orders(store, day, do_notify=False):
+    return _run(store, day, "open")
 
 
-def open_orders(store, day, do_notify=True):
-    store.initialize()
-    try:
-        plan = _load_plan(store, day)
-        prices, asof = data.prices_for(day, store)
-    except Exception as exc:
-        store.event("open_fail_closed", {"day": day, "error": str(exc)}, day)
-        if do_notify:
-            notify.send(f"[DBP] {day} 09:33 未生成委托：{exc}")
-        return {"status": "fail_closed", "error": str(exc)}
-    nav, cash, holdings, pf = _manual_state(store, prices)
-    orders = order_mod.plan_orders(plan["weights"], nav, prices, holdings, window="continuous", cash=cash)
-    saved = _save_orders(store, day, orders)
-    store.event("open_done", {"day": day, "orders": len(saved)}, day)
-    if do_notify and saved:
-        notify.send(f"[DBP] {day} 09:33 连续竞价委托建议:\n" + "\n".join(
-            f"  {o['side']} {o['symbol']} {o['shares']}股 限价 {o['limit_price']}" for o in saved))
-    return {"status": "ok", "orders": saved}
+def followup(store, day, do_notify=False):
+    return _run(store, day, "followup")
 
 
-def followup(store, day, do_notify=True):
-    store.initialize()
-    try:
-        plan = _load_plan(store, day)
-        prices, asof = data.prices_for(day, store)
-    except Exception as exc:
-        store.event("followup_fail_closed", {"day": day, "error": str(exc)}, day)
-        return {"status": "fail_closed", "error": str(exc)}
-    with store.connect() as conn:
-        fills = [dict(r) for r in conn.execute("SELECT * FROM fills WHERE trade_date=?", (day,)).fetchall()]
-    sold = sum((D(f["price"]) * int(f["shares"]) - D(f["fee"])) for f in fills if f["side"] == "sell")
-    bought = sum((D(f["price"]) * int(f["shares"]) + D(f["fee"])) for f in fills if f["side"] == "buy")
-    # only after at least one registered sell fill; confirmed net proceeds from today's filled sells
-    confirmed = max(D(0), sold - bought)
-    if sold <= 0 or confirmed <= 0:
-        store.event("followup_skipped_no_confirmed_proceeds", {"day": day, "sold": str(sold)}, day)
-        return {"status": "skipped", "reason": "no_confirmed_sell_proceeds", "orders": []}
-    nav, cash, holdings, pf = _manual_state(store, prices)
-    orders = order_mod.plan_orders(plan["weights"], nav, prices, holdings, window="followup",
-                                   confirmed_proceeds=confirmed, latest_prices=prices)
-    saved = _save_orders(store, day, orders)
-    store.event("followup_done", {"day": day, "confirmed_proceeds": str(confirmed), "orders": len(saved)}, day)
-    if do_notify and saved:
-        notify.send(f"[DBP] {day} 10:33 已确认卖款补单建议（可用 {confirmed}）:\n" + "\n".join(
-            f"  {o['side']} {o['symbol']} {o['shares']}股 限价 {o['limit_price']}" for o in saved))
-    return {"status": "ok", "orders": saved, "confirmed_proceeds": str(confirmed)}
-
-
-def close(store, day, do_notify=True):
-    store.initialize()
-    try:
-        prices, asof = data.prices_for(day, store)
-    except Exception as exc:
-        store.event("close_fail_closed", {"day": day, "error": str(exc)}, day)
-        return {"status": "fail_closed", "error": str(exc)}
-    out = {}
-    for kind in ("manual", "paper"):
-        pf = account.portfolio(store, kind, prices)
-        out[kind] = pf
-        with store.tx() as conn:
-            conn.execute(
-                "INSERT INTO account_snapshots(account_kind, snapshot_date, cash, holdings_json, nav, drawdown, created_at) "
-                "VALUES(?,?,?,?,?,?,?) ON CONFLICT(account_kind, snapshot_date) DO UPDATE SET cash=excluded.cash, holdings_json=excluded.holdings_json, "
-                "nav=excluded.nav, drawdown=excluded.drawdown",
-                (kind, day, pf["cash"], json.dumps(pf["positions"]), pf["nav"], pf["drawdown"], now_iso()))
-    pf = out["manual"]
-    st = store.get_risk()
-    peak = max(D(st["peak_nav"]), D(pf["nav"]))
-    dd = (peak - D(pf["nav"])) / peak if peak else D(0)
-    store.update_risk(peak_nav=str(peak.quantize(D("0.01"))), last_drawdown=str(dd.quantize(D("0.000001"))))
-    store.event("close_done", {"day": day, "nav": pf["nav"], "drawdown": pf["drawdown"]}, day)
-    if do_notify:
-        notify.send(f"[DBP] {day} 收盘: 净值 {pf['nav']} 回撤 {pf['drawdown']}")
-    return {"status": "ok", "manual": pf, "paper": out["paper"]}
+def close(store, day, do_notify=False):
+    return _run(store, day, "close")
 
 
 JOBS = {"preopen": preopen, "open": open_orders, "followup": followup, "close": close}
 
 
-def run(job, day=None, runtime=None, do_notify=True):
-    from .store import now_cn
+def run(job, day=None, runtime=None, do_notify=False):
+    if day is None and not trading_day(now_cn().date()):
+        return {"status": "holiday"}
     day = day or now_cn().date().isoformat()
-    if job not in JOBS:
-        raise ValueError("unknown job: " + job)
-    store = Store(runtime)
-    return JOBS[job](store, day, do_notify=do_notify)
+    if job == "preopen" and "0925" <= now_cn().strftime("%H%M") < "0930":
+        return _run(Store(runtime), day, "auction")
+    return JOBS[job](Store(runtime), day, False)
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--job", required=True, choices=sorted(JOBS))
-    ap.add_argument("--date", default=None)
-    ap.add_argument("--runtime", default=None)
-    ap.add_argument("--no-notify", action="store_true")
-    a = ap.parse_args(argv)
-    result = run(a.job, a.date, a.runtime, do_notify=not a.no_notify)
-    print(json.dumps(result, ensure_ascii=False, default=str))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--job", required=True, choices=PHASES)
+    parser.add_argument("--date")
+    parser.add_argument("--runtime")
+    parser.add_argument("--no-notify", action="store_true")
+    args = parser.parse_args(argv)
+    result = run(args.job, args.date, args.runtime)
+    print(json.dumps({k: v for k, v in result.items() if k != "orders"}, ensure_ascii=False))
+    if result["status"] == "fail_closed":
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

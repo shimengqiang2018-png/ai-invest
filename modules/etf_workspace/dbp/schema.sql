@@ -79,3 +79,16 @@ CREATE TABLE IF NOT EXISTS data_snapshots (
   source TEXT,
   payload_json TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS corporate_actions (
+ account_kind TEXT NOT NULL, ex_date TEXT NOT NULL, symbol TEXT NOT NULL,
+ share_factor TEXT NOT NULL, cash_per_share TEXT NOT NULL, pay_date TEXT NOT NULL,
+ PRIMARY KEY(account_kind,ex_date,symbol)
+);
+CREATE TABLE IF NOT EXISTS paper_windows (
+  day TEXT NOT NULL, phase TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY(day,phase)
+);
+CREATE TABLE IF NOT EXISTS paper_sessions (
+  day TEXT PRIMARY KEY, peak TEXT NOT NULL, worst_drawdown TEXT NOT NULL, minute_nav TEXT NOT NULL,
+  complete INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);

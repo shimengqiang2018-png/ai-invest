@@ -9,7 +9,7 @@ mkdir -p "$BACKUP"
 install -d -o ai-invest-monitor -g ai-invest-monitor -m 750 /var/lib/ai-invest-dbp
 if [ ! -f /etc/ai-invest-dbp.env ]; then
   umask 077
-  printf '%s\n' 'ETF_DBP_NOTIFY_ENABLE=1' 'ETF_DBP_NOTIFY_CHANNELS=feishu' > /etc/ai-invest-dbp.env
+  printf '%s\n' 'ETF_DBP_NOTIFY_ENABLE=0' 'ETF_DBP_NOTIFY_CHANNELS=' > /etc/ai-invest-dbp.env
   chmod 600 /etc/ai-invest-dbp.env
 fi
 for unit in ai-invest-dbp-web.service ai-invest-dbp-plan.service ai-invest-dbp-plan.timer \
