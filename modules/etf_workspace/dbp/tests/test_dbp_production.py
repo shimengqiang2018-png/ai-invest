@@ -79,3 +79,26 @@ class RollingStateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OverseasCacheTests(unittest.TestCase):
+    def test_overseas_cache_roundtrip_and_validation(self):
+        from modules.etf_workspace.dbp.strategy import feeds
+        import os
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"ETF_DBP_RUNTIME": tmp}):
+            day = "2026-12-16"
+            expected = feeds.prior_weekday(day)
+            values = {}
+            for name in ("QQQ", "SPY", "CNY=X", "VIX", "VIX3M", "VIX9D", "VXN"):
+                values[name] = {expected: 1.0}
+            values["DEXUSEU"] = {"2026-12-04": 1.0}
+            sources = {k: "cache-test" for k in values}
+            feeds._write_overseas_cache(day, values, sources)
+            with patch.object(feeds, "parallel", side_effect=AssertionError("should not fetch")):
+                got_values, got_sources = feeds.overseas(day)
+            self.assertEqual(got_sources["QQQ"], "cache-test")
+            self.assertEqual(got_values["DEXUSEU"], {"2026-12-04": 1.0})
+            # stale cache for a different day is not used
+            with patch.object(feeds, "parallel", side_effect=RuntimeError("fetch called")):
+                with self.assertRaises(RuntimeError):
+                    feeds.overseas("2026-12-17")

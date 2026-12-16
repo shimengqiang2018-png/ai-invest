@@ -11,6 +11,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, timedelta
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
@@ -418,7 +419,54 @@ def prior_weekday(day):
     return d.isoformat()
 
 
+def _overseas_cache_path(day):
+    runtime = os.environ.get("ETF_DBP_RUNTIME", "").strip()
+    if not runtime:
+        return None
+    return Path(runtime) / "cache" / f"overseas-{day}.json"
+
+
+def _read_overseas_cache(day):
+    path = _overseas_cache_path(day)
+    if path is None or not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text())
+        if payload.get("day") != day:
+            return None
+        values, sources = payload.get("values"), payload.get("sources")
+        if not isinstance(values, dict) or not isinstance(sources, dict) or not values:
+            return None
+        expected = prior_weekday(day)
+        if set(values) != {"QQQ", "SPY", "CNY=X", "DEXUSEU", "VIX", "VIX3M", "VIX9D", "VXN"}:
+            return None
+        for name, seq in values.items():
+            if not isinstance(seq, dict) or not seq:
+                return None
+            if name != "DEXUSEU" and max(seq) < expected:
+                return None
+        return values, sources
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _write_overseas_cache(day, values, sources):
+    path = _overseas_cache_path(day)
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"day": day, "values": values, "sources": sources}, ensure_ascii=False))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
 def overseas(day):
+    cached = _read_overseas_cache(day)
+    if cached is not None:
+        return cached
     expected = prior_weekday(day)
     jobs = {s: (cboe, s, expected) for s in ("VIX", "VIX3M", "VIX9D", "VXN")}
     jobs.update({s: (etf, s) for s in ("QQQ", "SPY")})
@@ -427,9 +475,10 @@ def overseas(day):
     for s, (values, source) in results.items():
         if s != "DEXUSEU" and expected not in values:
             raise ValueError(f"{s} 缺少 {expected} 收盘数据")
-    return {s: {d: v for d, v in x.items() if d < day} for s, (x, _) in results.items()}, {
-        s: y for s, (_, y) in results.items()
-    }
+    values = {s: {d: v for d, v in x.items() if d < day} for s, (x, _) in results.items()}
+    sources = {s: y for s, (_, y) in results.items()}
+    _write_overseas_cache(day, values, sources)
+    return values, sources
 
 
 def domestic():

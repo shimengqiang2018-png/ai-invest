@@ -1,0 +1,23 @@
+[Unit]
+Description=Prefetch DBP overseas inputs before preopen
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ai-invest-monitor
+Group=ai-invest-monitor
+WorkingDirectory=/opt/ai-invest-dbp/current
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=ETF_DBP_RUNTIME=/var/lib/ai-invest-dbp
+Environment=AI_INVEST_LOG_ROOT=/data/log/ai-invest
+EnvironmentFile=/etc/ai-invest-web.env
+EnvironmentFile=-/etc/ai-invest-intraday.env
+EnvironmentFile=-/etc/ai-invest-dbp.env
+ExecStart=/usr/bin/python3.11 -m modules.etf_workspace.dbp.prefetch
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ai-invest-dbp /data/log/ai-invest
