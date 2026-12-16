@@ -114,6 +114,79 @@ def parallel(tasks):
         return {s: f.result() for s, f in futures.items()}
 
 
+def _sina_factors(symbol):
+    raw = fetch(f"https://finance.sina.com.cn/realstock/company/{code(symbol)}/qfq.js")
+    brace = raw.find("{")
+    if brace < 0:
+        raise RuntimeError("新浪复权因子格式异常")
+    data, _ = json.JSONDecoder().raw_decode(raw[brace:])
+    rows = sorted(data.get("data") or [], key=lambda r: r.get("d", ""))
+    if not rows:
+        raise RuntimeError("新浪复权因子为空")
+    return [(r["d"], float(r.get("s") or 1.0), float(r.get("u") or 0.0)) for r in rows]
+
+
+def sina_daily(s, adjusted=False):
+    if s.startswith("us"):
+        raise RuntimeError("新浪日线不支持该代码")
+    url = (
+        "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData"
+        f"?symbol={code(s)}&scale=240&ma=no&datalen=200"
+    )
+    rows = json.loads(fetch(url))
+    if not isinstance(rows, list) or len(rows) < 21:
+        raise RuntimeError("新浪日线数据不足")
+    factors = _sina_factors(s) if adjusted else None
+    out = {}
+    for row in rows:
+        day = row.get("day", "")[:10]
+        close, high = positive(row["close"]), positive(row["high"])
+        qty = positive(row["volume"])
+        if factors is not None:
+            chosen = factors[0]
+            for item in factors:
+                if item[0] <= day:
+                    chosen = item
+                else:
+                    break
+            _, split, dividend = chosen
+            if split <= 0:
+                raise RuntimeError("新浪复权因子非法")
+            close, high = round(close / split - dividend, 4), round(high / split - dividend, 4)
+            if close <= 0 or high <= 0:
+                raise RuntimeError("新浪前复权价格非法")
+        out[day] = (close, high, qty)
+    return out
+
+
+def sina_minutes(symbol, day):
+    url = (
+        "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData"
+        f"?symbol={code(symbol)}&scale=1&ma=no&datalen=500"
+    )
+    rows = json.loads(fetch(url))
+    if not isinstance(rows, list) or not rows:
+        raise RuntimeError("新浪分时行情为空")
+    bars = {}
+    for row in rows:
+        stamp = row.get("day", "")
+        if not stamp.startswith(day + " "):
+            continue
+        hm = stamp[11:16].replace(":", "")
+        if hm in bars:
+            raise RuntimeError("新浪分时重复分钟")
+        bars[hm] = (positive(row["close"]), int(float(row["volume"])))
+    if not bars:
+        raise RuntimeError("新浪分时缺少当日数据")
+    ordered = sorted(bars)
+    session = [f"{m // 60:02d}{m % 60:02d}" for m in (*range(571, 691), *range(781, 901))]
+    for stamp in session:
+        if ordered[0] < stamp < ordered[-1] and stamp not in bars:
+            prior = max(k for k in bars if k < stamp)
+            bars[stamp] = (bars[prior][0], 0)
+    return bars
+
+
 def tencent(s, adj="qfq"):
     us = s.startswith("us")
     name = s if us else code(s)
@@ -134,7 +207,15 @@ def tencent(s, adj="qfq"):
             if r[2] and float(r[2]) > 0
         }
 
-    return read_first(urls, parse)
+    try:
+        return read_first(urls, parse)
+    except RuntimeError as primary:
+        if us:
+            raise
+        try:
+            return sina_daily(s, adjusted=adj == "qfq")
+        except Exception as fallback:
+            raise RuntimeError(f"{primary}; 新浪备用失败 {_describe('https://quotes.sina.cn', fallback)}") from fallback
 
 
 def yahoo(s):
@@ -290,4 +371,10 @@ def minutes(symbol, day):
             previous = shares
         return bars
 
-    return read_first(urls, parse)
+    try:
+        return read_first(urls, parse)
+    except RuntimeError as primary:
+        try:
+            return sina_minutes(symbol, day)
+        except Exception as fallback:
+            raise RuntimeError(f"{primary}; 新浪备用失败 {_describe('https://quotes.sina.cn', fallback)}") from fallback
