@@ -553,6 +553,16 @@ class OverseasHolidayTests(unittest.TestCase):
             self.assertEqual(got_sources["QQQ"], "cache-test")
             self.assertEqual(got["QQQ"], values["QQQ"])
 
+    def test_dexuseu_prefers_ecb_without_waiting_for_fred(self):
+        values = {f"2026-11-{i:02d}": 1.1 for i in range(1, 22)}
+        with patch.object(feeds, "ecb", return_value=values) as ecb, patch.object(
+            feeds, "fetch", side_effect=AssertionError("FRED should not be called")
+        ):
+            seq, source = feeds.currency("DEXUSEU")
+        self.assertEqual(source, "ECB")
+        self.assertEqual(seq, values)
+        ecb.assert_called_once_with("USD")
+
     def test_macro_strict_accepts_same_prior_us_session_after_holiday(self):
         from datetime import date, timedelta
         from modules.etf_workspace.dbp.strategy.macro import Overseas

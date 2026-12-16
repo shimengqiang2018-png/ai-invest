@@ -4,7 +4,7 @@ Description=Run ETF DBP followup job in Asia/Shanghai
 [Timer]
 OnCalendar=Mon..Fri *-*-* 10:33:00 Asia/Shanghai
 OnCalendar=Mon..Fri *-*-* 10:34:00 Asia/Shanghai
-AccuracySec=5s
+AccuracySec=1s
 Persistent=true
 Unit=ai-invest-dbp-followup.service
 

@@ -336,7 +336,7 @@ def main():
                         audit.text("alert_error", day=now.date().isoformat(), slot=slot, reason=error)
                         last_error = (key, error)
                     sleep(3)
-            sleep(2 if slot else 3 if "0933" <= now.strftime("%H%M") <= "1130" else 10)
+            sleep(1 if slot else 2 if "0933" <= now.strftime("%H%M") <= "1130" else 10)
     except BaseException as exc:
         reason = exception_text(exc)
         audit.log("alert_loop_failed", reason=reason)

@@ -23,7 +23,10 @@ from .factors import POOL
 TIMEOUT = 8
 MAX_ATTEMPTS = 3
 BACKOFF_SECONDS = (0.3, 0.8)
-MAX_WORKERS = 4
+try:
+    MAX_WORKERS = max(1, min(16, int(os.environ.get("ETF_DBP_MAX_WORKERS", "8"))))
+except ValueError:
+    MAX_WORKERS = 8
 TRANSIENT_ERRORS = (OSError, http.client.HTTPException)
 _SINGLE_ATTEMPT = contextvars.ContextVar("dbp_feed_single_attempt", default=False)
 
@@ -351,8 +354,14 @@ def ecb(s):
 
 
 def currency(s):
-    try:
-        if s == "DEXUSEU":
+    if s == "DEXUSEU":
+        try:
+            usd = ecb("USD")
+            if len(usd) >= 21:
+                return usd, "ECB"
+        except (RuntimeError, ValueError, OSError, KeyError):
+            pass
+        try:
             raw = fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DEXUSEU")
             seq = {
                 r["observation_date"]: positive(r[s])
@@ -361,13 +370,14 @@ def currency(s):
             }
             if len(seq) >= 21:
                 return seq, "FRED"
-        else:
-            return yahoo(s), "Yahoo"
+        except (RuntimeError, ValueError, OSError, KeyError):
+            pass
+        raise RuntimeError("DEXUSEU 汇率缺失")
+    try:
+        return yahoo(s), "Yahoo"
     except (RuntimeError, ValueError, OSError, KeyError):
         pass
     usd = ecb("USD")
-    if s == "DEXUSEU":
-        return usd, "ECB"
     cny = ecb("CNY")
     return {d: cny[d] / usd[d] for d in cny.keys() & usd.keys()}, "ECB cross"
 
