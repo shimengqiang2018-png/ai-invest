@@ -1,0 +1,81 @@
+"""Production hardening tests: failure alerts and rolling live state."""
+
+import gzip
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
+import unittest
+from unittest.mock import patch
+
+from modules.etf_workspace.dbp import scheduler
+from modules.etf_workspace.dbp.store import Store
+from modules.etf_workspace.dbp.strategy import live
+
+
+class FailureAlertTests(unittest.TestCase):
+    def test_failure_alert_sent_once_per_day_and_logged(self):
+        with TemporaryDirectory() as tmp:
+            store = Store(tmp); store.initialize()
+            with patch.dict("os.environ", {"ETF_DBP_FAILURE_ALERTS": "1"}), \
+                 patch.object(scheduler.feishu_notify, "send_text") as send:
+                scheduler._failure_alert(store, "2026-12-16", "preopen", "行情缺失测试", "r1", monotonic())
+                scheduler._failure_alert(store, "2026-12-16", "open", "当日纸面计划无效", "r2", monotonic())
+                self.assertEqual(send.call_count, 1)
+                text = send.call_args.args[0]
+                self.assertIn("纸面任务失败", text)
+                self.assertIn("2026-12-16", text)
+                self.assertIn("行情缺失测试", text)
+            with store.connect() as conn:
+                row = conn.execute("SELECT state,attempts FROM paper_alerts WHERE day='2026-12-16' AND slot='failure'").fetchone()
+                self.assertEqual((row["state"], row["attempts"]), ("accepted", 1))
+                events = [r["event_type"] for r in conn.execute("SELECT event_type FROM events WHERE plan_date='2026-12-16'")]
+                self.assertIn("paper_failure_alert", events)
+
+    def test_failure_alert_disabled_and_redacts_errors(self):
+        with TemporaryDirectory() as tmp:
+            store = Store(tmp); store.initialize()
+            with patch.object(scheduler.feishu_notify, "send_text") as send:
+                scheduler._failure_alert(store, "2026-12-16", "preopen", "x", "r", monotonic())
+                send.assert_not_called()
+            with patch.dict("os.environ", {"ETF_DBP_FAILURE_ALERTS": "1"}), \
+                 patch.object(scheduler.feishu_notify, "send_text", side_effect=RuntimeError("token=secret123")):
+                scheduler._failure_alert(store, "2026-12-16", "preopen", "x", "r", monotonic())
+            with store.connect() as conn:
+                row = conn.execute("SELECT state,attempts,payload FROM paper_alerts WHERE day='2026-12-16'").fetchone()
+                self.assertEqual(row["state"], "failed")
+                self.assertNotIn("secret123", row["payload"])
+
+
+class RollingStateTests(unittest.TestCase):
+    def test_seed_uses_runtime_state_and_never_rolls_back(self):
+        with TemporaryDirectory() as tmp:
+            base = live.seed()
+            self.assertEqual(base["state"]["day"], live.BASE_ANCHOR)
+            doc = json.loads(json.dumps(base))
+            doc["state"]["day"] = "2026-12-15"
+            live._save_state(doc, tmp)
+            self.assertEqual(live.seed(tmp)["state"]["day"], "2026-12-15")
+            older = json.loads(json.dumps(base))
+            older["state"]["day"] = "2026-12-10"
+            live._save_state(older, tmp)
+            self.assertEqual(live.seed(tmp)["state"]["day"], "2026-12-15")
+
+    def test_corrupt_runtime_state_fails_closed(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / live.STATE_FILE
+            path.write_bytes(gzip.compress(b"not-json"))
+            with self.assertRaises(ValueError):
+                live.seed(tmp)
+
+    def test_prune_series_keeps_latest_window(self):
+        series = {"X": {f"2026-{i:04d}": float(i) for i in range(500)}}
+        live._prune_series(series, keep=400)
+        keys = sorted(series["X"])
+        self.assertEqual(len(keys), 400)
+        self.assertNotIn("2026-0000", keys)
+        self.assertIn("2026-0499", keys)
+
+
+if __name__ == "__main__":
+    unittest.main()

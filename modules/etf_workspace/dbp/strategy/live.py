@@ -1,5 +1,6 @@
 """Advance a verified state up to a trading day, without consulting its close."""
 
+import fcntl
 import gzip
 import json
 import os
@@ -17,13 +18,73 @@ VERSION = "dbp-paper-v2"
 SOURCE = "dbp-live-v1"
 
 
-def seed():
-    with gzip.open(CONFIG / "signal_history_v1.gz", "rt") as fp:
-        doc = json.load(fp)
-    if doc.get("version") != 2 or doc["state"]["day"] != "2026-12-01":
-        raise ValueError("DBP 历史状态版本不匹配")
+STATE_FILE = "signal_state_v2.gz"
+BASE_ANCHOR = "2026-12-01"
+
+
+def _validate(doc, origin):
+    if doc.get("version") != 2 or not isinstance(doc.get("state"), dict) or not isinstance(doc.get("series"), dict):
+        raise ValueError("DBP 历史状态版本不匹配 " + origin)
+    day = doc["state"].get("day")
+    if not isinstance(day, str) or not day:
+        raise ValueError("DBP 历史状态日期缺失 " + origin)
     return doc
 
+
+def _load_runtime(runtime):
+    path = Path(runtime) / STATE_FILE
+    if not path.exists():
+        return None
+    try:
+        with gzip.open(path, "rt") as fp:
+            doc = json.load(fp)
+    except (OSError, ValueError, KeyError) as exc:
+        raise ValueError(f"DBP 滚动状态损坏 {path}: {type(exc).__name__}") from exc
+    return _validate(doc, "runtime")
+
+
+def seed(runtime=None):
+    with gzip.open(CONFIG / "signal_history_v1.gz", "rt") as fp:
+        base = json.load(fp)
+    if base.get("version") != 2 or base["state"].get("day") != BASE_ANCHOR:
+        raise ValueError("DBP 历史状态版本不匹配")
+    if runtime:
+        doc = _load_runtime(runtime)
+        if doc is not None:
+            if doc["state"]["day"] < base["state"]["day"]:
+                raise ValueError("DBP 滚动状态早于历史锚点")
+            return doc
+    return base
+
+
+def _prune_series(series, keep=400):
+    for name, values in list(series.items()):
+        if isinstance(values, dict) and len(values) > keep:
+            keys = sorted(values)[-keep:]
+            series[name] = {k: values[k] for k in keys}
+
+
+def _save_state(doc, runtime):
+    if not runtime:
+        return
+    runtime = Path(runtime)
+    runtime.mkdir(parents=True, exist_ok=True)
+    path = runtime / STATE_FILE
+    lock_path = runtime / "signal_state.lock"
+    with open(lock_path, "a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.exists():
+            try:
+                existing = _load_runtime(runtime)
+                if existing and existing["state"]["day"] >= doc["state"]["day"]:
+                    return
+            except ValueError:
+                pass
+        _prune_series(doc["series"])
+        payload = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(gzip.compress(payload, mtime=0))
+        os.replace(tmp, path)
 
 def sessions(anchor, day):
     end = date.fromisoformat(day)
@@ -122,17 +183,19 @@ def extend(doc, day, domestic, updates, source):
     )
 
 
-def market(day):
+def market(day, runtime=None):
     if os.getenv("ETF_DBP_LIVE_DISABLED") == "1":
         raise RuntimeError("DBP 行情已禁用")
-    doc = seed()
+    doc = seed(runtime)
     if day <= doc["state"]["day"]:
         raise ValueError("历史冻结样本禁止生成纸面交易")
     domestic = feeds.domestic()
     updates, source = feeds.overseas(day)
-    return extend(doc, day, domestic, updates, source)
+    view = extend(doc, day, domestic, updates, source)
+    _save_state(doc, runtime)
+    return view
 
 
 def live_plan(day, runtime=None):
-    view = market(day)
+    view = market(day, runtime=runtime)
     return view["signal"], view["bond"], view

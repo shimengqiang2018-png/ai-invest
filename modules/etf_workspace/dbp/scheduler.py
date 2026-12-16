@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 from time import monotonic
 from uuid import uuid4
@@ -15,6 +16,7 @@ from tools.trading_calendar import previous_session, trading_day
 from math import isfinite
 from . import account, audit, data, paper, risk
 from .store import Store, now_cn, now_iso
+from tools import feishu_notify
 from .strategy import live, execution
 from .strategy.factors import POOL
 
@@ -65,8 +67,53 @@ def _lock_error(exc):
     )
 
 
+
+
+FAILURE_ALERT_SWITCH = "ETF_DBP_FAILURE_ALERTS"
+
+
+def _failure_alert(store, day, phase, message, run_id, started):
+    """Send one redacted Feishu failure alert per trading day; never break the job."""
+    if os.getenv(FAILURE_ALERT_SWITCH, "0") != "1":
+        return
+    slot = "failure"
+    try:
+        with store.connect() as conn:
+            row = conn.execute(
+                "SELECT state,attempts FROM paper_alerts WHERE day=? AND slot=?", (day, slot)
+            ).fetchone()
+        if row and (row["state"] == "accepted" or row["attempts"] >= 3):
+            return
+        attempt = int(row["attempts"]) + 1 if row else 1
+        text = (
+            f"[DBP] 纸面任务失败\n日期: {day}\n阶段: {phase}\n原因: {message}\n"
+            f"run_id: {run_id}\n处理: 查看 /data/log/ai-invest/dbp-{day}.log 与 journalctl -u ai-invest-dbp-plan -n 50"
+        )
+        state, error = "accepted", None
+        try:
+            feishu_notify.send_text(text)
+        except Exception as exc:
+            state, error = "failed", exception_text(exc)
+        now = now_iso()
+        with store.tx() as conn:
+            conn.execute(
+                "INSERT INTO paper_alerts(day,slot,state,attempts,updated_at,payload) VALUES(?,?,?,?,?,?) "
+                "ON CONFLICT(day,slot) DO UPDATE SET state=excluded.state, attempts=excluded.attempts, updated_at=excluded.updated_at, payload=excluded.payload",
+                (day, slot, state, attempt, now, json.dumps({"reason": message, "run_id": run_id, "phase": phase}, ensure_ascii=False)),
+            )
+        audit.record(
+            store, day, "paper_failure_alert", phase=phase, slot=slot, attempt=attempt,
+            state=state, error=error, run_id=run_id, elapsed_ms=audit.elapsed(started),
+        )
+    except Exception as exc:
+        try:
+            audit.log("failure_alert_error", day=day, phase=phase, run_id=run_id, reason=exception_text(exc))
+        except Exception:
+            pass
+
+
 def _start(store, day, context=None):
-    view = live.market(day)
+    view = live.market(day, runtime=store.runtime)
     if context is not None:
         context.update(
             fetch_source=view.get("source"),
@@ -358,6 +405,7 @@ def _run(store, day, phase):
             elapsed_ms=details["elapsed_ms"],
             reason=message,
         )
+        _failure_alert(store, day, phase, message, run_id, started)
         return {"status": "fail_closed", "error": message, "orders": []}
     if out["status"] == "ok":
         try:
