@@ -1,12 +1,55 @@
 """Resilience and parsing tests for live market feeds. No real network."""
 
 import json
+import os
 import ssl
+import sys
+import types
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
 from modules.etf_workspace.dbp.strategy import feeds
+
+TDX_MODULE = "modules.etf_workspace.dbp.strategy.tdx"
+
+
+def _raise(message):
+    def fail(*args, **kwargs):
+        raise RuntimeError(message)
+
+    return fail
+
+
+def fake_tdx(daily=None, minutes=None):
+    """Inject a fake TDX module even before the real optional adapter exists."""
+    module = types.ModuleType(TDX_MODULE)
+    module.daily = daily or _raise("TDX 日线不可用")
+    module.minutes = minutes or _raise("TDX 分时不可用")
+    return patch.dict(sys.modules, {TDX_MODULE: module})
+
+
+def tdx_daily_rows(count=21):
+    return {
+        f"2026-11-{i:02d}": (4.0 + i / 100, 4.1 + i / 100, 1000.0 + i)
+        for i in range(1, count + 1)
+    }
+
+
+def sina_daily_payload(count=21):
+    return json.dumps(
+        [
+            {
+                "day": f"2026-11-{i:02d}",
+                "open": "4.0",
+                "high": str(4.1 + i / 100),
+                "low": "3.9",
+                "close": str(4.0 + i / 100),
+                "volume": str(1000 + i),
+            }
+            for i in range(1, count + 1)
+        ]
+    )
 
 
 class FakeResponse:
@@ -190,6 +233,7 @@ class ProviderTests(unittest.TestCase):
         with (
             patch.object(feeds, "urlopen", side_effect=http_error("https://x", 503)),
             patch.object(feeds.time, "sleep"),
+            fake_tdx(),
         ):
             with self.assertRaises(RuntimeError) as ctx:
                 feeds.tencent("518880")
@@ -229,12 +273,206 @@ class ProviderTests(unittest.TestCase):
         with (
             patch.object(feeds, "urlopen", return_value=FakeResponse(minute_payload("20261215"))),
             patch.object(feeds.time, "sleep"),
+            fake_tdx(),
         ):
             with self.assertRaises(RuntimeError) as ctx:
                 feeds.minutes("510300", "2026-12-16")
             message = str(ctx.exception)
             self.assertIn("行情缺失", message)
             self.assertIn("非当日分时行情", message)
+
+
+class SourceFallbackTests(unittest.TestCase):
+    def test_tencent_then_sina_fail_falls_back_to_tdx(self):
+        calls = []
+
+        def tdx_daily(symbol, adjusted=False):
+            calls.append((symbol, adjusted))
+            return tdx_daily_rows()
+
+        with (
+            patch.object(feeds, "urlopen", side_effect=http_error("https://x", 503)),
+            patch.object(feeds.time, "sleep"),
+            fake_tdx(daily=tdx_daily),
+            patch.dict(os.environ, {}, clear=False),
+        ):
+            os.environ.pop(feeds.SOURCE_ORDER_ENV, None)
+            result = feeds.tencent("518880")
+        self.assertEqual(calls, [("518880", True)])
+        self.assertEqual(len(result), 21)
+        self.assertAlmostEqual(result["2026-11-01"][0], 4.01)
+        self.assertAlmostEqual(result["2026-11-01"][1], 4.11)
+        self.assertAlmostEqual(result["2026-11-01"][2], 1001.0)
+
+    def test_source_order_env_prefers_tdx_then_falls_back_to_tencent(self):
+        events = []
+        rows = [
+            [f"2026-11-{i:02d}", "4.0", str(4.0 + i / 100), str(4.1 + i / 100), "4.2", str(1000 + i)]
+            for i in range(1, 22)
+        ]
+        raw = json.dumps({"data": {"sh518880": {"qfqday": rows}}})
+
+        def tdx_daily(symbol, adjusted=False):
+            events.append("tdx")
+            raise RuntimeError("TDX站点失败")
+
+        def fake_urlopen(request, timeout=None):
+            events.append("tencent")
+            return FakeResponse(raw)
+
+        with (
+            patch.object(feeds, "urlopen", side_effect=fake_urlopen),
+            patch.object(feeds.time, "sleep"),
+            fake_tdx(daily=tdx_daily),
+            patch.dict(os.environ, {feeds.SOURCE_ORDER_ENV: "tdx,tencent,sina"}),
+        ):
+            result = feeds.tencent("518880")
+        self.assertEqual(events, ["tdx", "tencent"])
+        self.assertEqual(len(result), 21)
+        self.assertAlmostEqual(result["2026-11-01"][0], 4.01)
+
+    def test_source_order_env_falls_back_to_sina_after_tdx_and_tencent_fail(self):
+        def tdx_daily(symbol, adjusted=False):
+            raise RuntimeError("TDX站点失败")
+
+        # First 3 attempts are Tencent hosts; the 4th is Sina and succeeds.
+        side_effect = [
+            http_error("https://web.ifzq.gtimg.cn", 503),
+            http_error("https://ifzq.gtimg.cn", 502),
+            http_error("https://proxy.finance.qq.com", 503),
+            FakeResponse(sina_daily_payload()),
+        ]
+        with (
+            patch.object(feeds, "urlopen", side_effect=side_effect),
+            patch.object(feeds.time, "sleep"),
+            fake_tdx(daily=tdx_daily),
+            patch.dict(os.environ, {feeds.SOURCE_ORDER_ENV: "tdx,tencent,sina"}),
+        ):
+            result = feeds.tencent("518880", "")
+        self.assertEqual(type(result), dict)
+        self.assertEqual(len(result), 21)
+        self.assertAlmostEqual(result["2026-11-01"][0], 4.01)
+        self.assertAlmostEqual(result["2026-11-01"][1], 4.11)
+        self.assertAlmostEqual(result["2026-11-01"][2], 1001.0)
+
+    def test_all_sources_fail_error_includes_sources_and_hosts(self):
+        def tdx_daily(symbol, adjusted=False):
+            raise RuntimeError("站点1 10.1.1.1 失败; 站点2 10.1.1.2 失败")
+
+        with (
+            patch.object(feeds, "urlopen", side_effect=http_error("https://x", 503)),
+            patch.object(feeds.time, "sleep"),
+            fake_tdx(daily=tdx_daily),
+            patch.dict(os.environ, {}, clear=False),
+        ):
+            os.environ.pop(feeds.SOURCE_ORDER_ENV, None)
+            with self.assertRaises(RuntimeError) as ctx:
+                feeds.tencent("518880")
+            message = str(ctx.exception)
+        self.assertIn("行情缺失", message)
+        for source in ("tencent", "sina", "tdx"):
+            self.assertIn(source, message)
+        for host in ("web.ifzq.gtimg.cn", "ifzq.gtimg.cn", "proxy.finance.qq.com", "quotes.sina.cn"):
+            self.assertIn(host, message)
+        self.assertIn("10.1.1.1", message)
+        self.assertIn("10.1.1.2", message)
+
+    def test_missing_tdx_module_is_treated_as_unavailable_with_error(self):
+        with (
+            patch.object(feeds, "urlopen", side_effect=http_error("https://x", 503)),
+            patch.object(feeds.time, "sleep"),
+            patch.object(
+                feeds.importlib,
+                "import_module",
+                side_effect=ModuleNotFoundError("No module named 'tdx'"),
+            ),
+            patch.dict(os.environ, {}, clear=False),
+        ):
+            os.environ.pop(feeds.SOURCE_ORDER_ENV, None)
+            with self.assertRaises(RuntimeError) as ctx:
+                feeds.tencent("518880")
+            message = str(ctx.exception)
+        self.assertIn("tdx", message)
+        self.assertIn("TDX不可用", message)
+        self.assertIn("ModuleNotFoundError", message)
+
+    def test_tdx_invalid_daily_payload_fails_closed(self):
+        def tdx_daily(symbol, adjusted=False):
+            return {"2026-11-01": (4.0, 4.1, 1000.0)}
+
+        with (
+            patch.object(feeds, "urlopen", side_effect=http_error("https://x", 503)),
+            patch.object(feeds.time, "sleep"),
+            fake_tdx(daily=tdx_daily),
+            patch.dict(os.environ, {}, clear=False),
+        ):
+            os.environ.pop(feeds.SOURCE_ORDER_ENV, None)
+            with self.assertRaises(RuntimeError) as ctx:
+                feeds.tencent("518880")
+            message = str(ctx.exception)
+        self.assertIn("TDX 日线数据不足", message)
+
+    def test_minutes_falls_back_to_tdx_after_sina_fails(self):
+        calls = []
+
+        def tdx_minutes(symbol, day):
+            calls.append((symbol, day))
+            return {"0930": (4.045, 8709100), "0931": (4.05, 900)}
+
+        with (
+            patch.object(feeds, "urlopen", side_effect=http_error("https://x", 503)),
+            patch.object(feeds.time, "sleep"),
+            fake_tdx(minutes=tdx_minutes),
+            patch.dict(os.environ, {}, clear=False),
+        ):
+            os.environ.pop(feeds.SOURCE_ORDER_ENV, None)
+            result = feeds.minutes("510300", "2026-12-16")
+        self.assertEqual(calls, [("510300", "2026-12-16")])
+        self.assertEqual(
+            result,
+            {"0930": (4.045, 8709100), "0931": (4.05, 900)},
+        )
+
+    def test_minutes_source_order_env_prefers_tdx_then_tencent(self):
+        events = []
+
+        def tdx_minutes(symbol, day):
+            events.append("tdx")
+            raise RuntimeError("TDX分时失败")
+
+        def fake_urlopen(request, timeout=None):
+            events.append("tencent")
+            return FakeResponse(minute_payload())
+
+        with (
+            patch.object(feeds, "urlopen", side_effect=fake_urlopen),
+            patch.object(feeds.time, "sleep"),
+            fake_tdx(minutes=tdx_minutes),
+            patch.dict(os.environ, {feeds.SOURCE_ORDER_ENV: "tdx,tencent,sina"}),
+        ):
+            result = feeds.minutes("510300", "2026-12-16")
+        self.assertEqual(events, ["tdx", "tencent"])
+        self.assertEqual(
+            result,
+            {"0930": (4.045, 8709100.0), "0931": (4.05, 900.0)},
+        )
+
+    def test_minutes_all_sources_fail_includes_all_errors(self):
+        with (
+            patch.object(feeds, "urlopen", side_effect=http_error("https://x", 503)),
+            patch.object(feeds.time, "sleep"),
+            fake_tdx(minutes=_raise("TDX分时站点全失败")),
+            patch.dict(os.environ, {}, clear=False),
+        ):
+            os.environ.pop(feeds.SOURCE_ORDER_ENV, None)
+            with self.assertRaises(RuntimeError) as ctx:
+                feeds.minutes("510300", "2026-12-16")
+            message = str(ctx.exception)
+        for source in ("tencent", "sina", "tdx"):
+            self.assertIn(source, message)
+        self.assertIn("web.ifzq.gtimg.cn", message)
+        self.assertIn("quotes.sina.cn", message)
+        self.assertIn("TDX分时站点全失败", message)
 
 
 if __name__ == "__main__":

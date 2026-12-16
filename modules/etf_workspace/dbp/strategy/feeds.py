@@ -3,9 +3,11 @@
 import contextvars
 import csv
 import http.client
+import importlib
 import io
 import json
 import math
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, timedelta
@@ -28,6 +30,47 @@ TENCENT_BASES = (
     "https://ifzq.gtimg.cn",
     "https://proxy.finance.qq.com/ifzqgtimg",
 )
+SOURCE_ORDER_ENV = "ETF_DBP_SOURCE_ORDER"
+DEFAULT_SOURCE_ORDER = ("tencent", "sina", "tdx")
+VALID_SOURCES = frozenset(DEFAULT_SOURCE_ORDER)
+
+
+def source_order():
+    """Return the configured fallback order, defaulting to tencent -> sina -> tdx."""
+    raw = os.environ.get(SOURCE_ORDER_ENV, "").strip()
+    if not raw:
+        return DEFAULT_SOURCE_ORDER
+    order = []
+    for item in raw.split(","):
+        name = item.strip().lower()
+        if name in VALID_SOURCES and name not in order:
+            order.append(name)
+    return tuple(order) or DEFAULT_SOURCE_ORDER
+
+
+def _source_error(error, limit=300):
+    text = str(error).strip()
+    if len(text) > limit:
+        text = text[:limit]
+    return f"{type(error).__name__}" + (f": {text}" if text else "")
+
+
+def _with_fallback(calls, label):
+    """Try each configured source in order; keep all failure details if none work."""
+    errors = []
+    last = None
+    for name in source_order():
+        call = calls.get(name)
+        if call is None:
+            continue
+        try:
+            return call()
+        except Exception as error:  # each source is an independent fallback leg
+            last = error
+            errors.append(f"{name}: {_source_error(error)}")
+    if not errors:
+        errors.append("未配置可用行情源")
+    raise RuntimeError(f"行情缺失 {label} 全部来源失败 ({'; '.join(errors)})") from last
 
 
 def _host(url):
@@ -187,7 +230,49 @@ def sina_minutes(symbol, day):
     return bars
 
 
-def tencent(s, adj="qfq"):
+def _tdx_module():
+    """Import the optional TDX adapter lazily so a missing vendor never breaks import."""
+    try:
+        return importlib.import_module(".tdx", __package__)
+    except Exception as error:
+        raise RuntimeError(f"TDX不可用 {type(error).__name__}: {error}") from error
+
+
+def _valid_tdx_daily(data):
+    if not isinstance(data, dict) or len(data) < 21:
+        raise RuntimeError("TDX 日线数据不足")
+    out = {}
+    for raw_day, row in data.items():
+        day = str(raw_day)[:10]
+        try:
+            close, high, qty = row
+        except (TypeError, ValueError) as error:
+            raise RuntimeError("TDX 日线格式异常") from error
+        close, high = positive(close), positive(high)
+        qty = float(qty)
+        if not math.isfinite(qty) or qty < 0:
+            raise RuntimeError("TDX 日线成交量无效")
+        out[day] = (close, high, qty)
+    if len(out) < 21:
+        raise RuntimeError("TDX 日线数据不足")
+    return out
+
+
+def _tdx_daily(s, adj):
+    if s.startswith("us"):
+        raise RuntimeError("TDX 不支持美股代码")
+    module = _tdx_module()
+    return _valid_tdx_daily(module.daily(s, adjusted=adj == "qfq"))
+
+
+def _sina_daily_source(s, adj):
+    try:
+        return sina_daily(s, adjusted=adj == "qfq")
+    except Exception as error:
+        raise RuntimeError(f"新浪失败 {_describe('https://quotes.sina.cn', error)}") from error
+
+
+def _tencent_daily(s, adj):
     us = s.startswith("us")
     name = s if us else code(s)
     method = "usfqkline" if us else "fqkline"
@@ -207,15 +292,19 @@ def tencent(s, adj="qfq"):
             if r[2] and float(r[2]) > 0
         }
 
-    try:
-        return read_first(urls, parse)
-    except RuntimeError as primary:
-        if us:
-            raise
-        try:
-            return sina_daily(s, adjusted=adj == "qfq")
-        except Exception as fallback:
-            raise RuntimeError(f"{primary}; 新浪备用失败 {_describe('https://quotes.sina.cn', fallback)}") from fallback
+    return read_first(urls, parse)
+
+
+def tencent(s, adj="qfq"):
+    """Daily source entry point using the configured fallback/load-balancing chain."""
+    return _with_fallback(
+        {
+            "tencent": lambda: _tencent_daily(s, adj),
+            "sina": lambda: _sina_daily_source(s, adj),
+            "tdx": lambda: _tdx_daily(s, adj),
+        },
+        f"{s} {adj or 'raw'}",
+    )
 
 
 def yahoo(s):
@@ -347,7 +436,41 @@ def domestic():
     return parallel({(s, kind): (tencent, s, kind) for s in POOL for kind in ("", "qfq")})
 
 
-def minutes(symbol, day):
+def _valid_tdx_minutes(data):
+    if not isinstance(data, dict) or not data:
+        raise RuntimeError("TDX 分时行情为空")
+    out = {}
+    for raw_stamp, row in data.items():
+        stamp = str(raw_stamp)
+        if len(stamp) != 4 or not stamp.isdigit():
+            raise RuntimeError("TDX 分时时间格式异常")
+        try:
+            price, volume = row
+        except (TypeError, ValueError) as error:
+            raise RuntimeError("TDX 分时格式异常") from error
+        price = positive(price)
+        volume = float(volume)
+        if not math.isfinite(volume) or volume < 0 or volume != int(volume):
+            raise RuntimeError("TDX 分时成交量无效")
+        out[stamp] = (price, int(volume))
+    return out
+
+
+def _tdx_minutes(symbol, day):
+    if symbol.startswith("us"):
+        raise RuntimeError("TDX 不支持美股代码")
+    module = _tdx_module()
+    return _valid_tdx_minutes(module.minutes(symbol, day))
+
+
+def _sina_minutes_source(symbol, day):
+    try:
+        return sina_minutes(symbol, day)
+    except Exception as error:
+        raise RuntimeError(f"新浪失败 {_describe('https://quotes.sina.cn', error)}") from error
+
+
+def _tencent_minutes(symbol, day):
     name = code(symbol)
     urls = [
         f"{base}/appstock/app/minute/query?code={name}"
@@ -371,10 +494,16 @@ def minutes(symbol, day):
             previous = shares
         return bars
 
-    try:
-        return read_first(urls, parse)
-    except RuntimeError as primary:
-        try:
-            return sina_minutes(symbol, day)
-        except Exception as fallback:
-            raise RuntimeError(f"{primary}; 新浪备用失败 {_describe('https://quotes.sina.cn', fallback)}") from fallback
+    return read_first(urls, parse)
+
+
+def minutes(symbol, day):
+    """Intraday source entry point using the configured fallback/load-balancing chain."""
+    return _with_fallback(
+        {
+            "tencent": lambda: _tencent_minutes(symbol, day),
+            "sina": lambda: _sina_minutes_source(symbol, day),
+            "tdx": lambda: _tdx_minutes(symbol, day),
+        },
+        f"{symbol} {day} 分时",
+    )
