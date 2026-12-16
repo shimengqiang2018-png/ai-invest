@@ -46,6 +46,24 @@ class FailureAlertTests(unittest.TestCase):
                 self.assertEqual(row["state"], "failed")
                 self.assertNotIn("secret123", row["payload"])
 
+    def test_failure_alert_respects_no_notify_and_deduplicates_claims(self):
+        with TemporaryDirectory() as tmp:
+            store = Store(tmp); store.initialize()
+            with patch.dict("os.environ", {"ETF_DBP_FAILURE_ALERTS": "1"}), \
+                 patch.object(scheduler.feishu_notify, "send_text") as send:
+                scheduler._failure_alert(
+                    store, "2026-12-16", "preopen", "boom", "r", monotonic(), notify=False
+                )
+                send.assert_not_called()
+                scheduler._failure_alert(store, "2026-12-16", "preopen", "boom", "r1", monotonic())
+                scheduler._failure_alert(store, "2026-12-16", "preopen", "boom", "r2", monotonic())
+                self.assertEqual(send.call_count, 1)
+            with store.connect() as conn:
+                row = conn.execute(
+                    "SELECT state,attempts FROM paper_alerts WHERE day='2026-12-16' AND slot='failure'"
+                ).fetchone()
+                self.assertEqual((row["state"], row["attempts"]), ("accepted", 1))
+
     def test_failure_alert_ignores_out_of_window_guard_rejections(self):
         with TemporaryDirectory() as tmp:
             store = Store(tmp); store.initialize()

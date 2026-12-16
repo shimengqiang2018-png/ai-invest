@@ -11,6 +11,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, timedelta
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from urllib.error import HTTPError
@@ -19,6 +20,7 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from .factors import POOL
+from .macro import EUR_LAG_DAYS, MAX_STALE_DAYS
 
 TIMEOUT = 8
 MAX_ATTEMPTS = 3
@@ -60,8 +62,8 @@ def _source_error(error, limit=300):
     return f"{type(error).__name__}" + (f": {text}" if text else "")
 
 
-def _with_fallback(calls, label):
-    """Try each configured source in order; keep all failure details if none work."""
+def _with_fallback(calls, label, validate):
+    """A provider succeeds only if its data cover the requested window."""
     errors = []
     last = None
     for name in source_order():
@@ -69,7 +71,7 @@ def _with_fallback(calls, label):
         if call is None:
             continue
         try:
-            return call()
+            return validate(name.upper(), call())
         except Exception as error:  # each source is an independent fallback leg
             last = error
             errors.append(f"{name}: {_source_error(error)}")
@@ -171,7 +173,17 @@ def _sina_factors(symbol):
     rows = sorted(data.get("data") or [], key=lambda r: r.get("d", ""))
     if not rows:
         raise RuntimeError("新浪复权因子为空")
-    return [(r["d"], float(r.get("s") or 1.0), float(r.get("u") or 0.0)) for r in rows]
+    factors = []
+    for row in rows:
+        day = date.fromisoformat(row["d"]).isoformat()
+        if row.get("s") in (None, "") and row.get("u") in (None, ""):
+            raise RuntimeError("新浪复权因子缺失")
+        split = positive(row["s"]) if row.get("s") not in (None, "") else 1.0
+        dividend = float(row.get("u") or 0)
+        if not math.isfinite(dividend) or (factors and day <= factors[-1][0]):
+            raise RuntimeError("新浪复权因子非法")
+        factors.append((day, split, dividend))
+    return factors
 
 
 def sina_daily(s, adjusted=False):
@@ -188,18 +200,15 @@ def sina_daily(s, adjusted=False):
     out = {}
     for row in rows:
         day = row.get("day", "")[:10]
+        if day in out:
+            raise RuntimeError("新浪日线日期重复")
         close, high = positive(row["close"]), positive(row["high"])
         qty = positive(row["volume"])
         if factors is not None:
-            chosen = factors[0]
-            for item in factors:
-                if item[0] <= day:
-                    chosen = item
-                else:
-                    break
+            chosen = next((f for f in reversed(factors) if f[0] <= day), None)
+            if chosen is None:
+                raise RuntimeError(f"新浪缺少 {day} 的复权因子")
             _, split, dividend = chosen
-            if split <= 0:
-                raise RuntimeError("新浪复权因子非法")
             close, high = round(close / split - dividend, 4), round(high / split - dividend, 4)
             if close <= 0 or high <= 0:
                 raise RuntimeError("新浪前复权价格非法")
@@ -223,15 +232,10 @@ def sina_minutes(symbol, day):
         hm = stamp[11:16].replace(":", "")
         if hm in bars:
             raise RuntimeError("新浪分时重复分钟")
-        bars[hm] = (positive(row["close"]), int(float(row["volume"])))
+        bars[hm] = (positive(row["close"]), _minute_shares(row["volume"]))
     if not bars:
         raise RuntimeError("新浪分时缺少当日数据")
-    ordered = sorted(bars)
-    session = [f"{m // 60:02d}{m % 60:02d}" for m in (*range(571, 691), *range(781, 901))]
-    for stamp in session:
-        if ordered[0] < stamp < ordered[-1] and stamp not in bars:
-            prior = max(k for k in bars if k < stamp)
-            bars[stamp] = (bars[prior][0], 0)
+    # An absent bar is not evidence of zero trading volume.
     return bars
 
 
@@ -243,23 +247,21 @@ def _tdx_module():
         raise RuntimeError(f"TDX不可用 {type(error).__name__}: {error}") from error
 
 
-def _valid_tdx_daily(data):
+def _valid_daily(source, data, required_days):
     if not isinstance(data, dict) or len(data) < 21:
-        raise RuntimeError("TDX 日线数据不足")
+        raise RuntimeError(f"{source} 日线数据不足")
     out = {}
     for raw_day, row in data.items():
-        day = str(raw_day)[:10]
-        try:
-            close, high, qty = row
-        except (TypeError, ValueError) as error:
-            raise RuntimeError("TDX 日线格式异常") from error
+        day = date.fromisoformat(str(raw_day)[:10]).isoformat()
+        close, high, qty = row
         close, high = positive(close), positive(high)
         qty = float(qty)
-        if not math.isfinite(qty) or qty < 0:
-            raise RuntimeError("TDX 日线成交量无效")
+        if day in out or high < close or not math.isfinite(qty) or qty < 0:
+            raise RuntimeError(f"{source} {day} 日线数据异常")
         out[day] = (close, high, qty)
-    if len(out) < 21:
-        raise RuntimeError("TDX 日线数据不足")
+    for day in required_days:
+        if day not in out or not out[day][2]:
+            raise RuntimeError(f"{source} 缺少 {day} 的完整日线")
     return out
 
 
@@ -267,7 +269,7 @@ def _tdx_daily(s, adj):
     if s.startswith("us"):
         raise RuntimeError("TDX 不支持美股代码")
     module = _tdx_module()
-    return _valid_tdx_daily(module.daily(s, adjusted=adj == "qfq"))
+    return module.daily(s, adjusted=adj == "qfq")
 
 
 def _sina_daily_source(s, adj):
@@ -288,19 +290,23 @@ def _tencent_daily(s, adj):
 
     def parse(raw):
         node = json.loads(raw)["data"][name]
-        rows = node.get(adj + "day") or node["day"]
+        rows = node.get(adj + "day")
+        if not rows:
+            raise ValueError(f"腾讯缺少 {adj}day 行情")
         if len(rows) < 21:
             return None
-        return {
-            r[0]: (positive(r[2]), positive(r[3]), float(r[5]) * 100)
-            for r in rows
-            if r[2] and float(r[2]) > 0
-        }
+        bars = {}
+        for r in rows:
+            if r[0] in bars:
+                raise ValueError("腾讯日线日期重复")
+            if r[2] and float(r[2]) > 0:
+                bars[r[0]] = (positive(r[2]), positive(r[3]), float(r[5]) * 100)
+        return bars
 
     return read_first(urls, parse)
 
 
-def tencent(s, adj="qfq"):
+def tencent(s, adj="qfq", required_days=()):
     """Daily source entry point using the configured fallback/load-balancing chain."""
     return _with_fallback(
         {
@@ -309,6 +315,7 @@ def tencent(s, adj="qfq"):
             "tdx": lambda: _tdx_daily(s, adj),
         },
         f"{s} {adj or 'raw'}",
+        lambda source, rows: _valid_daily(source, rows, required_days),
     )
 
 
@@ -511,7 +518,7 @@ OVERSEAS_EQUITY_VOL = ("QQQ", "SPY", "VIX", "VIX3M", "VIX9D", "VXN")
 OVERSEAS_KEYS = frozenset((*OVERSEAS_EQUITY_VOL, "CNY=X", "DEXUSEU"))
 
 
-def validate_overseas(day, values):
+def validate_overseas(day, values, anchors=None):
     """Require the latest NYSE session for overseas assets; FX may skip closed days."""
     if set(values) != OVERSEAS_KEYS:
         raise ValueError("海外因子数据不完整")
@@ -522,19 +529,30 @@ def validate_overseas(day, values):
             raise ValueError(f"{name} 缺少收盘数据")
         if max(seq) != expected:
             raise ValueError(f"{name} 数据日期 {max(seq)} 与美股最近交易日 {expected} 不符")
-    fx = values.get("CNY=X")
-    if not isinstance(fx, dict) or not fx:
-        raise ValueError("CNY=X 缺少收盘数据")
-    latest = max(fx)
-    if latest >= day:
-        raise ValueError(f"CNY=X 包含未来数据 {latest}")
-    if (date.fromisoformat(day) - timedelta(days=1) - date.fromisoformat(latest)).days > 3:
-        raise ValueError(f"CNY=X 过期 {latest}")
-    eur = values.get("DEXUSEU")
-    if not isinstance(eur, dict) or not eur:
-        raise ValueError("DEXUSEU 缺少收盘数据")
-    if max(eur) >= day:
-        raise ValueError(f"DEXUSEU 包含未来数据 {max(eur)}")
+    for name, lag in (("CNY=X", 1), ("DEXUSEU", EUR_LAG_DAYS)):
+        seq = values[name]
+        if not isinstance(seq, dict) or not seq:
+            raise ValueError(f"{name} 缺少收盘数据")
+        if max(seq) >= day:
+            raise ValueError(f"{name} 包含未来数据 {max(seq)}")
+        stop = date.fromisoformat(day) - timedelta(days=lag)
+        latest = max((d for d in seq if d <= stop.isoformat()), default=None)
+        if not latest or (stop - date.fromisoformat(latest)).days > MAX_STALE_DAYS:
+            raise ValueError(f"{name} 过期 {latest}")
+    for name, seq in values.items():
+        for price in seq.values():
+            positive(price)
+        if anchors is None:
+            continue
+        anchor = anchors[name]
+        if anchor not in seq:
+            raise ValueError(f"海外历史无法衔接 {name} {anchor}")
+        if name in OVERSEAS_EQUITY_VOL:
+            stamp = expected
+            while stamp > anchor:
+                if stamp not in seq:
+                    raise ValueError(f"{name} 缺少美股交易日 {stamp}")
+                stamp = prior_us_session(stamp)
     return expected
 
 
@@ -545,7 +563,7 @@ def _overseas_cache_path(day):
     return Path(runtime) / "cache" / f"overseas-{day}.json"
 
 
-def _read_overseas_cache(day):
+def _read_overseas_cache(day, anchors=None):
     path = _overseas_cache_path(day)
     if path is None or not path.exists():
         return None
@@ -556,7 +574,7 @@ def _read_overseas_cache(day):
         values, sources = payload.get("values"), payload.get("sources")
         if not isinstance(values, dict) or not isinstance(sources, dict) or not values:
             return None
-        validate_overseas(day, values)
+        validate_overseas(day, values, anchors)
         return values, sources
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -575,8 +593,8 @@ def _write_overseas_cache(day, values, sources):
         pass
 
 
-def overseas(day):
-    cached = _read_overseas_cache(day)
+def overseas(day, *, anchors=None):
+    cached = _read_overseas_cache(day, anchors)
     if cached is not None:
         return cached
     expected = prior_us_session(day)
@@ -586,32 +604,49 @@ def overseas(day):
     results = parallel(jobs)
     values = {s: {d: v for d, v in x.items() if d < day} for s, (x, _) in results.items()}
     sources = {s: y for s, (_, y) in results.items()}
-    validate_overseas(day, values)
+    validate_overseas(day, values, anchors)
     _write_overseas_cache(day, values, sources)
     return values, sources
 
 
-def domestic():
-    return parallel({(s, kind): (tencent, s, kind) for s in POOL for kind in ("", "qfq")})
+def domestic(required_days=()):
+    required_days = tuple(required_days)
+    return parallel({(s, kind): (tencent, s, kind, required_days) for s in POOL for kind in ("", "qfq")})
 
 
-def _valid_tdx_minutes(data):
+SESSION_MINUTES = tuple(
+    f"{m // 60:02d}{m % 60:02d}" for m in (*range(571, 691), *range(781, 901))
+)
+
+
+def _minute_shares(volume, unit=1):
+    shares = Decimal(str(volume)) * unit
+    if not shares.is_finite() or shares < 0 or shares != shares.to_integral_value():
+        raise ValueError("分时成交量无效")
+    return int(shares)
+
+
+def require_minutes(data, stamp):
+    if stamp not in SESSION_MINUTES:
+        raise ValueError(f"无效分时截止时间 {stamp}")
+    for key in SESSION_MINUTES:
+        if key not in data:
+            raise ValueError(f"缺少 {key} 分时行情，截止 {stamp}")
+        if key == stamp:
+            break
+
+
+def _valid_minutes(source, data, cutoff):
     if not isinstance(data, dict) or not data:
-        raise RuntimeError("TDX 分时行情为空")
+        raise RuntimeError(f"{source} 分时行情为空")
     out = {}
     for raw_stamp, row in data.items():
         stamp = str(raw_stamp)
-        if len(stamp) != 4 or not stamp.isdigit():
-            raise RuntimeError("TDX 分时时间格式异常")
-        try:
-            price, volume = row
-        except (TypeError, ValueError) as error:
-            raise RuntimeError("TDX 分时格式异常") from error
-        price = positive(price)
-        volume = float(volume)
-        if not math.isfinite(volume) or volume < 0 or volume != int(volume):
-            raise RuntimeError("TDX 分时成交量无效")
-        out[stamp] = (price, int(volume))
+        if len(stamp) != 4 or not stamp.isdigit() or stamp in out:
+            raise RuntimeError(f"{source} 分时时间格式异常")
+        price, volume = row
+        out[stamp] = (positive(price), _minute_shares(volume))
+    require_minutes(out, cutoff or max(out))
     return out
 
 
@@ -619,7 +654,7 @@ def _tdx_minutes(symbol, day):
     if symbol.startswith("us"):
         raise RuntimeError("TDX 不支持美股代码")
     module = _tdx_module()
-    return _valid_tdx_minutes(module.minutes(symbol, day))
+    return module.minutes(symbol, day)
 
 
 def _sina_minutes_source(symbol, day):
@@ -642,21 +677,22 @@ def _tencent_minutes(symbol, day):
             raise ValueError("非当日分时行情")
         bars = {}
         previous = 0
+        last_stamp = ""
         for line in x["data"]:
             stamp, px, total, *_ = line.split()
             if stamp > "1500":
                 break
-            shares = int(float(total) * 100)
-            if shares < previous or stamp in bars:
+            shares = _minute_shares(total, unit=100)
+            if shares < previous or stamp <= last_stamp:
                 raise ValueError("分时成交量异常")
             bars[stamp] = (positive(px), shares - previous)
-            previous = shares
+            previous, last_stamp = shares, stamp
         return bars
 
     return read_first(urls, parse)
 
 
-def minutes(symbol, day):
+def minutes(symbol, day, cutoff=None):
     """Intraday source entry point using the configured fallback/load-balancing chain."""
     return _with_fallback(
         {
@@ -665,4 +701,5 @@ def minutes(symbol, day):
             "tdx": lambda: _tdx_minutes(symbol, day),
         },
         f"{symbol} {day} 分时",
+        lambda source, rows: _valid_minutes(source, rows, cutoff),
     )

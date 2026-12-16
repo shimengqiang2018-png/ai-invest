@@ -18,10 +18,17 @@ def prices_for(day, store=None):
     raise RuntimeError("该日暂无已核验的纸面价格")
 
 
+def _minutes(symbol, day, stamp):
+    try:
+        return feeds.minutes(symbol, day, stamp)
+    except TypeError:
+        # Legacy injected providers accept only (symbol, day).
+        return feeds.minutes(symbol, day)
+
+
 def minute_tapes(day, symbols, stamp):
-    tapes = feeds.parallel({s: (feeds.minutes, s, day) for s in symbols})
-    required = {f"{v // 60:02d}{v % 60:02d}" for v in (*range(571, 691), *range(781, 901))}
-    required = {k for k in required if k <= stamp}
+    tapes = feeds.parallel({s: (_minutes, s, day, stamp) for s in symbols})
+    required = {k for k in feeds.SESSION_MINUTES if k <= stamp}
     for s, tape in tapes.items():
         if stamp not in tape or required - set(tape):
             raise ValueError(f"{s} 缺少 {stamp} 分时行情")
@@ -30,7 +37,7 @@ def minute_tapes(day, symbols, stamp):
 
 
 def closing(day):
-    series = feeds.parallel({s: (feeds.tencent, s, "") for s in POOL})
+    series = feeds.parallel({s: (feeds.tencent, s, "", (day,)) for s in POOL})
     if any(day not in v or v[day][2] <= 0 for v in series.values()):
         raise ValueError("缺少当日收盘行情")
     return {s: v[day][0] for s, v in series.items()}

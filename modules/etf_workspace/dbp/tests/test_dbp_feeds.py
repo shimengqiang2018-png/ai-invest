@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
+from modules.etf_workspace.dbp import data
 from modules.etf_workspace.dbp.strategy import feeds
 
 TDX_MODULE = "modules.etf_workspace.dbp.strategy.tdx"
@@ -282,6 +283,106 @@ class ProviderTests(unittest.TestCase):
             self.assertIn("非当日分时行情", message)
 
 
+class DomesticWindowTests(unittest.TestCase):
+    day = "2026-12-16"
+    symbol = "510300"
+
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, {feeds.SOURCE_ORDER_ENV: "tencent,sina,tdx"}))
+
+    def test_stale_tencent_and_gapped_sina_switch_to_complete_tdx(self):
+        rows = [
+            {"day": self.day + " " + stamp, "close": 4.01, "volume": 100}
+            for stamp in ("09:31:00", "15:00:00")
+        ]
+        full = {"0931": (4.05, 800), "0932": (4.05, 0), "0933": (4.08, 1000)}
+        with (
+            patch.object(feeds, "_tencent_minutes", return_value={"0931": (4.05, 100)}),
+            patch.object(feeds, "fetch", return_value=json.dumps(rows)) as sina,
+            patch.object(feeds, "_tdx_minutes", return_value=full) as tdx,
+        ):
+            bars = data.minute_tapes(self.day, [self.symbol], "0932")[self.symbol]
+        sina.assert_called_once()
+        tdx.assert_called_once_with(self.symbol, self.day)
+        self.assertEqual(bars, {"0931": (4.05, 800), "0932": (4.05, 0)})
+
+    def test_no_source_can_supply_the_required_session(self):
+        incomplete = {key: (4.05, 100) for key in feeds.SESSION_MINUTES if key != "1301"}
+        rows = [
+            {"day": self.day + " " + stamp, "close": 4.01, "volume": 100}
+            for stamp in ("09:31:00", "15:00:00")
+        ]
+        with (
+            patch.object(feeds, "_tencent_minutes", return_value=incomplete),
+            patch.object(feeds, "fetch", return_value=json.dumps(rows)),
+            patch.object(feeds, "_tdx_minutes", return_value=incomplete),
+            self.assertRaisesRegex(RuntimeError, r"tencent: .*1301.*sina: .*0932.*tdx: .*1301"),
+        ):
+            data.minute_tapes(self.day, [self.symbol], "1500")
+
+    def test_malformed_price_or_volume_cannot_pass_as_an_observed_bar(self):
+        for row in ((float("nan"), 100), (1, -1), (1, 0.5)):
+            with (
+                self.subTest(row=row),
+                patch.object(feeds, "_tencent_minutes", return_value={"0931": row}),
+                patch.object(feeds, "_sina_minutes_source", return_value={"0931": row}),
+                patch.object(feeds, "_tdx_minutes", return_value={"0931": row}),
+                self.assertRaises(RuntimeError),
+            ):
+                data.minute_tapes(self.day, [self.symbol], "0931")
+
+    def test_preopen_requires_intermediate_days_for_both_daily_series(self):
+        required = ("2026-12-14", "2026-12-15", self.day)
+        valid = {**tdx_daily_rows(), **dict.fromkeys(required, (4.0, 4.1, 500))}
+        gap = valid.copy()
+        del gap[required[1]]
+        with (
+            patch.object(feeds, "POOL", (self.symbol,)),
+            patch.object(feeds, "_tencent_daily", return_value=gap),
+            patch.object(feeds, "_sina_daily_source", return_value=valid) as backup,
+        ):
+            rows = feeds.domestic(required_days=required)
+        self.assertEqual({c.args for c in backup.call_args_list}, {(self.symbol, ""), (self.symbol, "qfq")})
+        self.assertEqual(rows, {(self.symbol, ""): valid, (self.symbol, "qfq"): valid})
+
+    def test_close_retries_stale_and_untraded_daily_rows(self):
+        stale = tdx_daily_rows()
+        untraded = {**stale, self.day: (4.0, 4.0, 0)}
+        valid = {**stale, self.day: (4.01, 4.1, 500)}
+        with (
+            patch.object(data, "POOL", (self.symbol,)),
+            patch.object(feeds, "_tencent_daily", return_value=stale),
+            patch.object(feeds, "_sina_daily_source", return_value=untraded),
+            patch.object(feeds, "_tdx_daily", return_value=valid) as tdx,
+        ):
+            self.assertEqual(data.closing(self.day), {self.symbol: 4.01})
+            tdx.return_value = {**stale, self.day: (4.05, 4.0, 500)}
+            with self.assertRaisesRegex(RuntimeError, "全部来源失败"):
+                data.closing(self.day)
+
+    def test_raw_day_requires_separate_adjustment_evidence(self):
+        raw = [[d, c, c, h, c, v] for d, (c, h, v) in tdx_daily_rows().items()]
+        tencent = json.dumps({"data": {"sh510300": {"day": raw}}})
+
+        def provider(url):
+            if "fqkline" in url:
+                return tencent
+            if "qfq.js" in url:
+                return json.dumps({"data": [factor]})
+            return sina_daily_payload()
+
+        with (
+            patch.dict(os.environ, {feeds.SOURCE_ORDER_ENV: "tencent,sina"}),
+            patch.object(feeds, "fetch", side_effect=provider),
+        ):
+            self.assertAlmostEqual(feeds.tencent(self.symbol, "")["2026-11-01"][0], 4.01)
+            factor = {"d": "1900-01-01", "s": 1, "u": 0.2}
+            self.assertAlmostEqual(feeds.tencent(self.symbol, "qfq")["2026-11-01"][0], 3.81)
+            factor = {"d": "1900-01-01"}
+            with self.assertRaisesRegex(RuntimeError, "qfqday.*复权因子缺失"):
+                feeds.tencent(self.symbol, "qfq")
+
+
 class SourceFallbackTests(unittest.TestCase):
     def test_tencent_then_sina_fail_falls_back_to_tdx(self):
         calls = []
@@ -523,7 +624,7 @@ class OverseasHolidayTests(unittest.TestCase):
 
     def test_validate_overseas_cny_three_day_tolerance(self):
         day = "2026-12-16"
-        values = self.overseas_values(day, latest="2026-12-15", cny="2026-12-12")
+        values = self.overseas_values(day, latest="2026-12-15", cny="2026-12-12", eur="2026-12-04")
         feeds.validate_overseas(day, values)
         values["CNY=X"] = {"2026-12-11": 7.0}
         with self.assertRaises(ValueError):
@@ -544,7 +645,7 @@ class OverseasHolidayTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
 
         day = "2026-12-28"
-        values = self.overseas_values(day, latest="2026-12-24", cny="2026-12-24", eur="2026-12-11")
+        values = self.overseas_values(day, latest="2026-12-24", cny="2026-12-24", eur="2026-12-18")
         sources = {k: "cache-test" for k in values}
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"ETF_DBP_RUNTIME": tmp}):
             feeds._write_overseas_cache(day, values, sources)

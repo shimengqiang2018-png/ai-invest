@@ -1,6 +1,7 @@
 """Paper-only execution. An order expires before the next window can use its funds."""
 
 from decimal import Decimal as D
+from . import risk
 from .strategy import engine, orders
 from .strategy.factors import BONDS, NASDAQ
 from .strategy.live import SOURCE
@@ -146,26 +147,37 @@ def apply(positions, cash, fills):
     return cash, sales
 
 
-def trace(plan, tapes, fills, high):
+def trace(plan, tapes, fills, high, *, previous=None):
     positions = plan["opening"].copy()
     cash = D(plan["opening_cash"]) + D(plan["receivable"])
-    prices = plan["prices"].copy()
+    prices = {s: D(str(price)) for s, price in plan["prices"].items()}
     groups = {}
     for f in fills:
         groups.setdefault(f["trade_time"][:5].replace(":", ""), []).append(f)
-    peak = float(high)
-    worst = 0.0
+    peak = D(str(high))
+    worst = D(0)
+    # An earlier confirmed peak only applies from that window's end onward.
+    # Applying it to the start of the day would introduce a future high.
+    boundary = (
+        previous["path"][-1][0]
+        if previous and previous.get("path") and previous.get("peak") is not None
+        and previous.get("worst") is not None
+        else None
+    )
     values = []
     for stamp in sorted({m for tape in tapes.values() for m in tape} | set(groups)):
         cash, _ = apply(positions, cash, groups.get(stamp, []))
         for f in groups.get(stamp, []):
             if stamp == "0925":
-                prices[f["symbol"]] = float(f["price"])
+                prices[f["symbol"]] = D(f["price"])
         for s in positions:
             if stamp in tapes[s] and tapes[s][stamp][1] > 0:
-                prices[s] = tapes[s][stamp][0]
-        nav = float(cash) + sum(prices[s] * n for s, n in positions.items())
+                prices[s] = D(str(tapes[s][stamp][0]))
+        nav = cash + sum(prices[s] * n for s, n in positions.items())
+        if stamp == boundary:
+            peak = max(peak, D(previous["peak"]))
+            worst = max(worst, D(previous["worst"]))
         peak = max(peak, nav)
-        worst = max(worst, 1 - nav / peak)
-        values.append((stamp, nav))
+        worst = max(worst, risk.drawdown(peak, nav))
+        values.append((stamp, float(nav)))
     return values, peak, worst

@@ -7,14 +7,16 @@ import argparse
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import secrets
+import sqlite3
 import sys
 import time
-from http.cookies import SimpleCookie
+from contextlib import closing
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from http.cookies import CookieError
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
@@ -61,6 +63,8 @@ def password_hash(password, salt=None):
 
 
 def verify_password(password, encoded):
+    if not isinstance(password, str) or len(password) > 256:
+        return False
     try:
         alg, count, salt, expected = encoded.split("$")
         if alg != "pbkdf2_sha256" or int(count) != 200000:
@@ -83,17 +87,27 @@ def make_session(secret, now=None, username="admin"):
 
 
 def read_session(token, secret, now=None):
+    if not isinstance(token, str) or len(token) > 2048:
+        return None
     try:
         body, sig = token.split(".")
         expected = hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig, expected):
             return None
         payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        if payload["exp"] <= (now or time.time()):
+        if payload["exp"] <= (now or time.time()) or not isinstance(payload["csrf"], str):
             return None
         return payload
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def session_hash(session):
+    return hashlib.sha256(session["csrf"].encode()).hexdigest()
+
+
+def csrf_matches(session, token):
+    return bool(session and token and token.isascii() and hmac.compare_digest(token, session["csrf"]))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -115,23 +129,102 @@ class Handler(BaseHTTPRequestHandler):
     def store(self):
         return self.server.store
 
-    def session(self):
-        raw = self.headers.get("Cookie", "")
+    def _cookies(self):
         jar = SimpleCookie()
         try:
-            jar.load(raw)
+            jar.load(self.headers.get("Cookie", ""))
         except CookieError:
-            return None
-        morsel = jar.get("intraday_session") or jar.get(SESSION_COOKIE)
-        return read_session(morsel.value, self.server.secret) if morsel else None
+            return {}
+        return {name: item.value for name, item in jar.items()}
 
-    def send_json(self, code, payload, cookie=None):
+    def _workspace(self, token, *, logout=False):
+        """Only the workspace service owns the shared revocation store."""
+        headers = {"Host": self.headers.get("Host", ""), "Cookie": "intraday_session=" + token}
+        if logout:
+            headers["Content-Type"] = "application/json"
+            for name in ("X-CSRF-Token", "Origin", "Sec-Fetch-Site"):
+                if name in self.headers:
+                    headers[name] = self.headers[name]
+        try:
+            # Fixed loopback target. Never follow redirects or use a proxy for credentials.
+            target = http.client.HTTPConnection("127.0.0.1", self.server.workspace_port, timeout=3)
+            with closing(target) as conn:
+                if logout:
+                    conn.request("POST", "/api/logout", body=b"{}", headers=headers)
+                else:
+                    conn.request("GET", "/api/session", headers=headers)
+                response = conn.getresponse()
+                if response.status != 200:
+                    return response.status, {}
+                result = json.loads(response.read(8192))
+                if isinstance(result, dict):
+                    return response.status, result
+        except (OSError, ValueError, http.client.HTTPException):
+            pass
+        return 503, {}
+
+    def _local_session(self, cookies):
+        session = read_session(cookies.get(SESSION_COOKIE), self.server.local_secret)
+        if not session or session.get("username") != self.server.username:
+            return None
+        with self.store.connect() as conn:
+            revoked = conn.execute(
+                "SELECT 1 FROM revoked_sessions WHERE csrf_hash=?", (session_hash(session),)
+            ).fetchone()
+            if revoked:
+                return None
+        return session
+
+    def session(self):
+        cookies = self._cookies()
+        token = cookies.get("intraday_session")
+        if self.server.workspace_port and read_session(token, self.server.secret):
+            status, shared = self._workspace(token)
+            if status == 200 and shared.get("username") == self.server.username and shared.get("csrf"):
+                return shared
+        return self._local_session(cookies)
+
+    def logout(self):
+        cookies = self._cookies()
+        csrf = self.headers.get("X-CSRF-Token", "")
+        token = cookies.get("intraday_session")
+        shared = self.server.workspace_port and read_session(token, self.server.secret)
+        local = self._local_session(cookies)
+        expired = [f"{SESSION_COOKIE}=; Path=/dbp; HttpOnly; SameSite=Strict; Max-Age=0"]
+        if csrf_matches(shared, csrf) and shared.get("username") == self.server.username:
+            status, result = self._workspace(token, logout=True)
+            if status == 403:
+                return self.send_json(403, {"error": "csrf"})
+            if status != 200 or result.get("ok") is not True:
+                return self.send_json(503, {"error": "工作台退出失败，请重试"})
+            expired.append("intraday_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
+        elif not csrf_matches(local, csrf):
+            return self.send_json(403, {"error": "csrf"})
+        elif shared:
+            # A different tab may have logged into the workspace since this DBP
+            # page loaded. A local CSRF token cannot log out a live SSO session.
+            status, _ = self._workspace(token)
+            if status != 401:
+                return self.send_json(409 if status == 200 else 503, {"error": "请刷新登录状态后重试"})
+        if local:
+            try:
+                with self.store.tx() as conn:
+                    conn.execute("DELETE FROM revoked_sessions WHERE expires_at<=?", (int(time.time()),))
+                    conn.execute(
+                        "INSERT OR IGNORE INTO revoked_sessions(csrf_hash,expires_at) VALUES(?,?)",
+                        (session_hash(local), local["exp"]),
+                    )
+            except sqlite3.Error:
+                return self.send_json(503, {"error": "DBP 退出状态保存失败，请重试"})
+        return self.send_json(200, {"ok": True}, cookies=expired)
+
+    def send_json(self, code, payload, cookies=()):
         body = json.dumps(payload, ensure_ascii=False, default=str).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        if cookie:
+        for cookie in cookies:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
@@ -155,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
         if not s:
             return None
         token = self.headers.get("X-CSRF-Token", "")
-        if not token or not hmac.compare_digest(token, s.get("csrf", "")):
+        if not csrf_matches(s, token):
             self.send_json(403, {"error": "csrf"})
             return None
         return s
@@ -270,16 +363,15 @@ class Handler(BaseHTTPRequestHandler):
             )
             if not ok:
                 return self.send_json(401, {"error": "invalid_credentials"})
-            token, payload = make_session(self.server.secret, username=user)
+            token, payload = make_session(self.server.local_secret, username=user)
             cookie = f"{SESSION_COOKIE}={token}; Path=/dbp; HttpOnly; SameSite=Strict; Max-Age=43200" + (
                 "; Secure" if self.server.secure_cookie else ""
             )
             return self.send_json(
-                200, {"ok": True, "csrf": payload["csrf"], "username": user}, cookie=cookie
+                200, {"ok": True, "csrf": payload["csrf"], "username": user}, cookies=[cookie]
             )
         if path == "/api/dbp/logout":
-            cookie = f"{SESSION_COOKIE}=; Path=/dbp; HttpOnly; SameSite=Strict; Max-Age=0"
-            return self.send_json(200, {"ok": True}, cookie=cookie)
+            return self.logout()
         if not self.require_csrf():
             return
         try:
@@ -424,10 +516,19 @@ class Handler(BaseHTTPRequestHandler):
 class AppServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, addr, store, secret, password_hash, username="admin", secure_cookie=False):
+    def __init__(
+        self, addr, store, secret, password_hash, username="admin", secure_cookie=False,
+        workspace_port=None,
+    ):
         super().__init__(addr, Handler)
         self.store = store
         self.secret = secret
+        # Bind standalone sessions to this password and keep their signature scope
+        # separate from the shared workspace cookie, even when secrets are shared.
+        self.local_secret = hmac.new(
+            secret.encode(), ("dbp:" + password_hash).encode(), hashlib.sha256
+        ).hexdigest()
+        self.workspace_port = workspace_port
         self.password_hash = password_hash
         self.username = username
         self.secure_cookie = secure_cookie
@@ -439,8 +540,9 @@ def make_server(
     runtime=None,
     secret="",
     password_hash="",
-    username="admin",
+    username=None,
     secure_cookie=False,
+    workspace_port=None,
 ):
     store = Store(runtime)
     store.initialize()
@@ -455,7 +557,9 @@ def make_server(
             os.getenv("INTRADAY_WEB_PASSWORD_HASH") or os.getenv("ETF_DBP_PASSWORD_HASH") or ""
         )
     username = username or os.getenv("INTRADAY_WEB_USERNAME", "admin")
-    return AppServer((host, int(port)), store, secret, password_hash, username, secure_cookie)
+    if workspace_port is None and os.getenv("INTRADAY_WEB_SESSION_SECRET"):
+        workspace_port = 8766
+    return AppServer((host, int(port)), store, secret, password_hash, username, secure_cookie, workspace_port)
 
 
 def main(argv=None):

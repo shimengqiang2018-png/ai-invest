@@ -61,6 +61,15 @@ def _available(conn, day, phase):
             raise ValueError("上一窗口未正常完成")
 
 
+def _auction_complete(conn, day):
+    start = _record(conn, day, "preopen")
+    existing = _record(conn, day, "auction")
+    if not start or not existing:
+        return False
+    symbols = set(start["plan"]["opening"]) | {o["symbol"] for o in start.get("orders", [])}
+    return symbols <= set(existing.get("prints", {}))
+
+
 def _lock_error(exc):
     return isinstance(exc, sqlite3.Error) and any(
         marker in str(exc).lower() for marker in ("locked", "busy")
@@ -72,21 +81,32 @@ def _lock_error(exc):
 FAILURE_ALERT_SWITCH = "ETF_DBP_FAILURE_ALERTS"
 
 
-def _failure_alert(store, day, phase, message, run_id, started):
+def _failure_alert(store, day, phase, message, run_id, started, notify=True):
     """Send one redacted Feishu failure alert per trading day; never break the job."""
-    if os.getenv(FAILURE_ALERT_SWITCH, "0") != "1":
+    if not notify or os.getenv(FAILURE_ALERT_SWITCH, "0") != "1":
         return
     if "不在纸面观察窗口" in message or "仅允许当前沪深交易日" in message:
         return
     slot = "failure"
     try:
-        with store.connect() as conn:
+        now = now_iso()
+        with store.tx() as conn:
             row = conn.execute(
                 "SELECT state,attempts FROM paper_alerts WHERE day=? AND slot=?", (day, slot)
             ).fetchone()
-        if row and (row["state"] == "accepted" or row["attempts"] >= 3):
-            return
-        attempt = int(row["attempts"]) + 1 if row else 1
+            if row and (row["state"] == "accepted" or row["attempts"] >= 3):
+                return
+            attempt = int(row["attempts"]) + 1 if row else 1
+            payload = json.dumps({"reason": message, "run_id": run_id, "phase": phase}, ensure_ascii=False)
+            claimed = conn.execute(
+                """INSERT INTO paper_alerts(day,slot,state,attempts,updated_at,payload) VALUES(?,?,'sending',?,?,?)
+                   ON CONFLICT(day,slot) DO UPDATE SET state='sending', attempts=excluded.attempts,
+                     updated_at=excluded.updated_at, payload=excluded.payload
+                   WHERE paper_alerts.state='failed' AND paper_alerts.attempts=excluded.attempts-1""",
+                (day, slot, attempt, now, payload),
+            ).rowcount
+            if not claimed:
+                return
         text = (
             f"[DBP] 纸面任务失败\n日期: {day}\n阶段: {phase}\n原因: {message}\n"
             f"run_id: {run_id}\n处理: 查看 /data/log/ai-invest/dbp-{day}.log 与 journalctl -u ai-invest-dbp-plan -n 50"
@@ -96,12 +116,10 @@ def _failure_alert(store, day, phase, message, run_id, started):
             feishu_notify.send_text(text)
         except Exception as exc:
             state, error = "failed", exception_text(exc)
-        now = now_iso()
         with store.tx() as conn:
             conn.execute(
-                "INSERT INTO paper_alerts(day,slot,state,attempts,updated_at,payload) VALUES(?,?,?,?,?,?) "
-                "ON CONFLICT(day,slot) DO UPDATE SET state=excluded.state, attempts=excluded.attempts, updated_at=excluded.updated_at, payload=excluded.payload",
-                (day, slot, state, attempt, now, json.dumps({"reason": message, "run_id": run_id, "phase": phase}, ensure_ascii=False)),
+                "UPDATE paper_alerts SET state=?,updated_at=? WHERE day=? AND slot=?",
+                (state, now_iso(), day, slot),
             )
         audit.record(
             store, day, "paper_failure_alert", phase=phase, slot=slot, attempt=attempt,
@@ -181,6 +199,7 @@ def _advance(store, day, phase, now, context=None):
         previous = _record(
             conn, day, "preopen" if phase == "auction" else PHASES[PHASES.index(phase) - 1]
         )
+        existing_auction = _record(conn, day, "auction") or {}
         old = [
             dict(row)
             for row in conn.execute(
@@ -201,9 +220,14 @@ def _advance(store, day, phase, now, context=None):
     meta = _plan_meta(plan)
     if phase == "auction":
         symbols = sorted(set(plan["opening"]) | {o["symbol"] for o in previous["orders"]})
-        prints = data.opening_prints(day, symbols)
+        prior_prints = existing_auction.get("prints", {})
+        missing = [s for s in symbols if s not in prior_prints]
+        prints = dict(prior_prints)
+        if missing:
+            prints.update(data.opening_prints(day, missing))
         return dict(
-            prints=prints, orders=[], fills=[], asof=now.isoformat(), prices={}, plan=meta
+            prints=prints, orders=[], fills=[], asof=now.isoformat(), prices={}, plan=meta,
+            attempts=int(existing_auction.get("attempts", 0)) + 1,
         )
     symbols = set(plan["opening"]) | set(plan["wanted"])
     cutoff = {"open": "0932", "followup": "1032", "close": "1500"}[phase]
@@ -234,12 +258,14 @@ def _advance(store, day, phase, now, context=None):
     result.update(fills=receipts, prices=prices)
     for symbol, observation in opening.get("prints", {}).items():
         tapes[symbol]["0925"] = observation
-    path, peak, dd = paper.trace(plan, tapes, old + receipts, high)
+    trace_previous = previous if phase != "open" else None
+    path, peak, dd = paper.trace(plan, tapes, old + receipts, high, previous=trace_previous)
     if phase != "close":
         value = cash + D(plan["receivable"]) + sum(n * D(str(prices[s])) for s, n in positions.items())
         ok, reasons = risk.check_plan(
-            plan["weights"], store.get_risk(), True, max(dd, float(1 - value / high))
+            plan["weights"], store.get_risk(), True, max(dd, risk.drawdown(peak, value))
         )
+        result.update(path=path, peak=str(peak), worst=str(dd))
         if not ok:
             result["blocked"] = reasons
         return result
@@ -247,26 +273,34 @@ def _advance(store, day, phase, now, context=None):
     if any(abs(prices[s] - rows["1500"][0]) > 0.00101 for s, rows in tapes.items()):
         raise ValueError("收盘和分钟价格不一致")
     nav = cash + D(plan["receivable"]) + sum(n * D(str(prices[s])) for s, n in positions.items())
-    peak = max(float(high), peak, float(nav))
-    dd = max(dd, 1 - float(nav) / peak)
+    peak = max(high, peak, nav)
+    dd = max(dd, risk.drawdown(peak, nav))
+    final_dd = risk.drawdown(peak, nav)
+    if dd >= risk.DRAWDOWN_LIMIT:
+        result["blocked"] = list(dict.fromkeys([*(result.get("blocked") or []), risk.BREAKER]))
     result.update(
         prices=prices,
         nav=str(nav),
         cash=str(cash),
         positions=positions,
         peak=str(peak),
-        worst=dd,
+        worst=str(dd),
         path=path,
-        drawdown=1 - float(nav) / peak,
+        drawdown=str(final_dd),
+        paused=int(dd >= risk.DRAWDOWN_LIMIT),
     )
     return result
 
 
 def _commit(store, day, phase, result):
     with store.tx() as conn:
-        _guard(day, phase)
+        try:
+            _guard(day, phase)
+        except ValueError as exc:
+            raise RuntimeError("纸面窗口已超时，未提交结算") from exc
         _available(conn, day, phase)
-        if _record(conn, day, phase):
+        existing = _record(conn, day, phase)
+        if existing and (phase != "auction" or _auction_complete(conn, day)):
             return {"status": "duplicate", "orders": []}
         if phase == "preopen":
             plan = result["plan"]
@@ -325,13 +359,13 @@ def _commit(store, day, phase, result):
                 ),
             )
             conn.execute("UPDATE daily_plans SET status='closed' WHERE plan_date=?", (day,))
-            result["paused"] = int(result["worst"] >= 0.08)
+            result["paused"] = int(D(str(result["worst"])) >= risk.DRAWDOWN_LIMIT)
             conn.execute(
                 "UPDATE risk_state SET peak_nav=?,last_drawdown=?,paused=?,updated_at=? WHERE id=1",
                 (result["peak"], str(result["drawdown"]), result["paused"], now_iso()),
             )
         conn.execute(
-            "INSERT INTO data_snapshots(snapshot_key,fetched_at,source,payload_json) VALUES(?,?,?,?)",
+            "INSERT OR REPLACE INTO data_snapshots(snapshot_key,fetched_at,source,payload_json) VALUES(?,?,?,?)",
             (
                 f"paper:{day}:{phase}",
                 result["asof"],
@@ -339,10 +373,16 @@ def _commit(store, day, phase, result):
                 json.dumps({"prices": result["prices"]}),
             ),
         )
-        conn.execute(
-            "INSERT INTO paper_windows VALUES(?,?,?,?)",
-            (day, phase, json.dumps(result, allow_nan=False), now_iso()),
-        )
+        if phase == "auction" and existing:
+            conn.execute(
+                "UPDATE paper_windows SET payload=?, created_at=? WHERE day=? AND phase=?",
+                (json.dumps(result, allow_nan=False), now_iso(), day, phase),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO paper_windows VALUES(?,?,?,?)",
+                (day, phase, json.dumps(result, allow_nan=False), now_iso()),
+            )
     return dict(
         status="ok",
         mode="paper",
@@ -353,7 +393,7 @@ def _commit(store, day, phase, result):
     )
 
 
-def _run(store, day, phase):
+def _run(store, day, phase, do_notify=True):
     started = monotonic()
     run_id = uuid4().hex[:12]
     context = {}
@@ -366,7 +406,8 @@ def _run(store, day, phase):
         )
         now = _guard(day, phase)
         with store.connect() as conn:
-            if _record(conn, day, phase):
+            existing = _record(conn, day, phase)
+            if existing and (phase != "auction" or _auction_complete(conn, day)):
                 details = dict(
                     phase=phase,
                     run_id=run_id,
@@ -407,7 +448,7 @@ def _run(store, day, phase):
             elapsed_ms=details["elapsed_ms"],
             reason=message,
         )
-        _failure_alert(store, day, phase, message, run_id, started)
+        _failure_alert(store, day, phase, message, run_id, started, notify=do_notify)
         return {"status": "fail_closed", "error": message, "orders": []}
     if out["status"] == "ok":
         try:
@@ -432,26 +473,26 @@ def _run(store, day, phase):
     return out
 
 
-def preopen(store, day, do_notify=False):
-    return _run(store, day, "preopen")
+def preopen(store, day, do_notify=True):
+    return _run(store, day, "preopen", do_notify=do_notify)
 
 
-def open_orders(store, day, do_notify=False):
-    return _run(store, day, "open")
+def open_orders(store, day, do_notify=True):
+    return _run(store, day, "open", do_notify=do_notify)
 
 
-def followup(store, day, do_notify=False):
-    return _run(store, day, "followup")
+def followup(store, day, do_notify=True):
+    return _run(store, day, "followup", do_notify=do_notify)
 
 
-def close(store, day, do_notify=False):
-    return _run(store, day, "close")
+def close(store, day, do_notify=True):
+    return _run(store, day, "close", do_notify=do_notify)
 
 
 JOBS = {"preopen": preopen, "open": open_orders, "followup": followup, "close": close}
 
 
-def run(job, day=None, runtime=None, do_notify=False):
+def run(job, day=None, runtime=None, do_notify=True):
     now = now_cn()
     if day is None and not trading_day(now.date()):
         today = now.date().isoformat()
@@ -471,8 +512,8 @@ def run(job, day=None, runtime=None, do_notify=False):
         return {"status": "holiday"}
     day = day or now.date().isoformat()
     if job == "preopen" and "0925" <= now.strftime("%H%M") < "0930":
-        return _run(Store(runtime), day, "auction")
-    return JOBS[job](Store(runtime), day, False)
+        return _run(Store(runtime), day, "auction", do_notify=do_notify)
+    return JOBS[job](Store(runtime), day, do_notify)
 
 
 def main(argv=None):
@@ -485,7 +526,7 @@ def main(argv=None):
     audit.setup("scheduler")
     audit.log("task_start", job=args.job, date=args.date)
     try:
-        result = run(args.job, args.date, args.runtime)
+        result = run(args.job, args.date, args.runtime, do_notify=not args.no_notify)
     except Exception as exc:
         reason = exception_text(exc, 300)
         audit.log("task_failure", job=args.job, date=args.date, reason=reason)

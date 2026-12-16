@@ -4,6 +4,7 @@ import fcntl
 import gzip
 import json
 import os
+from copy import deepcopy
 from datetime import date, timedelta
 from pathlib import Path
 from statistics import median
@@ -38,7 +39,7 @@ def _load_runtime(runtime):
     try:
         with gzip.open(path, "rt") as fp:
             doc = json.load(fp)
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, EOFError, ValueError, KeyError) as exc:
         raise ValueError(f"DBP 滚动状态损坏 {path}: {type(exc).__name__}") from exc
     return _validate(doc, "runtime")
 
@@ -73,13 +74,12 @@ def _save_state(doc, runtime):
     lock_path = runtime / "signal_state.lock"
     with open(lock_path, "a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if path.exists():
-            try:
-                existing = _load_runtime(runtime)
-                if existing and existing["state"]["day"] >= doc["state"]["day"]:
-                    return
-            except ValueError:
-                pass
+        existing = _load_runtime(runtime)
+        if existing:
+            old = existing["state"]
+            anchor = doc["state"]["day"]
+            if old["day"] > anchor or (old["day"] == anchor and old["reviewed"] == anchor):
+                return
         _prune_series(doc["series"])
         payload = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
         tmp = path.with_suffix(".tmp")
@@ -110,15 +110,19 @@ def merge(base, updates):
     base["VIX_OPTIONS"].update({d: v for d, v in updates["VIX"].items() if d > max(base["VIX_OPTIONS"])})
 
 
+def _anchors(doc):
+    return {s: max(doc["series"][s]) for s in feeds.OVERSEAS_KEYS}
+
+
 def extend(doc, day, domestic, updates, source):
+    """Advance the checkpoint through the prior close, returning today's separate decision."""
     state = doc["state"]
     start = state["day"]
+    if day <= start or state["reviewed"] != start:
+        raise ValueError("行情和决策锚点不一致")
     if set(updates) != set(doc["series"]) - {"VIX_OPTIONS"}:
         raise ValueError("海外因子输入不完整")
-    feeds.validate_overseas(day, updates)
-    for values in updates.values():
-        for price in values.values():
-            feeds.positive(price)
+    feeds.validate_overseas(day, updates, _anchors(doc))
     merge(doc["series"], updates)
     macro = Overseas(doc["series"])
     previous = start
@@ -150,6 +154,10 @@ def extend(doc, day, domestic, updates, source):
                     close,
                 ]
             engine.append(state, previous, bars)
+        if d == day:
+            # Both before() and step() consume observations. Keep the committed
+            # close untouched so a retry never advances either cursor twice.
+            state = deepcopy(state)
         context = macro.before(state, d, strict=d == day)
         plan = engine.step(state, d, context)
         previous = d
@@ -187,8 +195,26 @@ def market(day, runtime=None):
     doc = seed(runtime)
     if day <= doc["state"]["day"]:
         raise ValueError("历史冻结样本禁止生成纸面交易")
-    domestic = feeds.domestic()
-    updates, source = feeds.overseas(day)
+    state = doc["state"]
+    if state["reviewed"] != state["day"]:
+        # Legacy v2 stored T's mutated indicators next to the T-1 close.
+        # Replay from the verified seed once. Never rewind just the date field.
+        reviewed = date.fromisoformat(state["reviewed"])
+        if (state["reviewed"] > day or not trading_day(reviewed)
+                or previous_session(reviewed).isoformat() != state["day"]):
+            raise ValueError("滚动状态决策日期不连续")
+        doc = seed()
+    anchor = doc["state"]["day"]
+    required = (anchor, *sessions(anchor, day))[:-1]
+    try:
+        domestic = feeds.domestic(required_days=required)
+    except TypeError:
+        # Backward compatibility for injected legacy single-call providers/tests.
+        domestic = feeds.domestic()
+    try:
+        updates, source = feeds.overseas(day, anchors=_anchors(doc))
+    except TypeError:
+        updates, source = feeds.overseas(day)
     view = extend(doc, day, domestic, updates, source)
     _save_state(doc, runtime)
     return view

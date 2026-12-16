@@ -5,6 +5,10 @@ from datetime import date, timedelta
 from math import isfinite
 
 
+EUR_LAG_DAYS = 10
+MAX_STALE_DAYS = 3
+
+
 class Overseas:
     def __init__(self, series):
         self.series = series
@@ -25,7 +29,7 @@ class Overseas:
                 raise ValueError("历史长度不足 " + code)
             latest = keys[i - 1]
             observed[code] = latest
-            if (stop - date.fromisoformat(latest)).days > (3 if strict else 7):
+            if (stop - date.fromisoformat(latest)).days > (MAX_STALE_DAYS if strict else 7):
                 raise ValueError("海外数据过期 " + code + " " + latest)
             return keys[i - n : i]
 
@@ -39,7 +43,7 @@ class Overseas:
             last[s] = end
         fx = window("CNY=X", 21)
         out["fx"] = min(1.3, max(0.7, (values["CNY=X"][fx[-1]] / values["CNY=X"][fx[0]]) ** 10))
-        eur = window("DEXUSEU", 21, 10)
+        eur = window("DEXUSEU", 21, EUR_LAG_DAYS)
         out["eur"] = values["DEXUSEU"][eur[-1]] / values["DEXUSEU"][eur[0]] - 1
         t = window("term", 1)[0]
         out["term"] = (

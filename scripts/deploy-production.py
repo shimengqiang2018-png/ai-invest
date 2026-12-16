@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Pull a reviewed commit on the server and atomically deploy it.
 
-Run as root on the production server. Existing environment files, runtime data,
-strategy documents and timer schedules are preserved. No signal job is invoked.
+Run as root on the production server. Preserve environment files, runtime data
+and strategy documents. Only installed DBP timers follow release schedules.
+No signal job is invoked.
 """
 import argparse
 from datetime import datetime
@@ -112,20 +113,90 @@ def rotate_database_backups(code_root):
                           '-c', code, str(code_root), str(RUNTIME), capture_output=True).stdout)
 
 
-def health():
-    urls = ['http://127.0.0.1:8766/healthz']
-    if Path('/etc/systemd/system/ai-invest-dbp-web.service').exists():
-        urls.append('http://127.0.0.1:8767/healthz')
-    for url in urls:
+def health(release, dbp_active):
+    checks = {'http://127.0.0.1:8766/healthz': {}}
+    if dbp_active:
+        reference = release / 'modules/etf_workspace/dbp/config/reference_v1.json'
+        version = json.loads(reference.read_text())['strategy_version']
+        if not version.startswith('dbp-paper-'):
+            raise RuntimeError('Expected a DBP paper release')
+        checks['http://127.0.0.1:8767/healthz'] = {
+            'service': 'etf-dbp', 'mode': 'paper', 'version': version,
+        }
+    for url, expected in checks.items():
         for attempt in range(15):
             try:
                 with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=3) as response:
-                    assert json.load(response).get('ok') is True
+                    body = json.load(response)
+                if (not isinstance(body, dict) or body.get('ok') is not True
+                        or any(body.get(k) != v for k, v in expected.items())):
+                    raise ValueError('Unexpected service identity or health at ' + url)
                 break
-            except (OSError, ValueError, AssertionError):
+            except (OSError, ValueError):
                 if attempt == 14:
                     raise
                 time.sleep(1)
+
+
+DBP_TIMING = re.compile(r'(?m)^[ \t]*(?:OnCalendar|AccuracySec|Persistent)[ \t]*=.*$')
+DBP_EXTRA_TIMING = re.compile(
+    r'(?m)^[ \t]*(?:On(?:ActiveSec|BootSec|StartupSec|UnitActiveSec|UnitInactiveSec|ClockChange|TimezoneChange)'
+    r'|Randomized\w+)[ \t]*=')
+
+
+def dbp_unit_text(unit, original, template):
+    """Migrate only DBP code paths and timer settings, preserving local hardening."""
+    if unit.is_symlink() or unit.parent.is_symlink():
+        raise RuntimeError('Refusing to edit a linked DBP unit: ' + str(unit))
+    if template.suffix == '.service':
+        return original.replace('/opt/ai-invest-dbp/current', '/opt/ai-invest-intraday/current').replace(
+            'modules.etf_dbp.', 'modules.etf_workspace.dbp.')
+    schedule = DBP_TIMING.findall(template.read_text())
+    if 'Persistent=false' not in schedule or not any(s.startswith('OnCalendar=') for s in schedule):
+        raise RuntimeError('Invalid DBP timer in release: ' + template.name)
+    current = DBP_TIMING.findall(original)
+    # Refuse to silently remove locally added times or rewrite unrelated sections.
+    if any(s.strip().startswith('OnCalendar') and s.strip() not in schedule for s in current):
+        raise RuntimeError('Custom DBP calendar needs review: ' + str(unit))
+    if original.splitlines().count('[Timer]') != 1:
+        raise RuntimeError('Invalid DBP timer section: ' + str(unit))
+    if current == schedule:
+        return original
+    cleaned = re.sub(DBP_TIMING.pattern + r'\n?', '', original)
+    return re.sub(r'(?m)^\[Timer\]$', '[Timer]\n' + '\n'.join(schedule), cleaned)
+
+
+def dbp_templates_for(release, units_root, enabled_before):
+    source = release / 'config/systemd'
+    known = {n for n in (*TIMERS, *SERVICES) if n.startswith('ai-invest-dbp-')}
+    known |= {n.replace('.timer', '.service') for n in known}
+    installed = {n for n in known if (units_root / n).is_file() or enabled_before.get(n)}
+    # A timer's oneshot is normally inactive and must still follow this release.
+    targets = {n.removesuffix('.timer') + '.service' for n in installed if n.endswith('.timer')}
+    templates = {name: source / name for name in sorted(installed | targets)}
+    for path in templates.values():
+        if not path.is_file():
+            raise RuntimeError('Missing DBP unit in release: ' + path.name)
+    return templates
+
+
+def check_dbp_units(templates):
+    """Check installed fragments including systemd drop-ins before starting jobs."""
+    for name, template in templates.items():
+        merged = run('systemctl', 'cat', name, capture_output=True).stdout
+        if template.suffix == '.timer':
+            if (DBP_TIMING.findall(merged) != DBP_TIMING.findall(template.read_text())
+                    or DBP_EXTRA_TIMING.search(merged)
+                    or re.findall(r'(?m)^[ \t]*Unit[ \t]*=[ \t]*(.*)$', merged) != [template.stem + '.service']):
+                raise RuntimeError('Conflicting DBP timer settings: ' + name)
+        else:
+            dirs = re.findall(r'(?m)^[ \t]*WorkingDirectory[ \t]*=[ \t]*(.*)$', merged)
+            starts = re.findall(r'(?m)^[ \t]*ExecStart[ \t]*=[ \t]*(.*)$', merged)
+            entry = re.search(r' -m (\S+(?: --job \S+)?)', template.read_text())
+            if (not dirs or dirs[-1] != '/opt/ai-invest-intraday/current'
+                    or re.search(r'(?m)^[ \t]*(?:ExecStart|Environment)\s*=.*?/opt/ai-invest-dbp/', merged)
+                    or not starts or not entry or entry.group() + ' ' not in starts[-1] + ' '):
+                raise RuntimeError('Unexpected DBP working directory or entry point: ' + name)
 
 
 def _release_in_use(path):
@@ -248,7 +319,9 @@ def main():
                         '--property=User=ai-invest-monitor',
                         '--property=WorkingDirectory=' + str(release),
                         '--property=PrivateTmp=yes', '--property=ProtectSystem=strict',
-                        '--property=InaccessiblePaths=-/var/lib/ai-invest-intraday -/var/lib/ai-invest-market-history -/etc/ai-invest-web.env -/etc/ai-invest-analysis.env -/etc/ai-invest-intraday.env',
+                        '--property=InaccessiblePaths=-/var/lib/ai-invest-intraday -/var/lib/ai-invest-market-history '
+                        '-/var/lib/ai-invest-dbp -/etc/ai-invest-dbp.env -/etc/ai-invest-web.env '
+                        '-/etc/ai-invest-analysis.env -/etc/ai-invest-intraday.env',
                         '--setenv=AI_INVEST_RUN_MYSQL_TESTS=0',
                         '--setenv=HOME=/tmp/ai-invest-test-home',
                         '--setenv=AI_INVEST_NOTIFICATION_ENV=/tmp/ai-invest-test-notifications.env',
@@ -263,23 +336,25 @@ def main():
     require_idle_jobs()
     previous = (APP / 'current').resolve(strict=True)
     enabled_before = {u: active(u) for u in (*TIMERS, *SERVICES)}
-    # Replace paths in installed units rather than discarding server hardening,
-    # runtime arguments, environment files, memory limits, or configured timing.
+    # Keep local hardening, runtime arguments, environment files and memory limits.
     replacements = json.loads((release / 'modules/path-migrations.json').read_text())
     unit_changes = {}
     units_root = Path('/etc/systemd/system')
+    dbp_templates = dbp_templates_for(release, units_root, enabled_before)
     unit_paths = set(units_root.glob('ai-invest-*.service'))
     unit_paths.update(units_root.glob('ai-invest-*.timer'))
     unit_paths.update(units_root.glob('ai-invest-*.service.d/*.conf'))
     for unit in sorted(unit_paths):
         original = unit.read_text()
-        updated = original
+        name = unit.parent.name.removesuffix('.d') if unit.suffix == '.conf' else unit.name
+        template = dbp_templates.get(name)
+        updated = dbp_unit_text(unit, original, template) if template else original
         for old, new in sorted(replacements.items(), key=lambda item: -len(item[0])):
             updated = updated.replace('/current/' + old, '/current/' + new)
         for old, new in replacements.items():
             if old.startswith('tools/'):
                 updated = updated.replace('-m ' + old.removesuffix('.py').replace('/', '.'), '-m ' + new.removesuffix('.py').replace('/', '.'))
-        if '/opt/ai-invest-intraday/current' in updated and '[Service]' in updated and 'AI_INVEST_MOMENTUM_CACHE_DIR=' not in updated:
+        if not template and '/opt/ai-invest-intraday/current' in updated and '[Service]' in updated and 'AI_INVEST_MOMENTUM_CACHE_DIR=' not in updated:
             updated = updated.replace('[Service]', '[Service]\nEnvironment=AI_INVEST_MOMENTUM_CACHE_DIR=/var/lib/ai-invest-intraday/etf-momentum/cache', 1)
         for relative in re.findall(r'/opt/ai-invest-intraday/current/([^\s\"\']+)', updated):
             if not (release / relative).exists():
@@ -322,11 +397,12 @@ def main():
         for path, (_, content) in unit_changes.items():
             Path(path).write_text(content)
         run('systemctl', 'daemon-reload')
+        check_dbp_units(dbp_templates)
         link_release(release)
         if business_snapshot() != before:
             raise RuntimeError('Protected business records changed during code switch')
         run('systemctl', 'start', *[u for u in SERVICES if enabled_before[u]])
-        health()
+        health(release, dbp_active=enabled_before['ai-invest-dbp-web.service'])
         for unit in SERVICES:
             if enabled_before[unit] and not active(unit):
                 raise RuntimeError('Service did not start: ' + unit)

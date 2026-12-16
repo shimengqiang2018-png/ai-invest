@@ -33,7 +33,7 @@ def sample():
     )
 
 
-def tape(s, d):
+def tape(s, d, cutoff=None):
     return {
         f"{n // 60:02d}{n % 60:02d}": (sample()["prices"][s], 1000000)
         for n in (*range(571, 691), *range(781, 901))
@@ -179,7 +179,7 @@ class PaperTests(TestCase):
         self.phase("preopen", "08:45")
         self.phase("open", "09:33")
 
-        def pause(s, d):
+        def pause(s, d, cutoff=None):
             self.store.update_risk(paused=1)
             return tape(s, d)
 
@@ -246,6 +246,20 @@ class PaperTests(TestCase):
         with self.store.connect() as conn:
             self.assertEqual(conn.execute("select count(*) from daily_plans").fetchone()[0], 0)
 
+    def test_auction_retry_fills_missing_prints(self):
+        good = {"510300": (2.0, 200000)}
+        with patch("modules.etf_workspace.dbp.data.opening_prints", side_effect=[{}, good]) as prints:
+            self.phase("preopen", "08:45")
+            self.assertEqual(self.phase("preopen", "09:26")["status"], "ok")
+            self.assertEqual(self.phase("preopen", "09:27")["status"], "ok")
+            self.assertEqual(self.phase("preopen", "09:28", "duplicate")["status"], "duplicate")
+        self.assertEqual(prints.call_count, 2)
+        with self.store.connect() as conn:
+            payload = json.loads(
+                conn.execute("select payload from paper_windows where day=? and phase='auction'", (DAY,)).fetchone()[0]
+            )
+        self.assertEqual(payload["prints"], {"510300": [2.0, 200000]})
+
     def test_no_auction_evidence_no_credit_for_auction_or_session(self):
         self.phase("preopen", "08:45")
         self.assertEqual(self.phase("open", "09:33")["fills"], 0)
@@ -282,7 +296,7 @@ class PaperTests(TestCase):
         self.phase("preopen", "09:26")
         self.phase("open", "09:33")
 
-        def dip(s, d):
+        def dip(s, d, cutoff=None):
             ticks = tape(s, d)
             if s == "510300":
                 ticks["1000"] = (1.0, 10000)

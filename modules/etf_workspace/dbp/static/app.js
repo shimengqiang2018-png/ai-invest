@@ -27,12 +27,18 @@ async function login(ev) {
   ev.preventDefault();
   try {
     const r = await api('api/dbp/login', {method: 'POST', body: JSON.stringify({username: $('login-user').value, password: $('login-pass').value})});
+    $('login-pass').value = '';
+    $('login-error').textContent = '';
     csrf = r.csrf; showApp(r.username);
   } catch (e) { $('login-error').textContent = '登录失败: ' + e.message; }
 }
 async function logout() {
-  try { await api('api/dbp/logout', {method: 'POST', body: '{}'}); } catch (e) {}
-  csrf = null; showLogin();
+  try {
+    await api('api/dbp/logout', {method: 'POST', body: '{}'});
+    csrf = null; showLogin();
+  } catch (e) {
+    $('risk-summary').textContent = '退出未完成，请刷新后重试。';
+  }
 }
 function setPool(status) {
   poolNames = {};
@@ -58,12 +64,71 @@ async function refresh() {
 
 const phases = {preopen:'盘前计划',auction:'竞价采集',open:'开盘确认',followup:'首轮撮合',close:'收盘核验'};
 const planStates = {paper:'模拟中',closed:'已结算',cancelled:'已取消'};
-const planKinds = {rebalance:'更新目标',retry:'继续处理剩余份额',stop:'辅助仓退出',hold:'维持持仓，无新调仓'};
+const planKinds = {rebalance:'更新目标',retry:'继续处理剩余份额',stop:'辅助仓退出',hold:'维持持仓'};
+
+function planSnapshot(d) {
+  const kind = d?.kind || '';
+  const opening = d?.opening || {};
+  const wanted = d?.wanted || {};
+  const banned = new Set(d?.banned || []);
+  const sells = [], buys = [];
+  if (kind === 'stop') {
+    for (const symbol of (d?.exiting || [])) {
+      const have = Number(opening[symbol] || 0);
+      if (have > 0) sells.push({symbol, shares: have});
+    }
+  } else if (kind && kind !== 'hold') {
+    const symbols = new Set([...Object.keys(opening), ...Object.keys(wanted)]);
+    for (const symbol of symbols) {
+      const have = Number(opening[symbol] || 0);
+      const want = Number(wanted[symbol] || 0);
+      if (want < have) sells.push({symbol, shares: have - want});
+      else if (want > have && d?.buy_active && !banned.has(symbol)) buys.push({symbol, shares: want - have});
+    }
+  }
+  sells.sort((a, b) => b.shares - a.shares);
+  buys.sort((a, b) => b.shares - a.shares);
+  return {kind, sells, buys};
+}
+
+function planKindLabel(d) {
+  const kind = d?.kind;
+  if (!kind) return '参考';
+  if (kind === 'hold') return '空信号 · 维持持仓';
+  if (kind === 'stop') return '辅助仓退出（止损）';
+  const hasWeights = Object.keys(d?.weights || {}).length > 0;
+  if (kind === 'retry') return hasWeights ? '重试剩余调仓' : '重试清仓';
+  if (kind === 'rebalance') {
+    if (hasWeights) return '更新目标';
+    return d?.signal && Object.keys(d.signal).length ? '目标清仓（信号标的受限）' : '显式清仓';
+  }
+  return planKinds[kind] || kind;
+}
+
+function planNote(d, info) {
+  const opening = d?.opening || {};
+  const held = Object.keys(opening).length > 0;
+  const hasWeights = Object.keys(d?.weights || {}).length > 0;
+  if (!d?.kind) return '';
+  if (d.kind === 'hold') return held ? '空信号，维持当前持仓，不新增调仓。' : '空信号，当前空仓，维持现金。';
+  if (d.kind === 'stop') return info.sells.length ? '辅助仓触发退出条件，仅卖出，不新增买入。' : '辅助仓触发退出，当前无可卖持仓。';
+  if (d.kind === 'retry') {
+    if (!hasWeights) return held ? '延续上一交易日空目标，清空现有持仓。' : '延续上一交易日空目标，当前空仓。';
+    return '延续上一交易日目标，继续处理剩余份额。';
+  }
+  if (d.kind === 'rebalance' && !hasWeights) {
+    const limited = d.signal && Object.keys(d.signal).length > 0;
+    if (limited) return held ? '信号标的受限，目标清空，卖出全部持仓。' : '信号标的受限，目标清空，当前空仓。';
+    return held ? '显式空目标，清仓现有持仓。' : '显式空目标，当前空仓。';
+  }
+  return '';
+}
 
 function renderStatus(s) {
   const p = s.plan, d = p?.diagnostics;
   const state = planStates[p?.status] || '参考';
-  const kind = planKinds[d?.kind] || '无新调仓';
+  const kind = planKindLabel(d);
+  const info = planSnapshot(d);
   let html = '';
   if (s.error) {
     const at = s.error.at ? fmtTime(s.error.at) : '';
@@ -78,6 +143,14 @@ function renderStatus(s) {
       <div class="highlight"><span>动量首选</span><strong>${d?.leader ? esc(nameOf(d.leader)) : '无'}</strong><small>${d?.leader ? esc(d.leader) : '空仓 / 等待信号'}</small></div>
       <div class="highlight"><span>动态债券</span><strong>${d?.bond ? esc(nameOf(d.bond)) : '现金'}</strong><small>${d?.bond ? esc(d.bond) : '无合格债券'}</small></div>
     </div>`;
+    const note = planNote(d, info);
+    if (note) html += `<p class="muted small">${esc(note)}</p>`;
+    if (info.sells.length || info.buys.length) {
+      const parts = [];
+      if (info.sells.length) parts.push('待卖 ' + info.sells.map(x => `${esc(nameOf(x.symbol))} ${esc(x.shares)} 份`).join('、'));
+      if (info.buys.length) parts.push('待买 ' + info.buys.map(x => `${esc(nameOf(x.symbol))} ${esc(x.shares)} 份`).join('、'));
+      html += `<p class="muted small">${parts.join('；')}</p>`;
+    }
     if (weights.length) {
       html += `<p class="subheading">目标权重 · 合计 ${pct(weights.reduce((sum, [, w]) => sum + Number(w), 0))}</p>
         <div class="weight-list">` + weights.map(([code, weight]) => {
@@ -88,8 +161,8 @@ function renderStatus(s) {
             <span class="weight-pct">${pct(weight)}</span>
           </div>`;
         }).join('') + '</div>';
-    } else {
-      html += '<div class="empty">今日无新调仓，维持当前配置。</div>';
+    } else if (!note) {
+      html += '<div class="empty">暂无目标权重</div>';
     }
     if (d?.source) {
       const sources = Object.entries(d.source).map(([k, v]) => {

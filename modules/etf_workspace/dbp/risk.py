@@ -8,6 +8,13 @@ from math import isfinite
 
 from .store import CN, now_cn
 
+DRAWDOWN_LIMIT = D("0.08")
+BREAKER = "drawdown_circuit_breaker_8pct"
+
+
+def drawdown(peak: D, nav: D) -> D:
+    return max(D(0), (peak - nav) / peak)
+
 
 def data_fresh(asof_iso: str | None, now: datetime | None = None, max_age_minutes: int = 30) -> bool:
     if not asof_iso:
@@ -24,7 +31,7 @@ def data_fresh(asof_iso: str | None, now: datetime | None = None, max_age_minute
 
 
 def check_plan(
-    weights: dict[str, float], risk_state: dict, data_ok: bool, drawdown: float
+    weights: dict[str, float], risk_state: dict, data_ok: bool, drawdown: float | D
 ) -> tuple[bool, list[str]]:
     reasons = []
     if not data_ok:
@@ -40,8 +47,8 @@ def check_plan(
         reasons.append("single_weight_exceeds_65pct")
     if "513100" in weights and "159941" in weights and weights["513100"] > 0 and weights["159941"] > 0:
         reasons.append("nasdaq_duplicate_exposure")
-    if drawdown >= 0.08:
-        reasons.append("drawdown_circuit_breaker_8pct")
+    if isfinite(drawdown) and D(str(drawdown)) >= DRAWDOWN_LIMIT:
+        reasons.append(BREAKER)
     return not reasons, reasons
 
 

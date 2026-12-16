@@ -97,3 +97,7 @@ CREATE TABLE IF NOT EXISTS paper_alerts (
   attempts INTEGER NOT NULL, updated_at TEXT NOT NULL, payload TEXT NOT NULL,
   PRIMARY KEY(day,slot)
 );
+CREATE TABLE IF NOT EXISTS revoked_sessions (
+  csrf_hash TEXT PRIMARY KEY,
+  expires_at INTEGER NOT NULL
+);

@@ -1,6 +1,8 @@
 """Validate deployment guards without touching services or production data."""
 from datetime import datetime
 import importlib.util
+import io
+import json
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -11,6 +13,77 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location('production_deploy', Path(__file__).resolve().parents[1]/'scripts/deploy-production.py')
 deploy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deploy)
+
+
+class DbpDeploymentTests(unittest.TestCase):
+    release = Path(__file__).resolve().parents[1]
+    templates = release / 'config/systemd'
+
+    def test_timer_upgrade_keeps_local_policy_and_skips_uninstalled_units(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(deploy.dbp_templates_for(self.release, root, {}), {})
+            timer = root / 'ai-invest-dbp-plan.timer'
+            timer.write_text(
+                '[Unit]\nOnFailure=notify.service\n[Timer]\n'
+                'OnCalendar=Mon..Fri *-*-* 08:45:00 Asia/Shanghai\n'
+                'Persistent=true\nAccuracySec=5s\nUnit=ai-invest-dbp-plan.service\n'
+                '[Install]\nWantedBy=local.target\n')
+            templates = deploy.dbp_templates_for(self.release, root, {})
+            self.assertEqual(set(templates), {timer.name, 'ai-invest-dbp-plan.service'})
+            original = timer.read_text()
+            migrated = deploy.dbp_unit_text(timer, original, templates[timer.name])
+            for minute in ('08:45', '08:55', '09:26', '09:27', '09:28'):
+                self.assertIn('OnCalendar=Mon..Fri *-*-* ' + minute + ':00 Asia/Shanghai', migrated)
+            self.assertIn('OnFailure=notify.service', migrated)
+            self.assertIn('WantedBy=local.target', migrated)
+            self.assertIn('Persistent=false', migrated)
+            self.assertIn('AccuracySec=1s', migrated)
+            self.assertNotIn('Persistent=true', migrated)
+            self.assertEqual(deploy.dbp_unit_text(timer, migrated, templates[timer.name]), migrated)
+            self.assertEqual(timer.read_text(), original)  # Planning must not change the host.
+            with self.assertRaisesRegex(RuntimeError, 'Custom DBP calendar'):
+                deploy.dbp_unit_text(timer, original.replace('08:45', '08:47'), templates[timer.name])
+            with patch.object(deploy, 'run') as run:
+                run.side_effect = lambda *args, **kw: subprocess.CompletedProcess(
+                    args, 0, stdout=migrated if args[-1] == timer.name else templates[args[-1]].read_text())
+                deploy.check_dbp_units(templates)
+                migrated += '\n[Timer]\nPersistent=true\n'
+                with self.assertRaisesRegex(RuntimeError, 'Conflicting DBP timer'):
+                    deploy.check_dbp_units(templates)
+
+    def test_legacy_dbp_service_dropin_follows_shared_release(self):
+        template = self.templates / 'ai-invest-dbp-plan.service'
+        settings = ('[Service]\nWorkingDirectory=/opt/ai-invest-dbp/current\n'
+                    'ExecStart=\nExecStart=/usr/bin/python3.11 -m modules.etf_dbp.scheduler --job preopen\n'
+                    'MemoryMax=1G\nUnsetEnvironment=ETF_DBP_NOTIFY_ENABLE ETF_DBP_NOTIFY_CHANNELS\n')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / '90-paper-only.conf'
+            updated = deploy.dbp_unit_text(path, settings, template)
+        self.assertIn('WorkingDirectory=/opt/ai-invest-intraday/current', updated)
+        self.assertIn('modules.etf_workspace.dbp.scheduler --job preopen', updated)
+        self.assertIn('MemoryMax=1G\nUnsetEnvironment=ETF_DBP_NOTIFY_ENABLE ETF_DBP_NOTIFY_CHANNELS', updated)
+        with patch.object(deploy, 'run') as run:
+            run.return_value.stdout = template.read_text() + updated
+            deploy.check_dbp_units({template.name: template})
+            run.return_value.stdout += 'WorkingDirectory=/opt/ai-invest-dbp/releases/old\n'
+            with self.assertRaisesRegex(RuntimeError, 'working directory'):
+                deploy.check_dbp_units({template.name: template})
+
+    def test_dbp_health_requires_active_paper_release_identity(self):
+        dbp = dict(ok=True, service='etf-dbp', version='dbp-paper-v2', mode='paper')
+        with (patch.object(deploy.urllib.request, 'build_opener') as opener,
+              patch.object(deploy.time, 'sleep')):
+            request = opener.return_value.open
+            request.side_effect = lambda url, timeout: io.StringIO(
+                json.dumps(dbp if ':8767' in url else {'ok': True}))
+            deploy.health(self.release, dbp_active=False)
+            request.assert_called_once_with('http://127.0.0.1:8766/healthz', timeout=3)
+            deploy.health(self.release, dbp_active=True)
+            for key, wrong in [('mode', 'live'), ('version', 'dbp-paper-v1'), ('service', 'other')]:
+                with self.subTest(key=key), patch.dict(dbp, {key: wrong}):
+                    with self.assertRaisesRegex(ValueError, '8767'):
+                        deploy.health(self.release, dbp_active=True)
 
 
 class DeploymentGuardsTests(unittest.TestCase):

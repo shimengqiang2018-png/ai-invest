@@ -38,7 +38,13 @@ def valid(conn, day, slot):
             JOIN risk_state r ON r.id=1 WHERE p.plan_date=?""",
         (day,),
     ).fetchone()
-    return row and tuple(row) == ("closed" if slot == "close" else "paper", live.VERSION, 0)
+    if not row:
+        return False
+    status, version, paused = tuple(row)
+    if status != ("closed" if slot == "close" else "paper") or version != live.VERSION:
+        return False
+    # A close-triggered circuit breaker must still allow the reconciliation notice.
+    return slot == "close" or not paused
 
 
 def snapshot(conn, day, slot):

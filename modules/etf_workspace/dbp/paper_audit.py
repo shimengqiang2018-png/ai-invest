@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal as D
 from statistics import median
-from . import paper, replay
+from . import paper, replay, risk
 from .strategy import orders
 from .strategy.live import SOURCE
 
@@ -31,8 +31,8 @@ def simulate(targets, leaders, minimum, allow_auction=True):
     cash = nav = D(60000)
     due = defaultdict(D)
     pnl = defaultdict(D)
-    peak = float(cash)
-    worst = 0
+    peak = cash
+    worst = D(0)
     previous = {}
     pos = {}
     wins = closed = sent = executed = unseen = 0
@@ -112,9 +112,9 @@ def simulate(targets, leaders, minimum, allow_auction=True):
                 px = D(raw[primary][s][day]["close"])
                 fill = orders.tick_down(px * D(".9995"))
                 nav -= (px - fill) * n + orders.commission(fill, n, fee_min=minimum)
-        peak = max(peak, float(nav))
-        worst = max(worst, dd, 1 - float(nav) / peak)
-        if worst >= 0.08 and breach is None:
+        peak = max(peak, nav)
+        worst = max(worst, dd, risk.drawdown(peak, nav))
+        if worst >= risk.DRAWDOWN_LIMIT and breach is None:
             breach = day
     days = (date.fromisoformat(max_day) - date.fromisoformat(min(leaders))).days + 1
     annual = (float(nav) / 60000) ** (365.25 / days) - 1
@@ -122,8 +122,8 @@ def simulate(targets, leaders, minimum, allow_auction=True):
         minimum=str(minimum),
         auction=allow_auction,
         annual=annual,
-        minute=worst,
-        ratio=annual / worst,
+        minute=float(worst),
+        ratio=annual / float(worst),
         win_rate=wins / closed,
         wins=wins,
         closed=closed,
