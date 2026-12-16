@@ -18,6 +18,12 @@ for unit in ai-invest-dbp-web.service ai-invest-dbp-plan.service ai-invest-dbp-p
             ai-invest-dbp-close.service ai-invest-dbp-close.timer ai-invest-dbp-alerts.service ai-invest-dbp-prefetch.service ai-invest-dbp-prefetch.timer; do
   if [ -f "/etc/systemd/system/$unit" ]; then cp -a "/etc/systemd/system/$unit" "$BACKUP/"; fi
   install -m 644 "$UNIT_SRC/$unit" "/etc/systemd/system/$unit"
+  # Retire the old DBP-only release path override; all units now follow the unified main release.
+  dropin="/etc/systemd/system/$unit.d/90-paper-only.conf"
+  if [ -f "$dropin" ]; then
+    cp -a "$dropin" "$BACKUP/$unit.90-paper-only.conf"
+    printf '%s\n' '[Service]' 'UnsetEnvironment=ETF_DBP_NOTIFY_ENABLE ETF_DBP_NOTIFY_CHANNELS' > "$dropin"
+  fi
 done
 systemctl daemon-reload
 systemctl enable --now ai-invest-dbp-web.service ai-invest-dbp-alerts.service

@@ -47,3 +47,37 @@ class DeploymentGuardsTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             deploy.require_maintenance_window(now)
         deploy.require_maintenance_window(now, allow_during_market=True)
+
+    def test_dbp_jobs_checked_for_idle_before_switch(self):
+        calls = []
+        def state(unit):
+            calls.append(unit)
+            return 'inactive'
+        with patch.object(deploy, 'unit_state', side_effect=state):
+            deploy.require_idle_jobs()
+        for unit in ('ai-invest-dbp-plan.service', 'ai-invest-dbp-open.service',
+                     'ai-invest-dbp-followup.service', 'ai-invest-dbp-close.service',
+                     'ai-invest-dbp-prefetch.service'):
+            self.assertIn(unit, calls)
+
+    def test_prune_releases_keeps_current_previous_and_symlinks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            releases = root / 'releases'
+            for name in ('current-release', 'previous-release', 'old-a', 'old-b'):
+                target = releases / name
+                target.mkdir(parents=True)
+                (target / 'file.txt').write_text(name)
+            outside = root / 'outside'
+            outside.mkdir()
+            (outside / 'keep.txt').write_text('keep')
+            (releases / 'linked').symlink_to(outside)
+            with patch.object(deploy, 'APP', root):
+                result = deploy.prune_releases(releases / 'current-release', releases / 'previous-release')
+            self.assertEqual(sorted(Path(p).name for p in result['deleted']), ['old-a', 'old-b'])
+            self.assertTrue((releases / 'current-release').is_dir())
+            self.assertTrue((releases / 'previous-release').is_dir())
+            self.assertFalse((releases / 'old-a').exists())
+            self.assertFalse((releases / 'old-b').exists())
+            self.assertTrue((outside / 'keep.txt').exists())
+            self.assertTrue((releases / 'linked').is_symlink())

@@ -14,6 +14,7 @@ import pwd
 import sys
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -26,12 +27,15 @@ APP = Path('/opt/ai-invest-intraday')
 REPO = Path('/opt/ai-invest-repository')
 RUNTIME = Path('/var/lib/ai-invest-intraday')
 REMOTE = 'https://github.com/shimengqiang2018-png/ai-invest.git'
-SERVICES = ('ai-invest-web.service', 'ai-invest-intraday.service', 'ai-invest-live-quotes.service')
+SERVICES = ('ai-invest-web.service', 'ai-invest-intraday.service', 'ai-invest-live-quotes.service',
+            'ai-invest-dbp-web.service', 'ai-invest-dbp-alerts.service')
 TIMERS = ('ai-invest-analysis.timer', 'ai-invest-review.timer', 'ai-invest-intraday-replan.timer',
           'ai-invest-live-tail-prepare.timer', 'ai-invest-live-tail-snapshot.timer',
           'ai-invest-live-tail-signal.timer', 'ai-invest-overnight-five.timer',
           'ai-invest-overnight-update.timer', 'ai-invest-recent-one.timer',
-          'ai-invest-production-guard.timer')
+          'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer',
+          'ai-invest-dbp-open.timer', 'ai-invest-dbp-followup.timer',
+          'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer')
 
 
 def run(*args, **kwargs):
@@ -49,7 +53,8 @@ def active(unit):
 def require_idle_jobs():
     for name in ('analysis', 'review', 'intraday-replan', 'live-tail-prepare',
                  'live-tail-snapshot', 'live-tail-signal', 'overnight-five',
-                 'overnight-update', 'recent-one', 'production-guard'):
+                 'overnight-update', 'recent-one', 'production-guard',
+                 'dbp-plan', 'dbp-open', 'dbp-followup', 'dbp-close', 'dbp-prefetch'):
         unit = 'ai-invest-' + name + '.service'
         state = unit_state(unit)
         if state not in ('inactive', 'failed'):
@@ -108,15 +113,60 @@ def rotate_database_backups(code_root):
 
 
 def health():
-    for attempt in range(15):
-        try:
-            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8766/healthz', timeout=3) as response:
-                assert json.load(response).get('ok') is True
-            return
-        except (OSError, ValueError, AssertionError):
-            if attempt == 14:
-                raise
-            time.sleep(1)
+    urls = ['http://127.0.0.1:8766/healthz']
+    if Path('/etc/systemd/system/ai-invest-dbp-web.service').exists():
+        urls.append('http://127.0.0.1:8767/healthz')
+    for url in urls:
+        for attempt in range(15):
+            try:
+                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=3) as response:
+                    assert json.load(response).get('ok') is True
+                break
+            except (OSError, ValueError, AssertionError):
+                if attempt == 14:
+                    raise
+                time.sleep(1)
+
+
+def _release_in_use(path):
+    target = str(path.resolve()) + os.sep
+    try:
+        entries = list(Path('/proc').iterdir())
+    except OSError:
+        return False
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        for link in ('cwd', 'exe'):
+            try:
+                if str((entry / link).resolve()).startswith(target):
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def prune_releases(current, previous):
+    """Keep current and previous releases; remove older release copies safely."""
+    releases = APP / 'releases'
+    if not releases.is_dir():
+        return {'deleted': [], 'skipped_in_use': [], 'kept': []}
+    releases = releases.resolve()
+    keep = {Path(current).resolve(), Path(previous).resolve()}
+    deleted, skipped = [], []
+    for entry in sorted(releases.iterdir()):
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        resolved = entry.resolve()
+        if resolved.parent != releases or resolved in keep:
+            continue
+        if _release_in_use(resolved):
+            skipped.append(str(entry))
+            continue
+        shutil.rmtree(entry)
+        deleted.append(str(entry))
+    return {'deleted': deleted, 'skipped_in_use': skipped,
+            'kept': sorted(str(path) for path in keep)}
 
 
 def link_release(target):
@@ -270,6 +320,11 @@ def main():
                   'health': 'ok', 'services': {u: active(u) for u in SERVICES},
                   'database_backup': str(release_backup)}
         result['allow_during_market'] = args.allow_during_market
+        try:
+            result['releases_retention'] = prune_releases(release, previous)
+        except OSError as error:
+            # Housekeeping cannot invalidate a healthy code deployment.
+            result['releases_retention'] = {'status': 'failed', 'error': str(error)}
         try:
             result['backup_rotation'] = rotate_database_backups(release)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:

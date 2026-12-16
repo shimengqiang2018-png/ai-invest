@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 User=ai-invest-monitor
 Group=ai-invest-monitor
-WorkingDirectory=/opt/ai-invest-dbp/current
+WorkingDirectory=/opt/ai-invest-intraday/current
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=ETF_DBP_RUNTIME=/var/lib/ai-invest-dbp
