@@ -60,6 +60,19 @@ class DeploymentGuardsTests(unittest.TestCase):
                      'ai-invest-dbp-prefetch.service'):
             self.assertIn(unit, calls)
 
+    def test_write_checksums_manifest(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as directory:
+            release = Path(directory)
+            (release / 'a.txt').write_text('hello')
+            (release / 'sub').mkdir()
+            (release / 'sub' / 'b.bin').write_bytes(b'abc')
+            deploy.write_checksums(release)
+            manifest = (release / 'SHA256SUMS').read_text()
+            self.assertIn(f"{hashlib.sha256(b'hello').hexdigest()}  a.txt\n", manifest)
+            self.assertIn(f"{hashlib.sha256(b'abc').hexdigest()}  sub/b.bin\n", manifest)
+            self.assertNotIn('SHA256SUMS', manifest)
+
     def test_prune_releases_keeps_current_previous_and_symlinks(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

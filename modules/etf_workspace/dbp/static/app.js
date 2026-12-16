@@ -47,7 +47,7 @@ async function refresh() {
     ]);
     setPool(status);
     renderStatus(status); renderOrders(orders, status); renderPortfolio(portfolio); renderPool(status, portfolio);
-    renderSummary(status, portfolio); renderHistory(history); renderBacktest(backtest);
+    renderProgress(status); renderSummary(status, portfolio); renderHistory(history); renderBacktest(backtest);
   } catch (e) {
     for (const id of ['orders','portfolio','pool','history','progress','backtest','delivery']) $(id).replaceChildren();
     for (const id of ['summary-nav','summary-leader','summary-sessions','summary-risk']) $(id).textContent = '—';
@@ -171,6 +171,15 @@ function renderPortfolio(p) {
     <div class="portfolio-meta"><span>盈利周期 ${esc(a.wins)}/${esc(a.closed)}</span><span>完整周期胜率 ${a.closed ? pct(a.win_rate) : '待统计'}</span></div>
     ${positionHtml}
     <p class="muted small" style="margin:12px 0 0">估值时间 ${esc(p.asof || '等待当日行情')}</p>`;
+}
+
+function renderProgress(s) {
+  const sessions = Math.max(0, Math.min(60, Number(s.sessions) || 0));
+  const percent = sessions / 60 * 100;
+  const drawdown = s.max_drawdown == null ? '待收盘' : pct(s.max_drawdown);
+  $('progress').innerHTML = `<div class="progress-head"><strong>${sessions}<span>/ 60</span></strong><em>${percent.toFixed(0)}%</em></div>
+    <div class="progress-track" role="progressbar" aria-label="纸面验证进度" aria-valuemin="0" aria-valuemax="60" aria-valuenow="${sessions}"><span class="progress-fill" style="width:${percent.toFixed(2)}%"></span></div>
+    <div class="progress-meta"><span>分钟最大回撤</span><strong>${drawdown}</strong></div>`;
 }
 
 function renderPool(status, p) {

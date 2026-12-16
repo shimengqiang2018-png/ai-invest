@@ -169,6 +169,24 @@ def prune_releases(current, previous):
             'kept': sorted(str(path) for path in keep)}
 
 
+def write_checksums(release):
+    """Write a SHA256SUMS manifest for every file in the extracted release."""
+    release = Path(release)
+    entries = []
+    for path in sorted(p for p in release.rglob('*') if p.is_file()):
+        relative = path.relative_to(release).as_posix()
+        if relative == 'SHA256SUMS':
+            continue
+        digest = hashlib.sha256()
+        with path.open('rb') as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(chunk)
+        entries.append(f'{digest.hexdigest()}  {relative}\n')
+    manifest = release / 'SHA256SUMS'
+    manifest.write_text(''.join(entries))
+    os.chmod(manifest, 0o644)
+
+
 def link_release(target):
     next_link = APP / 'current.module-next'
     if next_link.is_symlink():
@@ -216,6 +234,7 @@ def main():
             tar.extractall(release, filter='data')
     run('chown', '-R', 'root:ai-invest-monitor', str(release))
     run('chmod', '-R', 'g+rX,o-rwx', str(release))
+    write_checksums(release)
     # Tests are run before touching the current link or stopping any service.
     log_dir = Path('/var/backups/ai-invest') / release.name
     log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
