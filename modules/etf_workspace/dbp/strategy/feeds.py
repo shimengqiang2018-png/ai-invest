@@ -11,6 +11,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, timedelta
+from functools import lru_cache
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
@@ -328,12 +329,16 @@ def yahoo(s):
     return read_first(urls, parse)
 
 
+def _us_sessions(values):
+    return {d: v for d, v in values.items() if us_trading_day(d)}
+
+
 def etf(s):
     try:
-        return yahoo(s), "Yahoo"
+        return _us_sessions(yahoo(s)), "Yahoo"
     except RuntimeError:
         ticker = {"QQQ": "usQQQ.OQ", "SPY": "usSPY.AM"}[s]
-        return {d: r[0] for d, r in tencent(ticker).items()}, "Tencent"
+        return _us_sessions({d: r[0] for d, r in tencent(ticker).items()}), "Tencent"
 
 
 def ecb(s):
@@ -369,7 +374,7 @@ def currency(s):
 
 def vix_close(rows, expected):
     """Bridge only one missing Cboe close, with a timestamp and a verified prior close."""
-    if not rows or max(rows) != prior_weekday(expected):
+    if not rows or max(rows) != prior_us_session(expected):
         raise ValueError("VIX 缺少可校验的前收")
     html = fetch("https://www.cnbc.com/quotes/.VIX")
     _, sep, data = html.partition('"quote":{"data":[')
@@ -397,11 +402,13 @@ def cboe(s, expected):
     url = f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{s}_History.csv"
     try:
         raw = fetch(url)
-        rows = {
-            datetime.strptime(r["DATE"], "%m/%d/%Y").date().isoformat(): positive(r["CLOSE"])
-            for r in csv.DictReader(io.StringIO(raw))
-            if r["CLOSE"]
-        }
+        rows = {}
+        for r in csv.DictReader(io.StringIO(raw)):
+            if not r["CLOSE"]:
+                continue
+            stamp = datetime.strptime(r["DATE"], "%m/%d/%Y").date()
+            if us_trading_day(stamp):
+                rows[stamp.isoformat()] = positive(r["CLOSE"])
         if expected in rows:
             return rows, "CBOE"
         if s == "VIX":
@@ -409,7 +416,7 @@ def cboe(s, expected):
             return rows, "CBOE + CNBC"
     except (ValueError, KeyError, OSError, TypeError, RuntimeError):
         pass
-    return yahoo("^" + s), "Yahoo"
+    return _us_sessions(yahoo("^" + s)), "Yahoo"
 
 
 def prior_weekday(day):
@@ -417,6 +424,108 @@ def prior_weekday(day):
     while d.weekday() > 4:
         d -= timedelta(days=1)
     return d.isoformat()
+
+
+def _easter_sunday(year):
+    a = year % 19
+    b, c = divmod(year, 100)
+    d, e = divmod(b, 4)
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    day = ((h + l - 7 * m + 114) % 31) + 1
+    return date(year, month, day)
+
+
+def _nth_weekday(year, month, weekday, n):
+    d = date(year, month, 1)
+    d += timedelta(days=(weekday - d.weekday()) % 7)
+    return d + timedelta(days=7 * (n - 1))
+
+
+def _last_weekday(year, month, weekday):
+    if month == 12:
+        d = date(year + 1, 1, 1) - timedelta(days=1)
+    else:
+        d = date(year, month + 1, 1) - timedelta(days=1)
+    return d - timedelta(days=(d.weekday() - weekday) % 7)
+
+
+def _observed(d):
+    if d.weekday() == 5:
+        return d - timedelta(days=1)
+    if d.weekday() == 6:
+        return d + timedelta(days=1)
+    return d
+
+
+@lru_cache(maxsize=32)
+def us_holidays(year):
+    """NYSE full-day holidays. New Year's Day on Saturday is not observed on Friday."""
+    holidays = set()
+    new_year = date(year, 1, 1)
+    if new_year.weekday() == 6:
+        holidays.add(date(year, 1, 2))
+    elif new_year.weekday() != 5:
+        holidays.add(new_year)
+    holidays.add(_nth_weekday(year, 1, 0, 3))  # Martin Luther King Jr. Day
+    holidays.add(_nth_weekday(year, 2, 0, 3))  # Washington's Birthday
+    holidays.add(_easter_sunday(year) - timedelta(days=2))  # Good Friday
+    holidays.add(_last_weekday(year, 5, 0))  # Memorial Day
+    if year >= 2022:  # Juneteenth was first observed by NYSE in 2022
+        holidays.add(_observed(date(year, 6, 19)))
+    holidays.add(_observed(date(year, 7, 4)))
+    holidays.add(_nth_weekday(year, 9, 0, 1))  # Labor Day
+    holidays.add(_nth_weekday(year, 11, 3, 4))  # Thanksgiving
+    holidays.add(_observed(date(year, 12, 25)))
+    return frozenset(holidays)
+
+
+def us_trading_day(day):
+    d = day if isinstance(day, date) else date.fromisoformat(day)
+    return d.weekday() < 5 and d not in us_holidays(d.year)
+
+
+def prior_us_session(day):
+    d = date.fromisoformat(day) - timedelta(days=1)
+    while not us_trading_day(d):
+        d -= timedelta(days=1)
+    return d.isoformat()
+
+
+OVERSEAS_EQUITY_VOL = ("QQQ", "SPY", "VIX", "VIX3M", "VIX9D", "VXN")
+OVERSEAS_KEYS = frozenset((*OVERSEAS_EQUITY_VOL, "CNY=X", "DEXUSEU"))
+
+
+def validate_overseas(day, values):
+    """Require the latest NYSE session for overseas assets; FX may skip closed days."""
+    if set(values) != OVERSEAS_KEYS:
+        raise ValueError("海外因子数据不完整")
+    expected = prior_us_session(day)
+    for name in OVERSEAS_EQUITY_VOL:
+        seq = values.get(name)
+        if not isinstance(seq, dict) or not seq:
+            raise ValueError(f"{name} 缺少收盘数据")
+        if max(seq) != expected:
+            raise ValueError(f"{name} 数据日期 {max(seq)} 与美股最近交易日 {expected} 不符")
+    fx = values.get("CNY=X")
+    if not isinstance(fx, dict) or not fx:
+        raise ValueError("CNY=X 缺少收盘数据")
+    latest = max(fx)
+    if latest >= day:
+        raise ValueError(f"CNY=X 包含未来数据 {latest}")
+    if (date.fromisoformat(day) - timedelta(days=1) - date.fromisoformat(latest)).days > 3:
+        raise ValueError(f"CNY=X 过期 {latest}")
+    eur = values.get("DEXUSEU")
+    if not isinstance(eur, dict) or not eur:
+        raise ValueError("DEXUSEU 缺少收盘数据")
+    if max(eur) >= day:
+        raise ValueError(f"DEXUSEU 包含未来数据 {max(eur)}")
+    return expected
 
 
 def _overseas_cache_path(day):
@@ -437,14 +546,7 @@ def _read_overseas_cache(day):
         values, sources = payload.get("values"), payload.get("sources")
         if not isinstance(values, dict) or not isinstance(sources, dict) or not values:
             return None
-        expected = prior_weekday(day)
-        if set(values) != {"QQQ", "SPY", "CNY=X", "DEXUSEU", "VIX", "VIX3M", "VIX9D", "VXN"}:
-            return None
-        for name, seq in values.items():
-            if not isinstance(seq, dict) or not seq:
-                return None
-            if name != "DEXUSEU" and max(seq) < expected:
-                return None
+        validate_overseas(day, values)
         return values, sources
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -467,16 +569,14 @@ def overseas(day):
     cached = _read_overseas_cache(day)
     if cached is not None:
         return cached
-    expected = prior_weekday(day)
+    expected = prior_us_session(day)
     jobs = {s: (cboe, s, expected) for s in ("VIX", "VIX3M", "VIX9D", "VXN")}
     jobs.update({s: (etf, s) for s in ("QQQ", "SPY")})
     jobs.update({s: (currency, s) for s in ("CNY=X", "DEXUSEU")})
     results = parallel(jobs)
-    for s, (values, source) in results.items():
-        if s != "DEXUSEU" and expected not in values:
-            raise ValueError(f"{s} 缺少 {expected} 收盘数据")
     values = {s: {d: v for d, v in x.items() if d < day} for s, (x, _) in results.items()}
     sources = {s: y for s, (_, y) in results.items()}
+    validate_overseas(day, values)
     _write_overseas_cache(day, values, sources)
     return values, sources
 

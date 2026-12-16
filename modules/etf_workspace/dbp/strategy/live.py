@@ -113,12 +113,10 @@ def merge(base, updates):
 def extend(doc, day, domestic, updates, source):
     state = doc["state"]
     start = state["day"]
-    expected = feeds.prior_weekday(day)
     if set(updates) != set(doc["series"]) - {"VIX_OPTIONS"}:
         raise ValueError("海外因子输入不完整")
-    for name, values in updates.items():
-        if not values or max(values) >= day or (name != "DEXUSEU" and max(values) != expected):
-            raise ValueError("海外行情日期不符 " + name)
+    feeds.validate_overseas(day, updates)
+    for values in updates.values():
         for price in values.values():
             feeds.positive(price)
     merge(doc["series"], updates)

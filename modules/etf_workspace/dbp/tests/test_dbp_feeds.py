@@ -475,5 +475,107 @@ class SourceFallbackTests(unittest.TestCase):
         self.assertIn("TDX分时站点全失败", message)
 
 
+class OverseasHolidayTests(unittest.TestCase):
+    def overseas_values(self, day, latest=None, cny=None, eur="2026-11-16"):
+        latest = latest or feeds.prior_us_session(day)
+        cny = cny or latest
+        values = {
+            name: {"2026-01-02": 1.0, latest: 1.0}
+            for name in feeds.OVERSEAS_EQUITY_VOL
+        }
+        values["CNY=X"] = {"2026-01-02": 7.0, cny: 7.0}
+        values["DEXUSEU"] = {"2026-01-02": 1.0, eur: 1.1}
+        return values
+
+    def test_known_nyse_holidays_and_prior_session(self):
+        from datetime import date
+
+        def holiday(stamp):
+            return date.fromisoformat(stamp) in feeds.us_holidays(int(stamp[:4]))
+
+        self.assertTrue(holiday("2026-11-26"))  # Thanksgiving
+        self.assertTrue(holiday("2026-12-25"))  # Christmas
+        self.assertTrue(holiday("2026-07-03"))  # July 4 observed Friday
+        self.assertTrue(holiday("2027-03-26"))  # Good Friday
+        self.assertTrue(holiday("2027-06-18"))  # Juneteenth observed Friday
+        self.assertEqual(feeds.prior_us_session("2026-12-16"), "2026-12-15")
+        self.assertEqual(feeds.prior_us_session("2026-11-27"), "2026-11-25")
+        self.assertEqual(feeds.prior_us_session("2026-12-28"), "2026-12-24")
+        self.assertEqual(feeds.prior_us_session("2027-03-29"), "2027-03-25")
+        self.assertEqual(feeds.prior_us_session("2027-06-21"), "2027-06-17")
+        self.assertEqual(feeds.prior_us_session("2026-07-06"), "2026-07-02")
+        # New Year's Day on Saturday is not observed on the preceding Friday.
+        self.assertEqual(feeds.prior_us_session("2028-01-03"), "2027-12-31")
+
+    def test_validate_overseas_accepts_prior_us_session_after_holiday(self):
+        day = "2026-11-27"
+        values = self.overseas_values(day, latest="2026-11-25", cny="2026-11-26")
+        self.assertEqual(feeds.validate_overseas(day, values), "2026-11-25")
+
+    def test_validate_overseas_rejects_stale_equity_session(self):
+        day = "2026-11-27"
+        values = self.overseas_values(day, latest="2026-11-25")
+        for name in ("QQQ", "SPY", "VIX", "VXN"):
+            values[name] = {"2026-11-24": 1.0}
+        with self.assertRaises(ValueError) as ctx:
+            feeds.validate_overseas(day, values)
+        self.assertIn("2026-11-25", str(ctx.exception))
+
+    def test_validate_overseas_cny_three_day_tolerance(self):
+        day = "2026-12-16"
+        values = self.overseas_values(day, latest="2026-12-15", cny="2026-12-12")
+        feeds.validate_overseas(day, values)
+        values["CNY=X"] = {"2026-12-11": 7.0}
+        with self.assertRaises(ValueError):
+            feeds.validate_overseas(day, values)
+
+    def test_cboe_filters_us_holiday_rows(self):
+        raw = (
+            "DATE,OPEN,HIGH,LOW,CLOSE\n"
+            "11/25/2026,28,29,27,28.29\n"
+            "11/26/2026,27,28,26,26.80\n"
+        )
+        with patch.object(feeds, "fetch", return_value=raw):
+            rows, source = feeds.cboe("VIX", "2026-11-25")
+        self.assertEqual(source, "CBOE")
+        self.assertEqual(rows, {"2026-11-25": 28.29})
+
+    def test_overseas_cache_accepts_holiday_last_session(self):
+        from tempfile import TemporaryDirectory
+
+        day = "2026-12-28"
+        values = self.overseas_values(day, latest="2026-12-24", cny="2026-12-24", eur="2026-12-11")
+        sources = {k: "cache-test" for k in values}
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"ETF_DBP_RUNTIME": tmp}):
+            feeds._write_overseas_cache(day, values, sources)
+            with patch.object(feeds, "parallel", side_effect=AssertionError("should not fetch")):
+                got, got_sources = feeds.overseas(day)
+            self.assertEqual(got_sources["QQQ"], "cache-test")
+            self.assertEqual(got["QQQ"], values["QQQ"])
+
+    def test_macro_strict_accepts_same_prior_us_session_after_holiday(self):
+        from datetime import date, timedelta
+        from modules.etf_workspace.dbp.strategy.macro import Overseas
+
+        end = date(2026, 11, 25)
+        days = []
+        d = end - timedelta(days=400)
+        while d <= end:
+            if d.weekday() < 5:
+                days.append(d.isoformat())
+            d += timedelta(days=1)
+        series = {name: {stamp: 10.0 for stamp in days} for name in ("QQQ", "SPY", "VIX", "VIX3M", "VIX9D", "VXN", "VIX_OPTIONS", "CNY=X", "DEXUSEU")}
+        series["CNY=X"] = {stamp: 7.0 for stamp in days}
+        series["DEXUSEU"] = {stamp: 1.1 for stamp in days}
+        for stamp in days:
+            series["VXN"][stamp] = 20.0
+            series["VIX_OPTIONS"][stamp] = 15.0
+        context = Overseas(series).before({}, "2026-11-27", strict=True)
+        self.assertEqual(context["sources"]["QQQ"], "2026-11-25")
+        self.assertEqual(context["sources"]["SPY"], "2026-11-25")
+        self.assertEqual(context["sources"]["term"], "2026-11-25")
+        self.assertEqual(context["sources"]["ratio"], "2026-11-25")
+
+
 if __name__ == "__main__":
     unittest.main()
