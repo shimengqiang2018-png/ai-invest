@@ -76,6 +76,8 @@ def _failure_alert(store, day, phase, message, run_id, started):
     """Send one redacted Feishu failure alert per trading day; never break the job."""
     if os.getenv(FAILURE_ALERT_SWITCH, "0") != "1":
         return
+    if "不在纸面观察窗口" in message or "仅允许当前沪深交易日" in message:
+        return
     slot = "failure"
     try:
         with store.connect() as conn:

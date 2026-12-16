@@ -8,7 +8,7 @@ OnCalendar=Mon..Fri *-*-* 09:26:00 Asia/Shanghai
 OnCalendar=Mon..Fri *-*-* 09:27:00 Asia/Shanghai
 OnCalendar=Mon..Fri *-*-* 09:28:00 Asia/Shanghai
 AccuracySec=1s
-Persistent=true
+Persistent=false
 Unit=ai-invest-dbp-plan.service
 
 [Install]

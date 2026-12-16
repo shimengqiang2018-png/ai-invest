@@ -6,7 +6,7 @@ OnCalendar=Mon..Fri *-*-* 08:15:00 Asia/Shanghai
 OnCalendar=Mon..Fri *-*-* 08:25:00 Asia/Shanghai
 OnCalendar=Mon..Fri *-*-* 08:35:00 Asia/Shanghai
 AccuracySec=1s
-Persistent=true
+Persistent=false
 Unit=ai-invest-dbp-prefetch.service
 
 [Install]

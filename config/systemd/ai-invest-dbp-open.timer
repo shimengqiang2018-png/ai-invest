@@ -5,7 +5,7 @@ Description=Run ETF DBP open job in Asia/Shanghai
 OnCalendar=Mon..Fri *-*-* 09:33:00 Asia/Shanghai
 OnCalendar=Mon..Fri *-*-* 09:34:00 Asia/Shanghai
 AccuracySec=1s
-Persistent=true
+Persistent=false
 Unit=ai-invest-dbp-open.service
 
 [Install]

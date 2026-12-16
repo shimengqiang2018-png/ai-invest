@@ -5,7 +5,7 @@ Description=Run ETF DBP close job in Asia/Shanghai
 OnCalendar=Mon..Fri *-*-* 15:10:00 Asia/Shanghai
 OnCalendar=Mon..Fri *-*-* 15:25:00 Asia/Shanghai
 AccuracySec=1s
-Persistent=true
+Persistent=false
 Unit=ai-invest-dbp-close.service
 
 [Install]

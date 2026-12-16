@@ -46,6 +46,24 @@ class FailureAlertTests(unittest.TestCase):
                 self.assertEqual(row["state"], "failed")
                 self.assertNotIn("secret123", row["payload"])
 
+    def test_failure_alert_ignores_out_of_window_guard_rejections(self):
+        with TemporaryDirectory() as tmp:
+            store = Store(tmp); store.initialize()
+            with patch.dict("os.environ", {"ETF_DBP_FAILURE_ALERTS": "1"}), \
+                 patch.object(scheduler.feishu_notify, "send_text") as send:
+                scheduler._failure_alert(
+                    store, "2026-12-16", "preopen",
+                    "ValueError: 不在纸面观察窗口", "r", monotonic(),
+                )
+                scheduler._failure_alert(
+                    store, "2026-12-16", "preopen",
+                    "ValueError: 仅允许当前沪深交易日", "r", monotonic(),
+                )
+                send.assert_not_called()
+            with store.connect() as conn:
+                rows = conn.execute("SELECT * FROM paper_alerts WHERE day='2026-12-16'").fetchall()
+                self.assertEqual(rows, [])
+
 
 class RollingStateTests(unittest.TestCase):
     def test_seed_uses_runtime_state_and_never_rolls_back(self):
