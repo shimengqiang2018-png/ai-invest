@@ -152,7 +152,7 @@ class MonitorFiveTests(unittest.TestCase):
         self.assertEqual(m.observe(feed,received)['status'],'ok')
 
     def test_unknown_calendar_does_not_run_market_requests(self):
-        result=m.tick(runtime=self.root,now=self.now.replace(year=2027),
+        result=m.tick(runtime=self.root,now=self.now.replace(year=2028),
                       fetcher=lambda *a:self.fail('unknown calendar requests'))
         self.assertEqual(result['status'],'data_unavailable')
 

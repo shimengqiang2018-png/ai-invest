@@ -67,7 +67,7 @@ class DailyTests(unittest.TestCase):
         self.assertFalse(data.trading_day(date(2026,10,5)))
         self.assertFalse(data.trading_day(date(2026,11,14)))
         self.assertEqual(data.previous_session(date(2026,11,16)),date(2026,11,13))
-        with self.assertRaises(ValueError):data.trading_day(date(2027,1,5))
+        with self.assertRaises(ValueError):data.trading_day(date(2028,1,5))
     def test_bars_reject_stale_future_invalid_and_cross_source(self):
         values=bars();self.assertEqual(len(data.checked_bars(values+[dict(values[-1],date='2026-11-12')],'2026-11-11')),30)
         with self.assertRaises(ValueError):data.checked_bars(values[:-1],'2026-11-11')
