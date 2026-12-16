@@ -166,6 +166,7 @@ class Handler(BaseHTTPRequestHandler):
             "index.html": "index.html",
             "app.js": "app.js",
             "styles.css": "styles.css",
+            "theme.js": "theme.js",
         }.get(name)
         if not safe:
             return self.send_json(404, {"error": "not_found"})
@@ -177,6 +178,7 @@ class Handler(BaseHTTPRequestHandler):
             "index.html": "text/html; charset=utf-8",
             "app.js": "application/javascript; charset=utf-8",
             "styles.css": "text/css; charset=utf-8",
+            "theme.js": "application/javascript; charset=utf-8",
         }[safe]
         self.send_response(200)
         self.send_header("Content-Type", ctype)
@@ -202,7 +204,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         if path in ("/", "") or path == "/index.html":
             return self.serve_static("index.html")
-        if path in ("/app.js", "/styles.css"):
+        if path in ("/app.js", "/styles.css", "/theme.js"):
             return self.serve_static(path[1:])
         if path == "/api/dbp/session":
             s = self.session()

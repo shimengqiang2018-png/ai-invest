@@ -1,6 +1,11 @@
 let csrf = null;
+let poolNames = {};
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pct = (v) => (Number(v) * 100).toFixed(2) + '%';
+const fmtTime = (s) => String(s || '').replace('T', ' ').slice(0, 19);
+const nameOf = (code) => poolNames[code] || code;
+
 async function api(path, opts = {}) {
   opts.headers = Object.assign({'Content-Type': 'application/json'}, opts.headers || {});
   if (csrf) opts.headers['X-CSRF-Token'] = csrf;
@@ -29,6 +34,10 @@ async function logout() {
   try { await api('api/dbp/logout', {method: 'POST', body: '{}'}); } catch (e) {}
   csrf = null; showLogin();
 }
+function setPool(status) {
+  poolNames = {};
+  for (const item of (status.pool || [])) poolNames[item.symbol] = item.name;
+}
 async function refresh() {
   const date = $('date').value;
   try {
@@ -36,47 +45,133 @@ async function refresh() {
       api('api/dbp/status?date=' + date), api('api/dbp/orders?date=' + date),
       api('api/dbp/portfolio?date=' + date), api('api/dbp/history?limit=50'), api('api/dbp/backtest')
     ]);
-    renderStatus(status); renderOrders(orders); renderPortfolio(portfolio); renderPool(status, portfolio); renderHistory(history); renderBacktest(backtest);
+    setPool(status);
+    renderStatus(status); renderOrders(orders, status); renderPortfolio(portfolio); renderPool(status, portfolio);
+    renderSummary(status, portfolio); renderHistory(history); renderBacktest(backtest);
   } catch (e) {
-    for(const id of ['orders','portfolio','pool','history','progress','backtest','delivery']) $(id).replaceChildren();
-    $('plan').textContent='读取失败，请刷新重试';
+    for (const id of ['orders','portfolio','pool','history','progress','backtest','delivery']) $(id).replaceChildren();
+    for (const id of ['summary-nav','summary-leader','summary-sessions','summary-risk']) $(id).textContent = '—';
+    $('plan').innerHTML = '<div class="empty">读取失败，请刷新重试</div>';
+    $('plan-tag').textContent = '读取异常';
   }
 }
-const phases = {preopen:'盘前',auction:'竞价采集',open:'开盘确认',followup:'首轮撮合',close:'收盘核验'};
+
+const phases = {preopen:'盘前计划',auction:'竞价采集',open:'开盘确认',followup:'首轮撮合',close:'收盘核验'};
+const planStates = {paper:'模拟中',closed:'已结算',cancelled:'已取消'};
+const planKinds = {rebalance:'更新目标',retry:'继续处理剩余份额',stop:'辅助仓退出',hold:'维持持仓，无新调仓'};
+
 function renderStatus(s) {
-  const p=s.plan, d=p?.diagnostics;
-  const types={rebalance:'更新目标',retry:'继续处理剩余份额',stop:'辅助仓退出',hold:'维持持仓，无新调仓'};
-  const state={paper:'模拟中',closed:'已结算',cancelled:'已取消'};
-  $('plan').innerHTML=s.error ? '<p class="error">已拦截 · '+esc(s.error.reason)+'</p>' : '';
-  $('plan').innerHTML+=p ? `<p><b>${state[p.status]||'参考'}</b> · ${types[d.kind]||'无新调仓'}</p>
-     <p class="muted">行情截至 ${esc(d.asof)} · 上次调仓信号 ${esc(d.reference_day)}</p>
-     <p>动量首选 ${esc(d.leader||'无')} · 债券 ${esc(d.bond||'现金')}</p>
-     ${Object.entries(p.weights).map(([k,v])=>'<div>'+esc(k)+' · '+(v*100).toFixed(2)+'%</div>').join('')}
-     <details><summary>数据来源及截止日</summary>${Object.entries(d.source||{}).map(([k,v])=>'<p>'+esc(k)+' · '+esc(v)+' '+esc(d.observed?.[k] || (k==='VXN'?d.observed?.ratio:k.startsWith('VIX')?d.observed?.term:''))+'</p>').join('')}</details>` : '<p>当日暂无有效计划</p>';
-  $('progress').innerHTML=`<p><b>${s.sessions} / 60</b> 个完整交易日</p><progress max="60" value="${s.sessions}"></progress>
-    <p>分钟最大回撤 ${s.max_drawdown==null?'待收盘':(s.max_drawdown*100).toFixed(2)+'%'}</p>`;
-  const delivery = s.delivery;
+  const p = s.plan, d = p?.diagnostics;
+  const state = planStates[p?.status] || '参考';
+  const kind = planKinds[d?.kind] || '无新调仓';
+  let html = '';
+  if (s.error) {
+    html += `<div class="notice warning" role="status"><span>已拦截</span><span>${esc(s.error.reason)}</span></div>`;
+  }
+  if (p) {
+    $('plan-tag').textContent = state + (d?.kind ? ' · ' + kind : '');
+    const weights = Object.entries(p.weights || {}).sort((a, b) => b[1] - a[1]);
+    html += `<div class="plan-top"><span class="status-badge paper">${esc(state)}</span><span class="status-badge">${esc(kind)}</span></div>
+      <p class="plan-meta"><span>行情截至 ${esc(d?.asof || '—')}</span><span>上次调仓信号 ${esc(d?.reference_day || '—')}</span></p>`;
+    html += `<div class="highlight-grid">
+      <div class="highlight"><span>动量首选</span><strong>${d?.leader ? esc(nameOf(d.leader)) : '无'}</strong><small>${d?.leader ? esc(d.leader) : '空仓 / 等待信号'}</small></div>
+      <div class="highlight"><span>动态债券</span><strong>${d?.bond ? esc(nameOf(d.bond)) : '现金'}</strong><small>${d?.bond ? esc(d.bond) : '无合格债券'}</small></div>
+    </div>`;
+    if (weights.length) {
+      html += `<p class="subheading">目标权重 · 合计 ${pct(weights.reduce((sum, [, w]) => sum + Number(w), 0))}</p>
+        <div class="weight-list">` + weights.map(([code, weight]) => {
+          const percent = Math.max(0, Math.min(100, Number(weight) * 100));
+          return `<div class="weight-row">
+            <div class="weight-name"><strong>${esc(nameOf(code))}</strong><span>${esc(code)}</span></div>
+            <div class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:${percent.toFixed(2)}%"></span></div>
+            <span class="weight-pct">${pct(weight)}</span>
+          </div>`;
+        }).join('') + '</div>';
+    } else {
+      html += '<div class="empty">今日无新调仓，维持当前配置。</div>';
+    }
+    if (d?.source) {
+      const sources = Object.entries(d.source).map(([k, v]) => {
+        const observed = d.observed?.[k] || (k === 'VXN' ? d.observed?.ratio : k.startsWith('VIX') ? d.observed?.term : '');
+        return `<div class="source-item"><span>${esc(k)} · ${esc(v)}</span><span>${esc(observed || '—')}</span></div>`;
+      }).join('');
+      html += `<details class="details"><summary>数据来源及截止日</summary><div class="source-list">${sources}</div></details>`;
+    }
+  } else {
+    $('plan-tag').textContent = s.error ? '已拦截' : '暂无计划';
+    html += '<div class="empty">当日暂无有效计划</div>';
+  }
+  $('plan').innerHTML = html;
+  const risk = s.risk || {};
+  const paused = Number(risk.paused) === 1;
+  $('risk-summary').textContent = paused ? '已暂停 · 纸面验证' : '仅纸面运行';
+  $('risk-summary').classList.toggle('warning', paused);
+  $('pause').textContent = paused ? '恢复纸面验证' : '暂停纸面验证';
+  $('pause').dataset.paused = paused ? '1' : '0';
+  $('pause').classList.toggle('warning', paused);
+  $('run-dot').classList.toggle('warning', paused || Boolean(s.error));
+  $('run-label').textContent = paused ? '已暂停' : '仅纸面验证';
+}
+
+function renderSummary(s, p) {
+  const a = p.paper, d = s.plan?.diagnostics;
+  const paused = Number(s.risk?.paused) === 1;
+  $('summary-nav').textContent = a ? `${a.nav} 元` : '—';
+  $('summary-cash').textContent = a ? `现金 ${a.cash} 元` : '等待当日估值';
+  $('summary-leader').textContent = d?.leader || '—';
+  $('summary-bond').textContent = d?.leader || d?.bond
+    ? `首选 ${d.leader ? nameOf(d.leader) : '无'} · 债券 ${d.bond ? nameOf(d.bond) + ' ' + d.bond : '现金'}`
+    : '等待今日信号';
+  $('summary-sessions').textContent = `${s.sessions} / 60`;
+  $('summary-drawdown').textContent = s.max_drawdown == null ? '分钟回撤待收盘' : `分钟回撤 ${pct(s.max_drawdown)}`;
+  $('summary-risk').textContent = paused ? '已暂停' : (s.error ? '数据拦截' : '仅纸面运行');
+  $('summary-risk').classList.toggle('paused', paused || Boolean(s.error));
+  $('summary-asof').textContent = d?.asof ? `行情截至 ${d.asof}` : (s.error ? '等待数据恢复' : '等待今日行情');
+}
+
+function renderOrders(o, s) {
+  $('orders').innerHTML = o.stages.length ? `<div class="timeline">` + o.stages.map(r => {
+    const blocked = r.blocked || [];
+    const notes = [];
+    if (r.unverified) notes.push(`<div class="stage-warn">缺少竞价记录 ${esc(r.unverified)} 条</div>`);
+    if (r.complete === false) notes.push('<div class="stage-warn">该日不计入验证进度</div>');
+    if (blocked.length) notes.push(`<div class="stage-error">风控已拦截 ${esc(blocked.length)} 项</div>`);
+    return `<div class="stage">
+      <div class="stage-head"><span class="phase">${esc(phases[r.phase] || r.phase)}</span><span class="stage-time">${esc(fmtTime(r.at))}</span></div>
+      <div class="stage-stats"><span>模拟申报 <b>${esc(r.attempts)}</b></span><span>模拟成交 <b>${esc(r.receipts)}</b></span></div>
+      ${notes.join('')}
+    </div>`;
+  }).join('') + '</div>' : '<div class="empty">等待本日行情与阶段任务</div>';
+  const delivery = s?.delivery;
   if (delivery) {
     $('delivery').textContent = '飞书纸面提醒 · 已受理 ' + delivery.accepted +
       ' 条，发送中 ' + delivery.sending + ' 条，失败 ' + delivery.failed +
       ' 条，重试 ' + delivery.retries + ' 次' +
-      (delivery.last ? ' · 最近更新 ' + delivery.last.slice(11,19) : '');
+      (delivery.last ? ' · 最近更新 ' + fmtTime(delivery.last).slice(11, 19) : '');
+  } else {
+    $('delivery').textContent = '';
   }
-  $('risk-summary').textContent=Number(s.risk.paused)?'已暂停':'仅纸面运行';
-  $('pause').textContent=Number(s.risk.paused)?'恢复纸面验证':'暂停纸面验证';
-  $('pause').dataset.paused=s.risk.paused;
 }
-function renderOrders(o) {
-  $('orders').innerHTML=o.stages.length ? o.stages.map(r=>`<p><b>${phases[r.phase]}</b> · 模拟申报 ${r.attempts} · 成交 ${r.receipts}
-    ${r.unverified?' · 缺少竞价记录 '+r.unverified:''} ${r.complete===false?'该日不计入验证进度':''} ${r.blocked.length?'风控已拦截':''}</p>`).join('') : '<p>等待本日行情</p>';
-}
+
 function renderPortfolio(p) {
-  const a=p.paper;
-  $('portfolio').innerHTML=a ? `<p>净值 <b>${esc(a.nav)} 元</b> · 现金 ${esc(a.cash)} 元</p>
-    <p>盈利周期 ${a.wins}/${a.closed} · 胜率 ${a.closed?(100*a.win_rate).toFixed(2)+'%':'待统计'}</p>
-    <p>${Object.entries(a.positions).map(([s,n])=>esc(s)+' · '+n+' 份').join('<br>')||'当前空仓'}</p>
-    <p class="muted">估值时间 ${esc(p.asof||'等待当日行情')}</p>` : '<p>等待当日价格，暂不估值</p>';
+  const a = p.paper;
+  if (!a) {
+    $('portfolio').innerHTML = '<div class="empty">等待当日价格，暂不估值</div>';
+    return;
+  }
+  const positions = Object.entries(a.positions || {});
+  const positionHtml = positions.length ? `<div class="positions">` + positions.map(([s, n]) =>
+    `<div class="position-row"><span>${esc(nameOf(s))} · ${esc(s)}</span><span>${esc(n)} 份</span></div>`).join('') + '</div>'
+    : '<div class="empty">当前空仓</div>';
+  $('portfolio').innerHTML = `<div class="metric-row">
+      <div class="metric-box"><span class="metric-label">账户净值</span><span class="metric-value">${esc(a.nav)}<span class="metric-unit">元</span></span></div>
+      <div class="metric-box"><span class="metric-label">可用现金</span><span class="metric-value">${esc(a.cash)}<span class="metric-unit">元</span></span></div>
+    </div>
+    <div class="portfolio-meta"><span>盈利周期 ${esc(a.wins)}/${esc(a.closed)}</span><span>完整周期胜率 ${a.closed ? pct(a.win_rate) : '待统计'}</span></div>
+    ${positionHtml}
+    <p class="muted small" style="margin:12px 0 0">估值时间 ${esc(p.asof || '等待当日行情')}</p>`;
 }
+
 function renderPool(status, p) {
   const weights = status.plan?.weights || {};
   const positions = p.paper?.positions || {};
@@ -84,34 +179,67 @@ function renderPool(status, p) {
     const weight = weights[item.symbol];
     const shares = Number(positions[item.symbol] || 0);
     const active = (weight || 0) > 0 || shares > 0;
-    return `<tr${active?' class="active"':''}><td>${esc(item.symbol)}</td><td>${esc(item.name)}</td>
-      <td>${esc(item.group)}</td><td>${weight==null?'—':(weight*100).toFixed(2)+'%'}</td>
-      <td>${shares || '—'}</td></tr>`;
+    const weightHtml = weight == null ? '<span class="holding zero">—</span>' :
+      `<div class="weight-cell"><span>${pct(weight)}</span><div class="bar-track" aria-hidden="true">${weight > 0 ? `<span class="bar-fill" style="width:${Math.min(100, weight * 100).toFixed(2)}%"></span>` : ''}</div></div>`;
+    return `<tr${active ? ' class="active"' : ''}>
+      <td><div class="symbol"><strong>${esc(item.name)}</strong><span>${esc(item.symbol)}</span></div></td>
+      <td><span class="group-tag">${esc(item.group)}</span></td>
+      <td>${weightHtml}</td>
+      <td><span class="holding${shares ? '' : ' zero'}">${shares ? esc(shares) + ' 份' : '—'}</span></td>
+    </tr>`;
   }).join('');
-  $('pool').innerHTML = rows ? `<table><tr><th>代码</th><th>名称</th><th>分组</th><th>目标</th><th>持仓</th></tr>${rows}</table>` : '<p>策略池暂不可用</p>';
+  $('pool').innerHTML = rows ? `<div class="pool-summary"><span>共 ${status.pool.length} 只 ETF</span><span>风险池 12 只</span><span>债券池 3 只</span></div>
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>标的</th><th>分组</th><th>目标权重</th><th>持仓</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>` : '<div class="empty">策略池暂不可用</div>';
 }
+
 function renderHistory(h) {
-  $('history').innerHTML = `<h3>最近计划</h3><ul>${h.plans.slice(0, 10).map(p=>`<li>${esc(p.plan_date)} · ${esc(p.status)} · 债券 ${esc(p.bond_pick)}</li>`).join('')}</ul>
-    <h3>最近成交</h3><ul>${h.fills.slice(0, 10).map(f=>`<li>${esc(f.trade_date)} ${esc(f.trade_time)} ${esc(f.side)} ${esc(f.symbol)} ${f.shares}@${esc(f.price)}</li>`).join('')}</ul>`;
+  const plans = (h.plans || []).slice(0, 10).map(p =>
+    `<div class="history-row"><span>${esc(p.plan_date)}</span><span>${esc(planStates[p.status] || p.status)} · 债券 ${esc(p.bond_pick ? nameOf(p.bond_pick) : '现金')}</span></div>`).join('')
+    || '<div class="empty">暂无历史计划</div>';
+  const fills = (h.fills || []).slice(0, 10).map(f =>
+    `<div class="history-row"><span>${esc(f.trade_date)} ${esc(f.trade_time)}</span><span>${esc(f.side)} ${esc(nameOf(f.symbol))} ${esc(f.shares)}@${esc(f.price)}</span></div>`).join('')
+    || '<div class="empty">暂无纸面成交</div>';
+  $('history').innerHTML = `<div class="history-grid">
+    <div><h3>最近计划</h3><div class="history-list">${plans}</div></div>
+    <div><h3>最近成交</h3><div class="history-list">${fills}</div></div>
+  </div>`;
 }
+
 function renderBacktest(b) {
-  const m = b.metrics;
-  $('backtest').innerHTML = `<table><tr><th>指标</th><th>冻结回测</th></tr>
-    <tr><td>年化</td><td>${(m.cagr*100).toFixed(2)}%</td></tr>
-    <tr><td>分钟最大回撤</td><td>${(m.minute_drawdown*100).toFixed(3)}%</td></tr>
-    <tr><td>收益回撤比</td><td>${m.minute_ratio.toFixed(3)}</td></tr>
-    <tr><td>完整周期胜率</td><td>${(m.win_rate*100).toFixed(2)}% (${m.wins}/${m.closed})</td></tr></table>
-    <p class="muted">${esc(b.note)}</p>`;
+  const m = b.metrics || {};
+  $('backtest').innerHTML = `<div class="metric-grid">
+      <div class="metric-box"><span class="metric-label">年化收益</span><strong class="metric-value">${pct(m.cagr)}</strong></div>
+      <div class="metric-box"><span class="metric-label">分钟最大回撤</span><strong class="metric-value">${(Number(m.minute_drawdown) * 100).toFixed(3)}%</strong></div>
+      <div class="metric-box"><span class="metric-label">收益回撤比</span><strong class="metric-value">${Number(m.minute_ratio).toFixed(3)}</strong></div>
+      <div class="metric-box"><span class="metric-label">完整周期胜率</span><strong class="metric-value">${pct(m.win_rate)}</strong><span class="metric-unit">${esc(m.wins)}/${esc(m.closed)}</span></div>
+    </div>
+    <p class="backtest-note">${esc(b.note)}</p>`;
 }
+
 $('login-form').addEventListener('submit', login);
 $('logout').addEventListener('click', logout);
 $('refresh').addEventListener('click', refresh);
 $('date').addEventListener('change', refresh);
 $('pause').addEventListener('click', async () => {
   const paused = $('pause').dataset.paused === '1';
-  await api('api/dbp/control', {method: 'POST', body: JSON.stringify({paused: !paused, reason: 'ui_toggle'})});
-  refresh();
+  try {
+    await api('api/dbp/control', {method: 'POST', body: JSON.stringify({paused: !paused, reason: 'ui_toggle'})});
+    refresh();
+  } catch (e) {
+    $('risk-summary').textContent = '操作失败: ' + e.message;
+  }
 });
+
+function updateClock() {
+  const stamp = new Date().toLocaleTimeString('zh-CN', {hour12: false, timeZone: 'Asia/Shanghai'});
+  if ($('clock')) $('clock').textContent = stamp;
+}
+updateClock();
+setInterval(updateClock, 30000);
+
 (async function init() {
   try {
     const s = await (await fetch('api/dbp/session', {credentials: 'same-origin'})).json();

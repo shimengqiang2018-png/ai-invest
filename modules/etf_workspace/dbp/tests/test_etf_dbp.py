@@ -200,6 +200,29 @@ class ServerTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_static_dashboard_assets_served(self):
+        with tempfile.TemporaryDirectory() as d:
+            srv = server.make_server(
+                "127.0.0.1", 0, d, secret="s", password_hash=server.password_hash("pw")
+            )
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                for path, marker in (
+                    ("/dbp/", "DBP策略台"),
+                    ("/dbp/theme.js", "ai-invest-theme"),
+                    ("/dbp/app.js", "renderPool"),
+                    ("/dbp/styles.css", "--accent"),
+                ):
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}") as response:
+                        body = response.read().decode("utf-8")
+                        self.assertEqual(response.status, 200)
+                        self.assertIn(marker, body)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

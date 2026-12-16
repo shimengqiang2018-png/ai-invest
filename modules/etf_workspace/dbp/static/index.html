@@ -1,69 +1,120 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-type="software">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f5f7fb">
 <title>DBP策略台 · AI Invest</title>
+<script src="theme.js"></script>
 <link rel="stylesheet" href="styles.css">
+<script src="app.js" defer></script>
 </head>
-<body>
-<header>
-  <h1>DBP策略台 <span class="tag">纯 ETF · 仅纸面验证</span></h1>
-  <nav class="nav"><a href="/workspace">策略总览</a><a href="/etf">ETF交易台</a><a href="/overnight">尾盘选股</a><a href="/dbp/" aria-current="page">DBP策略台</a><a href="/stocks">股票数据</a></nav>
-  <div id="userbox"><span id="user"></span><button id="logout" hidden>退出</button></div>
+<body class="strategy-page">
+<a class="skip" href="#main-content">跳到 DBP 策略台</a>
+<header class="topbar">
+  <a class="brand" href="/workspace"><span class="brand-mark">AI</span><strong>AI INVEST</strong><span class="brand-divider"></span><span class="brand-sub">策略工作台</span></a>
+  <div class="top-actions">
+    <div class="theme-control"><label for="theme-mode">外观</label><select id="theme-mode" data-theme-select aria-label="显示模式"><option value="auto">跟随系统</option><option value="light">日间</option><option value="dark">夜间</option></select></div>
+    <span class="live-status"><span id="run-dot" class="dot"></span><span id="run-label">仅纸面验证</span></span>
+    <time id="clock">--:--:--</time>
+    <span id="user" class="account-name"></span>
+    <button id="logout" class="text-button" type="button" hidden>退出</button>
+  </div>
 </header>
-<main>
-  <section id="login-panel" class="card">
-    <h2>登录</h2>
-    <form id="login-form">
-      <label>用户名 <input id="login-user" value="admin" autocomplete="username"></label>
-      <label>密码 <input id="login-pass" type="password" autocomplete="current-password"></label>
-      <button type="submit">登录</button>
-      <div id="login-error" class="error"></div>
+<nav class="strategy-nav" aria-label="策略导航">
+  <div class="strategy-nav-inner">
+    <span class="strategy-nav-label">策略</span>
+    <a class="strategy-nav-link" href="/workspace">策略总览</a>
+    <a class="strategy-nav-link" href="/etf">ETF交易台</a>
+    <a class="strategy-nav-link" href="/overnight">尾盘选股</a>
+    <a class="strategy-nav-link" href="/dbp/" aria-current="page">DBP策略台</a>
+    <a class="strategy-nav-link" href="/stocks">股票数据</a>
+  </div>
+</nav>
+<main id="main-content" class="workspace">
+  <div class="page-heading">
+    <div>
+      <div class="eyebrow">DYNAMIC BOND / ETF</div>
+      <h1>DBP策略台 <span class="heading-sub">跨市场 ETF 动量轮动 · 动态择债</span></h1>
+      <p class="page-note">盘前限价、三窗口撮合与卖款确认补单的纸面验证台。只生成推送建议，不连接券商、不下实单。</p>
+    </div>
+    <div class="heading-right"><span class="tag"><span class="dot"></span>仅纸面运行</span></div>
+  </div>
+
+  <section id="login-panel" class="panel login-panel">
+    <div class="login-copy">
+      <span class="eyebrow">PRIVATE WORKSPACE</span>
+      <h2>登录 DBP 策略台</h2>
+      <p class="page-note">与 ETF 交易台共用账号。仅用于查看纸面计划与验证进度。</p>
+    </div>
+    <form id="login-form" class="login-form">
+      <label for="login-user">用户名 <input id="login-user" type="text" value="admin" autocomplete="username" required></label>
+      <label for="login-pass">密码 <input id="login-pass" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="button primary login-submit">登录</button>
+      <div id="login-error" class="error" role="alert"></div>
     </form>
   </section>
-  <section id="app" hidden>
-    <div class="toolbar">
-      <label>日期 <input id="date" type="date"></label>
-      <button id="refresh">刷新</button>
-      <button id="pause"></button>
-      <span id="risk-summary"></span>
+
+  <div id="app" hidden>
+    <section class="panel control-panel" aria-label="日期与运行控制">
+      <div class="control-row">
+        <div class="toolbar-field"><label for="date">查看日期</label><input id="date" type="date"></div>
+        <div class="toolbar-actions"><button id="refresh" class="button primary" type="button">刷新数据</button><button id="pause" class="button" type="button">暂停纸面验证</button></div>
+        <span id="risk-summary" class="tag control-tag">仅纸面运行</span>
+      </div>
+    </section>
+
+    <section class="summary-strip" aria-label="运行摘要">
+      <article class="summary-item"><span class="summary-label">纸面净值</span><strong class="summary-value" id="summary-nav">—</strong><span class="summary-caption" id="summary-cash">等待当日估值</span></article>
+      <article class="summary-item"><span class="summary-label">动量首选 / 动态债券</span><strong class="summary-value" id="summary-leader">—</strong><span class="summary-caption" id="summary-bond">等待今日信号</span></article>
+      <article class="summary-item"><span class="summary-label">验证进度</span><strong class="summary-value" id="summary-sessions">0 / 60</strong><span class="summary-caption" id="summary-drawdown">分钟回撤待收盘</span></article>
+      <article class="summary-item"><span class="summary-label">运行状态</span><strong class="summary-value" id="summary-risk">仅纸面运行</strong><span class="summary-caption" id="summary-asof">等待今日行情</span></article>
+    </section>
+
+    <div class="dbp-layout">
+      <div class="dbp-main">
+        <section class="panel" aria-labelledby="plan-title">
+          <div class="section-head"><div><h2 id="plan-title">今日计划</h2><span class="section-sub">目标权重与信号依据</span></div><span id="plan-tag" class="tag">等待加载</span></div>
+          <div id="plan" class="panel-body"></div>
+        </section>
+
+        <section class="panel" aria-labelledby="pool-title">
+          <div class="section-head"><div><h2 id="pool-title">策略池</h2><span class="section-sub">15 只 ETF · 目标权重与持仓</span></div><span class="tag">风险 12 + 债券 3</span></div>
+          <div id="pool" class="panel-body"></div>
+          <p class="panel-note">风险池 12 只（A股宽基 4 / 海外 6 / 商品 2）+ 债券池 3 只。纳指两只按前 21 日成交额择优；债券按 120 日收益减回撤动态择优。</p>
+        </section>
+
+        <section class="panel" aria-labelledby="history-title">
+          <div class="section-head"><div><h2 id="history-title">历史记录</h2><span class="section-sub">最近计划与纸面成交</span></div></div>
+          <div id="history" class="panel-body"></div>
+        </section>
+      </div>
+
+      <aside class="dbp-side">
+        <section class="panel" aria-labelledby="orders-title">
+          <div class="section-head"><div><h2 id="orders-title">分时模拟记录</h2><span class="section-sub">盘前 / 开盘 / 首轮 / 收盘</span></div></div>
+          <div class="panel-body"><div id="orders"></div><p id="delivery" class="delivery-note"></p></div>
+        </section>
+
+        <section class="panel" aria-labelledby="portfolio-title">
+          <div class="section-head"><div><h2 id="portfolio-title">纸面账户</h2><span class="section-sub">净值、持仓与完整周期胜率</span></div></div>
+          <div id="portfolio" class="panel-body"></div>
+        </section>
+
+        <section class="panel" aria-labelledby="progress-title">
+          <div class="section-head"><div><h2 id="progress-title">验证进度</h2><span class="section-sub">60 个完整交易日纸面跟踪</span></div></div>
+          <div id="progress" class="panel-body"></div>
+          <p class="panel-note">起始资金 60,000 元，闲置现金不计息。佣金万分之 0.5，每笔最低 0.2 元。满 60 个交易日后仍须人工验收。</p>
+        </section>
+
+        <section class="panel" aria-labelledby="backtest-title">
+          <div class="section-head"><div><h2 id="backtest-title">历史模拟与风险</h2><span class="section-sub">冻结回测摘要</span></div></div>
+          <div id="backtest" class="panel-body"></div>
+        </section>
+      </aside>
     </div>
-    <div class="grid">
-      <div class="card">
-        <h2>信号状态</h2>
-        <div id="plan"></div>
-      </div>
-      <div class="card">
-        <h2>分时模拟记录</h2>
-        <div id="orders"></div>
-        <p class="muted" id="delivery"></p>
-      </div>
-      <div class="card">
-        <h2>纸面账户</h2>
-        <div id="portfolio"></div>
-      </div>
-      <div class="card">
-        <h2>策略池（15 只 ETF）</h2>
-        <div id="pool"></div>
-        <p class="muted">风险池 12 只（A股宽基 4 / 海外 6 / 商品 2）+ 债券池 3 只。纳指两只按前 21 日成交额择优；债券按 120 日收益减回撤动态择优。</p>
-      </div>
-      <div class="card">
-        <h2>验证进度</h2>
-        <div id="progress"></div>
-        <p class="muted">起始资金 60,000 元，闲置现金不计息。佣金万分之 0.5，每笔最低 0.2 元。飞书按分钟提醒纸面申报和模拟成交，最终以窗口结算为准。不会下实单。满 60 个交易日后仍须人工验收。</p>
-      </div>
-      <div class="card">
-        <h2>历史</h2>
-        <div id="history"></div>
-      </div>
-      <div class="card">
-        <h2>历史模拟与风险</h2>
-        <div id="backtest"></div>
-      </div>
-    </div>
-  </section>
+    <footer><span>DBP策略台 · 纸面验证</span><span>不自动下单 · 不保证收益 · 数据异常时 fail-closed</span></footer>
+  </div>
 </main>
-<script src="app.js"></script>
 </body>
 </html>
