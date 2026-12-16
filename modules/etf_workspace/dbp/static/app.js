@@ -36,9 +36,9 @@ async function refresh() {
       api('api/dbp/status?date=' + date), api('api/dbp/orders?date=' + date),
       api('api/dbp/portfolio?date=' + date), api('api/dbp/history?limit=50'), api('api/dbp/backtest')
     ]);
-    renderStatus(status); renderOrders(orders); renderPortfolio(portfolio); renderHistory(history); renderBacktest(backtest);
+    renderStatus(status); renderOrders(orders); renderPortfolio(portfolio); renderPool(status, portfolio); renderHistory(history); renderBacktest(backtest);
   } catch (e) {
-    for(const id of ['orders','portfolio','history','progress','backtest','delivery']) $(id).replaceChildren();
+    for(const id of ['orders','portfolio','pool','history','progress','backtest','delivery']) $(id).replaceChildren();
     $('plan').textContent='读取失败，请刷新重试';
   }
 }
@@ -76,6 +76,19 @@ function renderPortfolio(p) {
     <p>盈利周期 ${a.wins}/${a.closed} · 胜率 ${a.closed?(100*a.win_rate).toFixed(2)+'%':'待统计'}</p>
     <p>${Object.entries(a.positions).map(([s,n])=>esc(s)+' · '+n+' 份').join('<br>')||'当前空仓'}</p>
     <p class="muted">估值时间 ${esc(p.asof||'等待当日行情')}</p>` : '<p>等待当日价格，暂不估值</p>';
+}
+function renderPool(status, p) {
+  const weights = status.plan?.weights || {};
+  const positions = p.paper?.positions || {};
+  const rows = (status.pool || []).map(item => {
+    const weight = weights[item.symbol];
+    const shares = Number(positions[item.symbol] || 0);
+    const active = (weight || 0) > 0 || shares > 0;
+    return `<tr${active?' class="active"':''}><td>${esc(item.symbol)}</td><td>${esc(item.name)}</td>
+      <td>${esc(item.group)}</td><td>${weight==null?'—':(weight*100).toFixed(2)+'%'}</td>
+      <td>${shares || '—'}</td></tr>`;
+  }).join('');
+  $('pool').innerHTML = rows ? `<table><tr><th>代码</th><th>名称</th><th>分组</th><th>目标</th><th>持仓</th></tr>${rows}</table>` : '<p>策略池暂不可用</p>';
 }
 function renderHistory(h) {
   $('history').innerHTML = `<h3>最近计划</h3><ul>${h.plans.slice(0, 10).map(p=>`<li>${esc(p.plan_date)} · ${esc(p.status)} · 债券 ${esc(p.bond_pick)}</li>`).join('')}</ul>

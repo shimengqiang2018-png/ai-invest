@@ -16,6 +16,7 @@ button { cursor:pointer; background:var(--accent); color:#fff; border-color:tran
 table { width:100%; border-collapse:collapse; font-size:13px; }
 th, td { text-align:left; padding:5px 6px; border-bottom:1px solid var(--border); }
 th { color:var(--muted); font-weight:500; }
+tr.active td { font-weight:600; color:var(--fg); }
 .muted { color:var(--muted); font-size:12px; } .error { color:#f87171; font-size:12px; margin-top:8px; }
 @media (max-width:640px) { .grid { grid-template-columns:1fr; } main { padding:10px; } }
 

@@ -26,11 +26,32 @@ if __package__ in (None, ""):
 
 from modules.etf_workspace.dbp import account, audit, data  # noqa: E402
 from modules.etf_workspace.dbp.store import Store, now_iso  # noqa: E402
-from modules.etf_workspace.dbp.strategy import reference  # noqa: E402
+from modules.etf_workspace.dbp.strategy import factors, reference  # noqa: E402
 from tools.service_logging import exception_text  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 SESSION_COOKIE = "dbp_session"
+POOL_META = (
+    ("510300", "沪深300ETF", "A股宽基"),
+    ("510500", "中证500ETF", "A股宽基"),
+    ("159915", "创业板ETF", "A股宽基"),
+    ("510880", "上证红利ETF", "A股宽基"),
+    ("513500", "标普500ETF", "海外"),
+    ("513100", "纳指ETF", "海外"),
+    ("159941", "纳指ETF(广发)", "海外"),
+    ("513030", "德国ETF", "海外"),
+    ("513520", "日经ETF", "海外"),
+    ("159920", "恒生ETF", "海外"),
+    ("518880", "黄金ETF", "商品"),
+    ("159985", "豆粕ETF", "商品"),
+    ("511010", "国债ETF", "债券"),
+    ("511220", "城投债ETF", "债券"),
+    ("511260", "十年国债ETF", "债券"),
+)
+
+
+def pool_info():
+    return [dict(symbol=code, name=name, group=group) for code, name, group in POOL_META]
 
 
 def password_hash(password, salt=None):
@@ -314,6 +335,7 @@ class Handler(BaseHTTPRequestHandler):
             sessions=total[0],
             max_drawdown=total[1],
             error=last,
+            pool=pool_info(),
             reference=reference.parity_summary(),
         )
 

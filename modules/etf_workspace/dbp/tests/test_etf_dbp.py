@@ -9,7 +9,7 @@ from decimal import Decimal as D
 
 from modules.etf_workspace.dbp import account, risk, scheduler
 from modules.etf_workspace.dbp.store import Store
-from modules.etf_workspace.dbp.strategy import orders, reference
+from modules.etf_workspace.dbp.strategy import factors, orders, reference
 from modules.etf_workspace.dbp import server
 
 
@@ -171,6 +171,8 @@ class ServerTests(unittest.TestCase):
                 )
                 data = json.loads(urllib.request.urlopen(req).read())
                 self.assertIn("plan", data)
+                self.assertEqual(len(data["pool"]), 15)
+                self.assertEqual({x["symbol"] for x in data["pool"]}, set(factors.POOL))
                 body = json.dumps(
                     {
                         "symbol": "510300",
