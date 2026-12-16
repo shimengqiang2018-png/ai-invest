@@ -315,13 +315,17 @@ class Handler(BaseHTTPRequestHandler):
                 )
             ]
             errors = c.execute(
-                "SELECT detail_json FROM events WHERE plan_date=? AND event_type='paper_fail_closed' ORDER BY id DESC LIMIT 1",
+                "SELECT detail_json, created_at FROM events WHERE plan_date=? AND event_type='paper_fail_closed' ORDER BY id ASC",
                 (day,),
-            ).fetchone()
+            ).fetchall()
             delivery = audit.deliveries(c, day)
-            last = json.loads(errors[0]) if errors else None
-            if last and last.get("phase") in phases:
-                last = None
+            last = None
+            for row in errors:
+                detail = json.loads(row[0])
+                if detail.get("phase") not in phases:
+                    detail["at"] = row[1]
+                    last = detail
+                    break
         out = None
         if plan:
             out = dict(plan)

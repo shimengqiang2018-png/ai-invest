@@ -66,7 +66,8 @@ function renderStatus(s) {
   const kind = planKinds[d?.kind] || '无新调仓';
   let html = '';
   if (s.error) {
-    html += `<div class="notice warning" role="status"><span>已拦截</span><span>${esc(s.error.reason)}</span></div>`;
+    const at = s.error.at ? fmtTime(s.error.at) : '';
+    html += `<div class="notice warning" role="status"><span>已拦截${at ? ' · ' + esc(at) : ''}</span><span>${esc(s.error.reason)}</span></div>`;
   }
   if (p) {
     $('plan-tag').textContent = state + (d?.kind ? ' · ' + kind : '');
@@ -110,7 +111,7 @@ function renderStatus(s) {
   $('pause').dataset.paused = paused ? '1' : '0';
   $('pause').classList.toggle('warning', paused);
   $('run-dot').classList.toggle('warning', paused || Boolean(s.error));
-  $('run-label').textContent = paused ? '已暂停' : '仅纸面验证';
+  $('run-label').textContent = paused ? '已暂停' : (s.error ? '今日已拦截' : '仅纸面验证');
 }
 
 function renderSummary(s, p) {
@@ -124,9 +125,9 @@ function renderSummary(s, p) {
     : '等待今日信号';
   $('summary-sessions').textContent = `${s.sessions} / 60`;
   $('summary-drawdown').textContent = s.max_drawdown == null ? '分钟回撤待收盘' : `分钟回撤 ${pct(s.max_drawdown)}`;
-  $('summary-risk').textContent = paused ? '已暂停' : (s.error ? '数据拦截' : '仅纸面运行');
+  $('summary-risk').textContent = paused ? '已暂停' : (s.error ? '今日已拦截' : '仅纸面运行');
   $('summary-risk').classList.toggle('paused', paused || Boolean(s.error));
-  $('summary-asof').textContent = d?.asof ? `行情截至 ${d.asof}` : (s.error ? '等待数据恢复' : '等待今日行情');
+  $('summary-asof').textContent = d?.asof ? `行情截至 ${d.asof}` : (s.error ? '今日不计入进度 · 下一交易日重试' : '等待今日行情');
 }
 
 function renderOrders(o, s) {
