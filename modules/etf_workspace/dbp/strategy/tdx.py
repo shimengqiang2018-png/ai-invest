@@ -687,13 +687,82 @@ def _parse_tick_bars(bars, day):
     return out
 
 
-def _minutes_from_client(client, symbol, market, decimals, day):
+def _parse_minute_kline(bars, day, cutoff=None):
+    if not isinstance(bars, (list, tuple)) or not bars:
+        raise ValueError("TDX 1分钟K线为空")
+    day_stamp = day.isoformat()
+    out = {}
+    last = None
+    for bar in bars:
+        if not isinstance(bar, dict):
+            raise ValueError("TDX 1分钟K线格式异常")
+        stamp = bar.get("datetime")
+        if not isinstance(stamp, (datetime, date)):
+            raise ValueError("TDX 1分钟K线缺少时间戳")
+        if isinstance(stamp, date) and not isinstance(stamp, datetime):
+            continue
+        if stamp.date().isoformat() != day_stamp:
+            continue
+        hm = stamp.strftime("%H%M")
+        if hm not in SESSION_STAMPS:
+            raise ValueError(f"TDX 1分钟K线时间异常 {hm}")
+        if last is not None and hm <= last:
+            raise ValueError("TDX 1分钟K线乱序或重复")
+        last = hm
+        try:
+            close = float(bar["close"])
+            volume = float(bar["vol"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError("TDX 1分钟K线字段缺失或类型异常") from error
+        if not math.isfinite(close) or close <= 0:
+            raise ValueError("TDX 1分钟K线价格无效")
+        if not math.isfinite(volume) or volume < 0:
+            raise ValueError("TDX 1分钟K线成交量无效")
+        shares = int(round(volume))
+        if abs(volume - shares) > 0.51:
+            raise ValueError("TDX 1分钟K线成交量无效")
+        out[hm] = (round(close, 4), shares)
+    if not out:
+        raise ValueError(f"TDX 1分钟K线缺少 {day_stamp}")
+    limit = cutoff or last
+    if limit not in SESSION_STAMPS:
+        raise ValueError(f"无效分时截止时间 {limit}")
+    index = SESSION_STAMPS.index(limit)
+    expected = SESSION_STAMPS[: index + 1]
+    for hm in expected:
+        if hm not in out:
+            raise ValueError(f"TDX 1分钟K线缺少 {hm} 分钟")
+    return {hm: out[hm] for hm in expected}
+
+
+def _tick_minutes_from_client(client, symbol, market, decimals, day):
     _configure_decimal(client, market, symbol, decimals)
     bars = client.get_tick_chart(market, symbol, day, 0, TICK_CHART_COUNT)
     if not bars and day == date.today():
         # Some servers only expose the live day through the current-day parser.
         bars = client.get_tick_chart(market, symbol, None, 0, TICK_CHART_COUNT)
     return _parse_tick_bars(bars, day)
+
+
+def _minutes_from_client(client, symbol, market, decimals, day, cutoff=None):
+    _configure_decimal(client, market, symbol, decimals)
+    kline_error = None
+    try:
+        bars = client.get_kline(
+            market, symbol, PERIOD.MIN_1, start=0, count=800, times=1, adjust=ADJUST.NONE
+        )
+        return _parse_minute_kline(bars, day, cutoff)
+    except Exception as error:
+        kline_error = error
+    try:
+        result = _tick_minutes_from_client(client, symbol, market, decimals, day)
+    except Exception as tick_error:
+        raise ValueError(
+            f"TDX 分时校验失败 (1分钟K线: {_short_error(kline_error)}; 分时图: {_short_error(tick_error)})"
+        ) from tick_error
+    if cutoff:
+        _validated_minutes(result, cutoff)
+    return result
 
 
 def _validated_minutes(result, cutoff):
@@ -726,7 +795,7 @@ def minutes(
     return _execute(
         label,
         lambda client: _minutes_from_client(
-            client, normalized, market, decimals, target
+            client, normalized, market, decimals, target, cutoff
         ),
         validate=lambda result: _validated_minutes(result, cutoff),
     )

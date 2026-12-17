@@ -142,7 +142,7 @@ def sessions(anchor, day):
         d += timedelta(days=1)
 
 
-def merge(base, updates):
+def merge(base, updates, day=None):
     for s, values in updates.items():
         existing = base[s]
         last = max(existing)
@@ -151,11 +151,16 @@ def merge(base, updates):
         scale = existing[last] / values[last] if s in ("QQQ", "SPY") else 1.0
         if not 0.97 <= scale <= 1.03:
             raise ValueError("海外复权基准异常 " + s)
-        existing.update(
-            (d, v * scale)
-            for d, v in values.items()
-            if d > last or d not in existing
-        )
+        unconsumed_after = None
+        if day and s == "DEXUSEU":
+            unconsumed_after = (
+                date.fromisoformat(day) - timedelta(days=EUR_LAG_DAYS)
+            ).isoformat()
+        for d, v in values.items():
+            if d > last or d not in existing:
+                existing[d] = v * scale
+            elif unconsumed_after is not None and d > unconsumed_after:
+                existing[d] = v
     base["VIX_OPTIONS"].update({d: v for d, v in updates["VIX"].items() if d > max(base["VIX_OPTIONS"])})
 
 
@@ -172,7 +177,7 @@ def extend(doc, day, domestic, updates, source):
     if set(updates) != set(doc["series"]) - {"VIX_OPTIONS"}:
         raise ValueError("海外因子输入不完整")
     feeds.validate_overseas(day, updates, _anchors(doc))
-    merge(doc["series"], updates)
+    merge(doc["series"], updates, day)
     macro = Overseas(doc["series"])
     actions = _verified_actions()
     for s in POOL:

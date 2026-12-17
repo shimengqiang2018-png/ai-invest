@@ -318,6 +318,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/dbp/status":
                 return self.send_json(200, self.status(day))
+            if path == "/api/dbp/readiness":
+                if not self.require_auth():
+                    return
+                return self.send_json(200, self.readiness(day))
             if path == "/api/dbp/orders":
                 return self.send_json(200, self.orders(day, q))
             if path == "/api/dbp/portfolio":
@@ -418,6 +422,17 @@ class Handler(BaseHTTPRequestHandler):
                     detail["at"] = row[1]
                     last = detail
                     break
+            if last is None:
+                row = c.execute(
+                    """SELECT detail_json, created_at FROM events
+                       WHERE plan_date=? AND event_type IN ('prefetch_failure','task_failure')
+                       ORDER BY id DESC LIMIT 1""",
+                    (day,),
+                ).fetchone()
+                if row:
+                    detail = json.loads(row[0])
+                    detail["at"] = row[1]
+                    last = detail
         out = None
         if plan:
             out = dict(plan)
@@ -436,6 +451,34 @@ class Handler(BaseHTTPRequestHandler):
             pool=pool_info(),
             reference=reference.parity_summary(),
         )
+
+    def readiness(self, day):
+        """Read-only business readiness summary for operations acceptance."""
+        with self.store.connect() as conn:
+            latest = conn.execute(
+                "SELECT day,phase,created_at FROM paper_windows ORDER BY created_at DESC LIMIT 1"
+            ).fetchone()
+            unclosed = [r[0] for r in conn.execute(
+                "SELECT plan_date FROM daily_plans WHERE status='paper' ORDER BY plan_date"
+            )]
+            counts = conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(complete),0) FROM paper_sessions"
+            ).fetchone()
+            coverage = conn.execute(
+                "SELECT snapshot_key,fetched_at FROM data_snapshots ORDER BY fetched_at DESC LIMIT 1"
+            ).fetchone()
+            risk = self.store.get_risk()
+        return {
+            "day": day,
+            "latest_window": dict(latest) if latest else None,
+            "unclosed_plans": unclosed,
+            "complete_sessions": int(counts[1]),
+            "total_sessions": int(counts[0]),
+            "data_coverage": dict(coverage) if coverage else None,
+            "risk": risk,
+            "ready": not unclosed and not int(risk.get("breaker_active") or 0)
+            and not int(risk.get("pending_reconcile") or 0),
+        }
 
     def orders(self, day, q):
         with self.store.connect() as c:
