@@ -14,7 +14,7 @@ from statistics import median
 from tools.trading_calendar import previous_session, trading_day
 from . import engine, feeds
 from .factors import POOL
-from .macro import Overseas
+from .macro import EUR_LAG_DAYS, Overseas
 
 CONFIG = Path(__file__).resolve().parents[1] / "config"
 VERSION = "dbp-paper-v2"

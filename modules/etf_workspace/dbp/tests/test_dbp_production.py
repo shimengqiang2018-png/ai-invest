@@ -84,6 +84,18 @@ class FailureAlertTests(unittest.TestCase):
 
 
 class RollingStateTests(unittest.TestCase):
+    def test_live_merge_backfills_late_eur_inside_unconsumed_window(self):
+        base = {
+            "DEXUSEU": {"2026-12-15": 1.1},
+            "VIX_OPTIONS": {"2026-12-14": 1.0},
+        }
+        updates = {
+            "DEXUSEU": {"2026-12-15": 1.1, "2026-12-11": 1.05},
+            "VIX": {"2026-12-15": 1.0},
+        }
+        live.merge(base, updates, "2026-12-17")
+        self.assertEqual(base["DEXUSEU"]["2026-12-11"], 1.05)
+
     def test_seed_uses_runtime_state_and_never_rolls_back(self):
         with TemporaryDirectory() as tmp:
             base = live.seed()
