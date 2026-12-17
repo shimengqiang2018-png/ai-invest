@@ -52,8 +52,13 @@ class Store:
                 ("breaker_nav", "TEXT"),
                 ("breaker_worst", "TEXT"),
             ):
-                if name not in columns:
+                if name in columns:
+                    continue
+                try:
                     conn.execute(f"ALTER TABLE risk_state ADD COLUMN {name} {ddl}")
+                except sqlite3.OperationalError as error:
+                    if "duplicate column" not in str(error).lower():
+                        raise
             conn.execute(
                 "INSERT OR IGNORE INTO risk_state(id, paused, peak_nav, last_drawdown, updated_at) "
                 "VALUES (1, 0, '60000', '0', ?)",
