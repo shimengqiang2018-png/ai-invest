@@ -4,6 +4,7 @@ import contextvars
 import csv
 import http.client
 import importlib
+import inspect
 import io
 import json
 import math
@@ -265,10 +266,19 @@ def _valid_daily(source, data, required_days):
     return out
 
 
-def _tdx_daily(s, adj):
+def _accepts_param(function, name):
+    try:
+        return name in inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _tdx_daily(s, adj, required_days=()):
     if s.startswith("us"):
         raise RuntimeError("TDX 不支持美股代码")
     module = _tdx_module()
+    if required_days and _accepts_param(module.daily, "required_days"):
+        return module.daily(s, adjusted=adj == "qfq", required_days=required_days)
     return module.daily(s, adjusted=adj == "qfq")
 
 
@@ -312,7 +322,7 @@ def tencent(s, adj="qfq", required_days=()):
         {
             "tencent": lambda: _tencent_daily(s, adj),
             "sina": lambda: _sina_daily_source(s, adj),
-            "tdx": lambda: _tdx_daily(s, adj),
+            "tdx": lambda: _tdx_daily(s, adj, required_days),
         },
         f"{s} {adj or 'raw'}",
         lambda source, rows: _valid_daily(source, rows, required_days),
@@ -343,10 +353,32 @@ def _us_sessions(values):
     return {d: v for d, v in values.items() if us_trading_day(d)}
 
 
-def etf(s):
+def _us_continuous(values):
+    if not values:
+        return False
+    keys = sorted(values)
     try:
-        return _us_sessions(yahoo(s)), "Yahoo"
-    except RuntimeError:
+        start = date.fromisoformat(keys[0])
+        end = date.fromisoformat(keys[-1])
+    except ValueError:
+        return False
+    cursor = start
+    while cursor <= end:
+        if us_trading_day(cursor) and cursor.isoformat() not in values:
+            return False
+        cursor += timedelta(days=1)
+    return True
+
+
+def etf(s, expected=None):
+    try:
+        values = _us_sessions(yahoo(s))
+        if expected and expected not in values:
+            raise RuntimeError(f"Yahoo {s} 缺少 {expected}")
+        if not _us_continuous(values):
+            raise RuntimeError(f"Yahoo {s} 美股交易日序列断档")
+        return values, "Yahoo"
+    except (RuntimeError, ValueError, OSError, KeyError):
         ticker = {"QQQ": "usQQQ.OQ", "SPY": "usSPY.AM"}[s]
         return _us_sessions({d: r[0] for d, r in tencent(ticker).items()}), "Tencent"
 
@@ -599,7 +631,7 @@ def overseas(day, *, anchors=None):
         return cached
     expected = prior_us_session(day)
     jobs = {s: (cboe, s, expected) for s in ("VIX", "VIX3M", "VIX9D", "VXN")}
-    jobs.update({s: (etf, s) for s in ("QQQ", "SPY")})
+    jobs.update({s: (etf, s, expected) for s in ("QQQ", "SPY")})
     jobs.update({s: (currency, s) for s in ("CNY=X", "DEXUSEU")})
     results = parallel(jobs)
     values = {s: {d: v for d, v in x.items() if d < day} for s, (x, _) in results.items()}
@@ -650,10 +682,12 @@ def _valid_minutes(source, data, cutoff):
     return out
 
 
-def _tdx_minutes(symbol, day):
+def _tdx_minutes(symbol, day, cutoff=None):
     if symbol.startswith("us"):
         raise RuntimeError("TDX 不支持美股代码")
     module = _tdx_module()
+    if cutoff and _accepts_param(module.minutes, "cutoff"):
+        return module.minutes(symbol, day, cutoff=cutoff)
     return module.minutes(symbol, day)
 
 
@@ -698,7 +732,7 @@ def minutes(symbol, day, cutoff=None):
         {
             "tencent": lambda: _tencent_minutes(symbol, day),
             "sina": lambda: _sina_minutes_source(symbol, day),
-            "tdx": lambda: _tdx_minutes(symbol, day),
+            "tdx": lambda: _tdx_minutes(symbol, day, cutoff),
         },
         f"{symbol} {day} 分时",
         lambda source, rows: _valid_minutes(source, rows, cutoff),

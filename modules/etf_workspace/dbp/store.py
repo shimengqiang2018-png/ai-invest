@@ -41,6 +41,19 @@ class Store:
         schema = (MODULE_ROOT / "schema.sql").read_text()
         with self.connect() as conn:
             conn.executescript(schema)
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(risk_state)")}
+            for name, ddl in (
+                ("breaker_active", "INTEGER NOT NULL DEFAULT 0"),
+                ("pending_reconcile", "INTEGER NOT NULL DEFAULT 0"),
+                ("breaker_day", "TEXT"),
+                ("breaker_phase", "TEXT"),
+                ("breaker_reason", "TEXT"),
+                ("breaker_peak", "TEXT"),
+                ("breaker_nav", "TEXT"),
+                ("breaker_worst", "TEXT"),
+            ):
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE risk_state ADD COLUMN {name} {ddl}")
             conn.execute(
                 "INSERT OR IGNORE INTO risk_state(id, paused, peak_nav, last_drawdown, updated_at) "
                 "VALUES (1, 0, '60000', '0', ?)",
@@ -74,7 +87,11 @@ class Store:
             return dict(row) if row else {"paused": 0, "peak_nav": "60000", "last_drawdown": "0"}
 
     def update_risk(self, **fields):
-        allowed = {"paused", "peak_nav", "last_drawdown"}
+        allowed = {
+            "paused", "peak_nav", "last_drawdown", "breaker_active",
+            "pending_reconcile", "breaker_day", "breaker_phase", "breaker_reason",
+            "breaker_peak", "breaker_nav", "breaker_worst",
+        }
         sets = []
         args = []
         for key, value in fields.items():

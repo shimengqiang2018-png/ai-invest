@@ -303,7 +303,7 @@ class DomesticWindowTests(unittest.TestCase):
         ):
             bars = data.minute_tapes(self.day, [self.symbol], "0932")[self.symbol]
         sina.assert_called_once()
-        tdx.assert_called_once_with(self.symbol, self.day)
+        tdx.assert_called_once_with(self.symbol, self.day, "0932")
         self.assertEqual(bars, {"0931": (4.05, 800), "0932": (4.05, 0)})
 
     def test_no_source_can_supply_the_required_session(self):

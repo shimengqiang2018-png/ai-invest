@@ -171,7 +171,7 @@ def trace(plan, tapes, fills, high, *, previous=None):
             if stamp == "0925":
                 prices[f["symbol"]] = D(f["price"])
         for s in positions:
-            if stamp in tapes[s] and tapes[s][stamp][1] > 0:
+            if stamp in tapes[s]:
                 prices[s] = D(str(tapes[s][stamp][0]))
         nav = cash + sum(prices[s] * n for s, n in positions.items())
         if stamp == boundary:

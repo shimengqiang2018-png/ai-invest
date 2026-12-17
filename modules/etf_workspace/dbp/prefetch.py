@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -10,7 +11,7 @@ if __package__ in (None, ""):
     sys.path[:0] = [str(Path(__file__).resolve().parents[3])]
 
 from . import audit  # noqa: E402
-from .strategy import feeds  # noqa: E402
+from .strategy import feeds, live  # noqa: E402
 from .store import now_cn, now_iso  # noqa: E402
 from tools.trading_calendar import trading_day  # noqa: E402
 
@@ -25,7 +26,9 @@ def main(argv=None):
         print(json.dumps({"status": "holiday", "day": day}))
         return 0
     try:
-        values, sources = feeds.overseas(day)
+        runtime = os.environ.get("ETF_DBP_RUNTIME") or None
+        doc = live.seed(runtime)
+        values, sources = feeds.overseas(day, anchors=live._anchors(doc))
     except Exception as exc:
         audit.log("prefetch_failure", day=day, reason=str(exc)[:240])
         print(json.dumps({"status": "failed", "day": day, "error": str(exc)[:240]}, ensure_ascii=False))

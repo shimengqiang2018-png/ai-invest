@@ -150,7 +150,11 @@ def merge(base, updates):
         scale = existing[last] / values[last] if s in ("QQQ", "SPY") else 1.0
         if not 0.97 <= scale <= 1.03:
             raise ValueError("海外复权基准异常 " + s)
-        existing.update((d, v * scale) for d, v in values.items() if d > last)
+        existing.update(
+            (d, v * scale)
+            for d, v in values.items()
+            if d > last or d not in existing
+        )
     base["VIX_OPTIONS"].update({d: v for d, v in updates["VIX"].items() if d > max(base["VIX_OPTIONS"])})
 
 
@@ -170,6 +174,15 @@ def extend(doc, day, domestic, updates, source):
     merge(doc["series"], updates)
     macro = Overseas(doc["series"])
     actions = _verified_actions()
+    for s in POOL:
+        raw, adjusted = domestic[s, ""], domestic[s, "qfq"]
+        prior = state["hist"][s][-1]
+        if start not in raw or start not in adjusted:
+            raise ValueError(f"{s} 缺少 {start} 的完整日线")
+        if abs(raw[start][0] - prior[4]) > 0.00051:
+            raise ValueError(f"{s} 历史价格不连续")
+        if not _adjustment_explained(actions, s, start, raw[start][0], adjusted[start][0]):
+            raise ValueError(f"{s} 发现分红或拆分，须复核账户与行情再续算")
     previous = start
     for d in sessions(start, day):
         if previous != start:

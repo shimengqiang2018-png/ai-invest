@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import date as _date
 from decimal import Decimal as D, InvalidOperation
 import json
+from pathlib import Path
 
 from .store import now_iso
 from .strategy.orders import commission
@@ -56,15 +57,55 @@ def _has_corporate_actions(conn):
     return row is not None
 
 
-def _load_actions(conn, kind):
-    if not _has_corporate_actions(conn):
+def _configured_actions():
+    path = Path(__file__).resolve().parent / "config" / "corporate_actions_v1.json"
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, ValueError, KeyError):
         return []
-    return [
-        dict(r)
-        for r in conn.execute(
-            "SELECT * FROM corporate_actions WHERE account_kind=? ORDER BY ex_date, symbol", (kind,)
-        ).fetchall()
-    ]
+    rows = []
+    for item in raw.get("actions", []):
+        if not item.get("verified"):
+            continue
+        rows.append(
+            {
+                "account_kind": "paper",
+                "ex_date": str(item["ex_date"]),
+                "symbol": str(item["symbol"]),
+                "share_factor": str(item.get("share_factor", "1")),
+                "cash_per_share": str(item.get("cash_per_share", "0")),
+                "pay_date": str(item.get("pay_date") or item["ex_date"]),
+            }
+        )
+    return rows
+
+
+def _load_actions(conn, kind):
+    rows = []
+    if _has_corporate_actions(conn):
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM corporate_actions WHERE account_kind=? ORDER BY ex_date, symbol", (kind,)
+            ).fetchall()
+        ]
+    if kind == "paper":
+        known = {(row["ex_date"], row["symbol"]): row for row in rows}
+        for row in _configured_actions():
+            key = (row["ex_date"], row["symbol"])
+            existing = known.get(key)
+            if existing is not None:
+                if (
+                    existing.get("share_factor") != row["share_factor"]
+                    or existing.get("cash_per_share") != row["cash_per_share"]
+                    or (existing.get("pay_date") or existing["ex_date"]) != row["pay_date"]
+                ):
+                    raise ValueError(f"公司行动记录冲突 {row['ex_date']} {row['symbol']}")
+                continue
+            rows.append(row)
+            known[key] = row
+    rows.sort(key=lambda row: (row["ex_date"], row["symbol"]))
+    return rows
 
 
 def _cutoff(as_of):

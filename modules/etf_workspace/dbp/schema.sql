@@ -64,6 +64,14 @@ CREATE TABLE IF NOT EXISTS risk_state (
   paused INTEGER NOT NULL DEFAULT 0,
   peak_nav TEXT NOT NULL DEFAULT '60000',
   last_drawdown TEXT NOT NULL DEFAULT '0',
+  breaker_active INTEGER NOT NULL DEFAULT 0,
+  pending_reconcile INTEGER NOT NULL DEFAULT 0,
+  breaker_day TEXT,
+  breaker_phase TEXT,
+  breaker_reason TEXT,
+  breaker_peak TEXT,
+  breaker_nav TEXT,
+  breaker_worst TEXT,
   updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS events (

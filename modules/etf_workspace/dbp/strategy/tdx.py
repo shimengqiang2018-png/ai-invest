@@ -273,7 +273,7 @@ def reset():
         pool.close()
 
 
-def _execute(label, operation):
+def _execute(label, operation, validate=None):
     pool = _get_pool()
     healthy, cooled = pool.candidates()
     if not healthy:
@@ -293,6 +293,8 @@ def _execute(label, operation):
     for host in healthy:
         try:
             result = host.run(operation, timeout)
+            if validate is not None:
+                result = validate(result)
         except Exception as error:
             message = _short_error(error)
             host.mark_failure(message, cooldown)
@@ -528,13 +530,19 @@ def _sina_qfq_factors(symbol, market):
     if not isinstance(rows, list) or not rows:
         raise RuntimeError("新浪复权因子为空")
     factors = []
+    seen = set()
     for row in rows:
         if not isinstance(row, dict):
             raise RuntimeError("新浪复权因子格式异常")
         day = _parse_day(str(row.get("d", ""))).isoformat()
+        if day in seen:
+            raise RuntimeError("新浪复权因子日期重复")
+        seen.add(day)
+        if row.get("s") in (None, "") or row.get("u") in (None, ""):
+            raise RuntimeError("新浪复权因子缺失")
         try:
-            split = float(row.get("s") if row.get("s") not in (None, "") else 1.0)
-            dividend = float(row.get("u") if row.get("u") not in (None, "") else 0.0)
+            split = float(row["s"])
+            dividend = float(row["u"])
         except (TypeError, ValueError) as error:
             raise RuntimeError("新浪复权因子非法") from error
         if not math.isfinite(split) or split <= 0 or not math.isfinite(dividend):
@@ -551,12 +559,14 @@ def _apply_sina_qfq(rows, factors):
     applicable = False
     changed = False
     for day, close, high, volume in rows:
-        chosen = factors[0]
+        chosen = None
         for item in factors:
             if item[0] <= day:
                 chosen = item
             else:
                 break
+        if chosen is None:
+            raise ValueError(f"新浪缺少 {day} 的复权因子")
         _, split, dividend = chosen
         if split <= 0:
             raise RuntimeError("新浪复权因子非法")
@@ -603,7 +613,29 @@ def _daily_from_client(client, symbol, market, adjusted):
     }
 
 
-def daily(symbol: str, adjusted: bool = False) -> dict[str, tuple[float, float, float]]:
+def _validated_daily_rows(result, required_days):
+    if not isinstance(result, dict) or len(result) < 21:
+        raise ValueError("TDX 日线数据不足")
+    for day, row in result.items():
+        try:
+            close, high, volume = row
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"TDX {day} 日线格式异常") from error
+        close, high, volume = float(close), float(high), float(volume)
+        if (
+            not math.isfinite(close) or not math.isfinite(high) or not math.isfinite(volume)
+            or close <= 0 or high < close or volume < 0
+        ):
+            raise ValueError(f"TDX {day} 日线数据异常")
+    for day in required_days:
+        if day not in result or float(result[day][2]) <= 0:
+            raise ValueError(f"TDX 缺少 {day} 的完整日线")
+    return result
+
+
+def daily(
+    symbol: str, adjusted: bool = False, required_days: tuple[str, ...] = ()
+) -> dict[str, tuple[float, float, float]]:
     """Return validated TDX daily bars as ``date -> (close, high, shares)``.
 
     ``adjusted=True`` returns forward-adjusted (qfq) prices computed from TDX
@@ -613,11 +645,13 @@ def daily(symbol: str, adjusted: bool = False) -> dict[str, tuple[float, float, 
     """
     normalized, market = _symbol_info(symbol)
     label = f"{normalized} {'qfq' if adjusted else 'raw'} 日线"
+    required = tuple(str(day) for day in required_days)
     return _execute(
         label,
         lambda client: _daily_from_client(
             client, normalized, market, bool(adjusted)
         ),
+        validate=lambda result: _validated_daily_rows(result, required),
     )
 
 
@@ -662,7 +696,21 @@ def _minutes_from_client(client, symbol, market, decimals, day):
     return _parse_tick_bars(bars, day)
 
 
-def minutes(symbol: str, day: str) -> dict[str, tuple[float, int]]:
+def _validated_minutes(result, cutoff):
+    if not isinstance(result, dict) or not result:
+        raise ValueError("TDX 分时行情为空")
+    if cutoff:
+        if cutoff not in SESSION_STAMPS:
+            raise ValueError(f"无效分时截止时间 {cutoff}")
+        index = SESSION_STAMPS.index(cutoff)
+        if len(result) < index + 1:
+            raise ValueError(f"TDX 分时缺少 {cutoff} 分钟")
+    return result
+
+
+def minutes(
+    symbol: str, day: str, cutoff: str | None = None
+) -> dict[str, tuple[float, int]]:
     """Return validated TDX minute bars for ``day`` as ``HHMM -> (price, shares)``.
 
     Historical days must contain exactly the 240 session minutes.  The current
@@ -680,4 +728,5 @@ def minutes(symbol: str, day: str) -> dict[str, tuple[float, int]]:
         lambda client: _minutes_from_client(
             client, normalized, market, decimals, target
         ),
+        validate=lambda result: _validated_minutes(result, cutoff),
     )

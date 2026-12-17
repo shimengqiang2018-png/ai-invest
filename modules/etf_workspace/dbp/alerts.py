@@ -148,6 +148,13 @@ def observe(conn, day, slot, now):
         orders = start["orders"]
     elif slot == "auction":
         prints = w["auction"]["prints"]
+        missing = [
+            o["symbol"] for o in start["orders"] if o["symbol"] not in prints
+        ]
+        if missing and now.strftime("%H%M") < "0929":
+            # 09:27/09:28 are retry collection slots; do not publish a final
+            # "missing" conclusion before the last collection attempt.
+            return None
         for o in start["orders"]:
             s = o["symbol"]
             f = execution.cross(o, prints.get(s))

@@ -49,9 +49,26 @@ def _record(conn, day, phase):
 
 
 def _available(conn, day, phase):
-    if conn.execute("SELECT paused FROM risk_state WHERE id=1").fetchone()[0]:
-        raise ValueError("已暂停")
-    if phase != "preopen":
+    risk = conn.execute("SELECT * FROM risk_state WHERE id=1").fetchone()
+    paused = int(risk["paused"] or 0) if risk else 0
+    breaker = int(risk["breaker_active"] or 0) if risk else 0
+    pending = int(risk["pending_reconcile"] or 0) if risk else 0
+    if phase == "preopen":
+        if paused:
+            raise ValueError("已暂停")
+        if breaker:
+            raise ValueError("回撤熔断未解除，禁止新增计划")
+        if pending:
+            raise ValueError("存在未结算交易日，需补账")
+        unclosed = conn.execute(
+            "SELECT plan_date FROM daily_plans WHERE plan_date<? AND status='paper' ORDER BY plan_date DESC LIMIT 1",
+            (day,),
+        ).fetchone()
+        if unclosed:
+            raise ValueError(f"存在未结算计划 {unclosed[0]}，需补账")
+    else:
+        if paused and not breaker:
+            raise ValueError("已暂停")
         row = conn.execute(
             "SELECT status,strategy_version FROM daily_plans WHERE plan_date=?", (day,)
         ).fetchone()
@@ -170,7 +187,10 @@ def _start(store, day, context=None):
     if pf["positions"] and previous.get("index") != view["index"] - 1:
         raise ValueError("纸面持仓存在未核验的交易日，需补账")
     plan = paper.prepare(view, previous, pf)
-    ok, reasons = risk.check_plan(plan["weights"], store.get_risk(), True, float(pf["drawdown"]))
+    risk_state = store.get_risk()
+    peak = max(D(60000), D(str(risk_state.get("peak_nav") or 60000)))
+    drawdown = max(D(str(pf["drawdown"])), risk.drawdown(peak, D(str(pf["exact_nav"]))))
+    ok, reasons = risk.check_plan(plan["weights"], risk_state, True, drawdown)
     if not ok:
         raise ValueError(",".join(reasons))
     orders = execution.auction(plan)
@@ -262,10 +282,9 @@ def _advance(store, day, phase, now, context=None):
     path, peak, dd = paper.trace(plan, tapes, old + receipts, high, previous=trace_previous)
     if phase != "close":
         value = cash + D(plan["receivable"]) + sum(n * D(str(prices[s])) for s, n in positions.items())
-        ok, reasons = risk.check_plan(
-            plan["weights"], store.get_risk(), True, max(dd, risk.drawdown(peak, value))
-        )
-        result.update(path=path, peak=str(peak), worst=str(dd))
+        current_dd = max(dd, risk.drawdown(peak, value))
+        ok, reasons = risk.check_plan(plan["weights"], store.get_risk(), True, current_dd)
+        result.update(path=path, peak=str(peak), worst=str(dd), nav=str(value), drawdown=str(current_dd))
         if not ok:
             result["blocked"] = reasons
         return result
@@ -276,6 +295,13 @@ def _advance(store, day, phase, now, context=None):
     peak = max(high, peak, nav)
     dd = max(dd, risk.drawdown(peak, nav))
     final_dd = risk.drawdown(peak, nav)
+    revised = False
+    if trace_previous and trace_previous.get("path"):
+        old_path = {stamp: value for stamp, value in trace_previous["path"]}
+        revised = any(
+            stamp in old_path and abs(value - old_path[stamp]) > 0.01
+            for stamp, value in path
+        )
     if dd >= risk.DRAWDOWN_LIMIT:
         result["blocked"] = list(dict.fromkeys([*(result.get("blocked") or []), risk.BREAKER]))
     result.update(
@@ -288,6 +314,7 @@ def _advance(store, day, phase, now, context=None):
         path=path,
         drawdown=str(final_dd),
         paused=int(dd >= risk.DRAWDOWN_LIMIT),
+        revised=revised,
     )
     return result
 
@@ -334,7 +361,7 @@ def _commit(store, day, phase, result):
                     ),
                 )
         if phase == "close":
-            complete = not _record(conn, day, "open").get("unverified")
+            complete = not _record(conn, day, "open").get("unverified") and not result.get("revised")
             result["complete"] = complete
             conn.execute(
                 "INSERT INTO paper_sessions VALUES(?,?,?,?,?,?)",
@@ -360,9 +387,40 @@ def _commit(store, day, phase, result):
             )
             conn.execute("UPDATE daily_plans SET status='closed' WHERE plan_date=?", (day,))
             result["paused"] = int(D(str(result["worst"])) >= risk.DRAWDOWN_LIMIT)
+            current = conn.execute(
+                "SELECT peak_nav,breaker_active,breaker_day,breaker_phase,breaker_reason,breaker_peak,breaker_nav,breaker_worst FROM risk_state WHERE id=1"
+            ).fetchone()
+            peak_new = max(D(str(current["peak_nav"] or 60000)), D(str(result["peak"])))
+            breaker = int(current["breaker_active"] or 0) or result["paused"]
+            breaker_day = current["breaker_day"] or (day if result["paused"] else None)
+            breaker_phase = current["breaker_phase"] or ("close" if result["paused"] else None)
+            breaker_reason = current["breaker_reason"] or (risk.BREAKER if result["paused"] else None)
+            breaker_peak = current["breaker_peak"] or (str(peak_new) if result["paused"] else None)
+            breaker_nav = current["breaker_nav"] or (result["nav"] if result["paused"] else None)
+            breaker_worst = current["breaker_worst"] or (str(result["worst"]) if result["paused"] else None)
             conn.execute(
-                "UPDATE risk_state SET peak_nav=?,last_drawdown=?,paused=?,updated_at=? WHERE id=1",
-                (result["peak"], str(result["drawdown"]), result["paused"], now_iso()),
+                """UPDATE risk_state SET peak_nav=?,last_drawdown=?,paused=?,breaker_active=?,
+                   pending_reconcile=0,breaker_day=?,breaker_phase=?,breaker_reason=?,
+                   breaker_peak=?,breaker_nav=?,breaker_worst=?,updated_at=? WHERE id=1""",
+                (
+                    str(peak_new), str(result["drawdown"]), result["paused"], breaker,
+                    breaker_day, breaker_phase, breaker_reason,
+                    breaker_peak, breaker_nav, breaker_worst, now_iso(),
+                ),
+            )
+        elif risk.BREAKER in (result.get("blocked") or []):
+            current = conn.execute("SELECT peak_nav FROM risk_state WHERE id=1").fetchone()
+            peak_new = max(D(str(current["peak_nav"] or 60000)), D(str(result.get("peak") or 0)))
+            conn.execute(
+                """UPDATE risk_state SET breaker_active=1,
+                   breaker_day=COALESCE(breaker_day,?),breaker_phase=COALESCE(breaker_phase,?),
+                   breaker_reason=COALESCE(breaker_reason,?),breaker_peak=COALESCE(breaker_peak,?),
+                   breaker_nav=COALESCE(breaker_nav,?),breaker_worst=COALESCE(breaker_worst,?),
+                   peak_nav=?,updated_at=? WHERE id=1""",
+                (
+                    day, phase, risk.BREAKER, str(peak_new), result.get("nav"),
+                    str(result.get("worst") or "0"), str(peak_new), now_iso(),
+                ),
             )
         conn.execute(
             "INSERT OR REPLACE INTO data_snapshots(snapshot_key,fetched_at,source,payload_json) VALUES(?,?,?,?)",
@@ -447,6 +505,15 @@ def _run(store, day, phase, do_notify=True):
             if value is not None:
                 details[key] = value
         audit.record(store, day, "paper_fail_closed", **details)
+        if phase != "preopen":
+            try:
+                with store.tx() as conn:
+                    conn.execute(
+                        "UPDATE risk_state SET pending_reconcile=1,updated_at=? WHERE id=1",
+                        (now_iso(),),
+                    )
+            except Exception:
+                pass
         audit.text(
             "phase_failed",
             day=day,
@@ -539,15 +606,20 @@ def main(argv=None):
         reason = exception_text(exc, 300)
         audit.log("task_failure", job=args.job, date=args.date, reason=reason)
         audit.text("task_failure", job=args.job, date=args.date, reason=reason)
+        day = args.date or now_cn().date().isoformat()
         try:
             store = Store(args.runtime)
             store.initialize()
             audit.store_event(
                 store,
-                args.date or now_cn().date().isoformat(),
+                day,
                 "task_failure",
                 job=args.job,
                 reason=reason,
+            )
+            _failure_alert(
+                store, day, args.job, reason, uuid4().hex[:12], monotonic(),
+                notify=not args.no_notify,
             )
         except Exception:
             pass

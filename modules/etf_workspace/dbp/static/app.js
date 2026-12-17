@@ -66,8 +66,9 @@ const phases = {preopen:'盘前计划',auction:'竞价采集',open:'开盘确认
 const planStates = {paper:'模拟中',closed:'已结算',cancelled:'已取消'};
 const planKinds = {rebalance:'更新目标',retry:'继续处理剩余份额',stop:'辅助仓退出',hold:'维持持仓'};
 
-function planSnapshot(d) {
+function planSnapshot(d, status) {
   const kind = d?.kind || '';
+  if (status === 'closed' || status === 'cancelled') return {kind, sells: [], buys: []};
   const opening = d?.opening || {};
   const wanted = d?.wanted || {};
   const banned = new Set(d?.banned || []);
@@ -77,7 +78,7 @@ function planSnapshot(d) {
       const have = Number(opening[symbol] || 0);
       if (have > 0) sells.push({symbol, shares: have});
     }
-  } else if (kind && kind !== 'hold') {
+  } else if (kind) {
     const symbols = new Set([...Object.keys(opening), ...Object.keys(wanted)]);
     for (const symbol of symbols) {
       const have = Number(opening[symbol] || 0);
@@ -91,10 +92,10 @@ function planSnapshot(d) {
   return {kind, sells, buys};
 }
 
-function planKindLabel(d) {
+function planKindLabel(d, info) {
   const kind = d?.kind;
   if (!kind) return '参考';
-  if (kind === 'hold') return '空信号 · 维持持仓';
+  if (kind === 'hold') return info?.sells?.length ? '空信号 · 延续卖出' : '空信号 · 维持持仓';
   if (kind === 'stop') return '辅助仓退出（止损）';
   const hasWeights = Object.keys(d?.weights || {}).length > 0;
   if (kind === 'retry') return hasWeights ? '重试剩余调仓' : '重试清仓';
@@ -110,7 +111,10 @@ function planNote(d, info) {
   const held = Object.keys(opening).length > 0;
   const hasWeights = Object.keys(d?.weights || {}).length > 0;
   if (!d?.kind) return '';
-  if (d.kind === 'hold') return held ? '空信号，维持当前持仓，不新增调仓。' : '空信号，当前空仓，维持现金。';
+  if (d.kind === 'hold') {
+    if (info?.sells?.length) return held ? '空信号，延续上一交易日剩余卖出份额。' : '空信号，当前空仓。';
+    return held ? '空信号，维持当前持仓，不新增调仓。' : '空信号，当前空仓，维持现金。';
+  }
   if (d.kind === 'stop') return info.sells.length ? '辅助仓触发退出条件，仅卖出，不新增买入。' : '辅助仓触发退出，当前无可卖持仓。';
   if (d.kind === 'retry') {
     if (!hasWeights) return held ? '延续上一交易日空目标，清空现有持仓。' : '延续上一交易日空目标，当前空仓。';
@@ -127,8 +131,9 @@ function planNote(d, info) {
 function renderStatus(s) {
   const p = s.plan, d = p?.diagnostics;
   const state = planStates[p?.status] || '参考';
-  const kind = planKindLabel(d);
-  const info = planSnapshot(d);
+  const closed = p?.status === 'closed' || p?.status === 'cancelled';
+  const info = planSnapshot(d, p?.status);
+  const kind = planKindLabel(d, info);
   let html = '';
   if (s.error) {
     const at = s.error.at ? fmtTime(s.error.at) : '';
@@ -143,9 +148,9 @@ function renderStatus(s) {
       <div class="highlight"><span>动量首选</span><strong>${d?.leader ? esc(nameOf(d.leader)) : '无'}</strong><small>${d?.leader ? esc(d.leader) : '空仓 / 等待信号'}</small></div>
       <div class="highlight"><span>动态债券</span><strong>${d?.bond ? esc(nameOf(d.bond)) : '现金'}</strong><small>${d?.bond ? esc(d.bond) : '无合格债券'}</small></div>
     </div>`;
-    const note = planNote(d, info);
+    const note = closed ? '' : planNote(d, info);
     if (note) html += `<p class="muted small">${esc(note)}</p>`;
-    if (info.sells.length || info.buys.length) {
+    if (!closed && (info.sells.length || info.buys.length)) {
       const parts = [];
       if (info.sells.length) parts.push('待卖 ' + info.sells.map(x => `${esc(nameOf(x.symbol))} ${esc(x.shares)} 份`).join('、'));
       if (info.buys.length) parts.push('待买 ' + info.buys.map(x => `${esc(nameOf(x.symbol))} ${esc(x.shares)} 份`).join('、'));
