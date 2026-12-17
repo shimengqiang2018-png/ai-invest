@@ -87,6 +87,7 @@ class RollingStateTests(unittest.TestCase):
     def test_live_merge_backfills_late_eur_inside_unconsumed_window(self):
         base = {
             "DEXUSEU": {"2026-12-15": 1.1},
+            "VIX": {"2026-12-15": 1.0},
             "VIX_OPTIONS": {"2026-12-14": 1.0},
         }
         updates = {
