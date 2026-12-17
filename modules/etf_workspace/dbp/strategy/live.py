@@ -6,6 +6,7 @@ import json
 import os
 from copy import deepcopy
 from datetime import date, timedelta
+from decimal import Decimal as D
 from pathlib import Path
 from statistics import median
 
@@ -21,6 +22,49 @@ SOURCE = "dbp-live-v1"
 
 STATE_FILE = "signal_state_v2.gz"
 BASE_ANCHOR = "2026-12-01"
+ACTIONS_FILE = CONFIG / "corporate_actions_v1.json"
+ACTION_TOLERANCE = 0.00051
+
+
+def _verified_actions():
+    try:
+        raw = json.loads(ACTIONS_FILE.read_text())
+    except (OSError, ValueError, KeyError):
+        return {}
+    out = {}
+    for item in raw.get("actions", []):
+        if not item.get("verified"):
+            continue
+        symbol = str(item["symbol"])
+        event = {
+            "ex_date": date.fromisoformat(item["ex_date"]).isoformat(),
+            "share_factor": D(str(item.get("share_factor", "1"))),
+            "cash_per_share": D(str(item.get("cash_per_share", "0"))),
+        }
+        if not event["share_factor"] > 0 or event["cash_per_share"] < 0:
+            raise ValueError("公司行动参数非法")
+        out.setdefault(symbol, []).append(event)
+    return out
+
+
+def _event_on(actions, symbol, day):
+    ratio, cash = D(1), D(0)
+    for event in actions.get(symbol, ()):
+        if event["ex_date"] == day:
+            ratio *= event["share_factor"]
+            cash += event["cash_per_share"]
+    return ratio, cash
+
+
+def _adjustment_explained(actions, symbol, day, raw_close, adjusted_close):
+    diff = abs(D(str(raw_close)) - D(str(adjusted_close)))
+    if diff <= D(str(ACTION_TOLERANCE)):
+        return True
+    future = [event for event in actions.get(symbol, ()) if event["ex_date"] > day]
+    if any(event["share_factor"] != 1 for event in future):
+        return False
+    expected = sum((event["cash_per_share"] for event in future), D(0))
+    return expected > 0 and abs(diff - expected) <= D(str(ACTION_TOLERANCE))
 
 
 def _validate(doc, origin):
@@ -125,6 +169,7 @@ def extend(doc, day, domestic, updates, source):
     feeds.validate_overseas(day, updates, _anchors(doc))
     merge(doc["series"], updates)
     macro = Overseas(doc["series"])
+    actions = _verified_actions()
     previous = start
     for d in sessions(start, day):
         if previous != start:
@@ -137,18 +182,18 @@ def extend(doc, day, domestic, updates, source):
                 a = state["day"]
                 if a not in adjusted or abs(raw[a][0] - prior[4]) > 0.00051:
                     raise ValueError(f"{s} 历史价格不连续")
-                if (
-                    abs(raw[a][0] - adjusted[a][0]) > 0.00051
-                    or abs(raw[previous][0] - adjusted[previous][0]) > 0.00051
+                if not _adjustment_explained(actions, s, a, raw[a][0], adjusted[a][0]) or not _adjustment_explained(
+                    actions, s, previous, raw[previous][0], adjusted[previous][0]
                 ):
                     raise ValueError(f"{s} 发现分红或拆分，须复核账户与行情再续算")
                 close, high, qty = raw[previous]
                 if high < close or qty <= 0:
                     raise ValueError(f"{s} 日线缺量或价格错误")
-                scale = prior[0] / adjusted[a][0]
+                ratio, cash = _event_on(actions, s, previous)
+                scale = D(str(prior[0])) / D(str(prior[4]))
                 bars[s] = [
-                    adjusted[previous][0] * scale,
-                    adjusted[previous][1] * scale,
+                    float(scale * (D(str(close)) * ratio + cash)),
+                    float(scale * (D(str(high)) * ratio + cash)),
                     close * qty,
                     qty,
                     close,
@@ -170,6 +215,11 @@ def extend(doc, day, domestic, updates, source):
     auction = {
         s: int(median(row[3] for row in h[-20:]) / 10000) // 100 * 100 for s, h in state["hist"].items()
     }
+    for s in POOL:
+        ratio, cash = _event_on(actions, s, day)
+        if ratio != 1 or cash != 0:
+            prices[s] = float((D(str(prices[s])) - cash) / ratio)
+            auction[s] = 0
     return dict(
         prices=prices,
         auction=auction,
