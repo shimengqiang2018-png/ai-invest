@@ -128,6 +128,57 @@ function planNote(d, info) {
   return '';
 }
 
+function renderAnalysisEvidence(d) {
+  const a = d?.analysis || {};
+  const scores = a.scores || d?.scores || {};
+  const candidates = a.candidates || {};
+  const macro = a.macro || {};
+  const target = a.target || d?.target || {};
+  const targetText = Object.entries(target)
+    .map(([symbol, weight]) => `${nameOf(symbol)} ${symbol} ${pct(weight)}`).join('、');
+  const observed = d?.observed || macro.observed || {};
+  const observedText = Object.entries(observed)
+    .map(([name, stamp]) => `${name} ${stamp}`).join(' · ');
+  const conclusion = a.no_rebalance_reason || (d?.kind === 'hold'
+    ? '空信号，当前无新开仓指令。'
+    : '');
+  const selection = a.selection_note || (Object.keys(scores).length
+    ? `合格动量候选 ${Object.keys(scores).length} 只`
+    : '没有标的通过动量、趋势、期限结构与冷却期筛选');
+  const facts = [
+    ['信号方式', a.signal_none || d?.kind === 'hold' ? '空信号 · 维持当前持仓/现金' : (planKinds[d?.kind] || '—')],
+    ['空仓原因', conclusion || '当前空仓且今日无新开仓信号'],
+    ['筛选结论', selection],
+    ['动量首选', d?.leader ? `${nameOf(d.leader)} ${d.leader}` : '无'],
+    ['合格候选', `${Object.keys(scores).length} 只${Object.keys(scores).length ? '：' + Object.keys(scores).join('、') : ''}`],
+    ['动态债券', d?.bond ? `${nameOf(d.bond)} ${d.bond}` : '现金'],
+    ['VXN / VIX 分位', d?.nas != null ? (Number(d.nas) * 100).toFixed(2) + '%'
+      : (macro.nas != null ? (Number(macro.nas) * 100).toFixed(2) + '%' : '—')],
+    ['VIX 期限结构', macro.term === true ? '正常（未触发商品外排除）'
+      : macro.term === false ? '不利（仅黄金/豆粕豁免）' : '—'],
+    ['行情截至', `${d?.asof || '—'}（决策参考日 ${d?.reference_day || '—'}）`],
+  ];
+  const factHtml = facts.map(([label, value]) =>
+    `<div class="evidence-item"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`).join('');
+  const candidateRows = Object.entries(candidates).map(([symbol, info]) =>
+    `<tr><td><div class="symbol"><strong>${esc(nameOf(symbol))}</strong><span>${esc(symbol)}</span></div></td>
+      <td>${info.score == null ? '—' : Number(info.score).toFixed(4)}</td>
+      <td><span class="group-tag">${info.eligible ? '合格' : '过滤'}</span></td>
+      <td>${esc(info.reason || '—')}</td></tr>`).join('');
+  const candidateHtml = candidateRows
+    ? `<div class="table-wrap candidate-wrap"><table class="data-table">
+        <thead><tr><th>核心标的</th><th>动量分</th><th>结果</th><th>原因</th></tr></thead>
+        <tbody>${candidateRows}</tbody></table></div>`
+    : '<p class="muted small">该计划由旧版本生成，未保存逐标的筛选明细；已保存证据如上。下一交易日计划将记录完整候选原因。</p>';
+  return `<details class="details evidence" open>
+    <summary>空仓分析证据</summary>
+    <div class="evidence-grid">${factHtml}</div>
+    <p class="evidence-target"><span>上次调仓目标（参考，非今日新开仓指令）</span><strong>${targetText ? esc(targetText) : '无'}</strong></p>
+    ${candidateHtml}
+    ${observedText ? `<p class="muted small evidence-observed">海外观测：${esc(observedText)}</p>` : ''}
+  </details>`;
+}
+
 function renderStatus(s) {
   const p = s.plan, d = p?.diagnostics;
   const state = planStates[p?.status] || '参考';
@@ -150,6 +201,9 @@ function renderStatus(s) {
     </div>`;
     const note = closed ? '' : planNote(d, info);
     if (note) html += `<p class="muted small">${esc(note)}</p>`;
+    if (!closed && (!weights.length || d?.kind === 'hold')) {
+      html += renderAnalysisEvidence(d);
+    }
     if (!closed && (info.sells.length || info.buys.length)) {
       const parts = [];
       if (info.sells.length) parts.push('待卖 ' + info.sells.map(x => `${esc(nameOf(x.symbol))} ${esc(x.shares)} 份`).join('、'));

@@ -62,7 +62,7 @@ def append(state, day, bars):
     state["day"] = day
 
 
-def select(state, macro):
+def select(state, macro, diagnostics=None):
     hist = state["hist"]
     rep = nasdaq(hist)
     i = state["index"]
@@ -73,24 +73,65 @@ def select(state, macro):
         if close <= 0.95 * state["peak"]:
             state["cool"][current] = i + 5
     scores = {}
+    candidates = {}
     for s in CORE:
         prices, trend = state["series"][s]
-        if not hist[s][-1] or len(prices) < 26 or weak(prices, trend):
-            continue
-        if s not in ("518880", "159985") and not macro["term"]:
-            continue
-        if s in NASDAQ and s != rep:
-            continue
-        if s in US:
-            source, flt = state["series"][US[s]]
-            score = 0 if weak(source, flt) else momentum(source) * macro["fx"]
+        info = {"score": None, "eligible": False, "reason": ""}
+        if not hist[s][-1]:
+            info["reason"] = "缺少行情"
+        elif len(prices) < 26:
+            info["reason"] = "历史长度不足 26 日"
+        elif weak(prices, trend):
+            info["reason"] = "LLT80 趋势弱势"
+        elif s not in ("518880", "159985") and not macro["term"]:
+            info["reason"] = "VIX 期限结构不利，仅商品豁免"
+        elif s in NASDAQ and s != rep:
+            info["reason"] = "纳指同类择优未入选"
         else:
-            score = momentum(prices)
-        if 0 < score < 5 and i >= state["cool"].get(s, 0):
-            scores[s] = score
+            if s in US:
+                source, flt = state["series"][US[s]]
+                info["overseas"] = US[s]
+                if weak(source, flt):
+                    score = 0.0
+                    info["reason"] = f"{US[s]} 海外参照趋势弱势"
+                else:
+                    score = momentum(source) * macro["fx"]
+            else:
+                score = momentum(prices)
+            info["score"] = round(float(score), 6)
+            if not 0 < score < 5:
+                info["reason"] = "动量分不在 (0, 5)"
+            elif i < state["cool"].get(s, 0):
+                info["reason"] = f"止损冷却期至索引 {state['cool'][s]}"
+            else:
+                info["eligible"] = True
+                info["reason"] = "合格候选"
+                scores[s] = score
+        candidates[s] = info
     best = max(scores, key=lambda s: (scores[s], s), default=None)
+    raw_best = best
+    retained = False
     if current in scores and scores[best] <= 1.25 * scores[current]:
         best = current
+        retained = True
+    if diagnostics is not None:
+        diagnostics["rep"] = rep
+        diagnostics["previous_leader"] = current
+        diagnostics["raw_best"] = raw_best
+        diagnostics["leader"] = best
+        diagnostics["retained_existing"] = retained
+        diagnostics["candidates"] = candidates
+        diagnostics["scores"] = {k: round(float(v), 6) for k, v in scores.items()}
+        if retained and raw_best and raw_best != current:
+            diagnostics["selection_note"] = (
+                f"挑战者 {raw_best} 动量分未超过当前首选 {current} 的 1.25 倍，保持旧首选"
+            )
+        elif retained and current:
+            diagnostics["selection_note"] = f"当前首选 {current} 仍在候选中，保持首选"
+        elif not best:
+            diagnostics["selection_note"] = "没有标的通过动量、趋势、期限结构与冷却期筛选"
+        else:
+            diagnostics["selection_note"] = f"新首选 {best}"
     return best, rep, scores
 
 
@@ -108,7 +149,7 @@ def combine(core, sleeve):
     return {s: round(v * scale, 5) for s, v in w.items()}
 
 
-def step(state, day, macro):
+def step(state, day, macro, diagnostics=None):
     """None means no rebalance. An empty mapping explicitly targets cash."""
     if day <= state["day"] or state.get("reviewed", "") >= day:
         raise ValueError("invalid decision clock")
@@ -117,7 +158,8 @@ def step(state, day, macro):
             observe(state["series"][s], value)
     state["reviewed"] = day
     state["index"] += 1
-    leader, rep, scores = select(state, macro)
+    selection = diagnostics
+    leader, rep, scores = select(state, macro, selection)
     state["scores"] = scores
     changed = leader != state["leader"]
     if changed:
@@ -135,6 +177,22 @@ def step(state, day, macro):
             state["sleeve_month"] = day[:7]
         state["pick"] = dip_pick(hist)
         state["nas"] = macro["nas"]
+    if diagnostics is not None:
+        diagnostics["changed"] = changed
+        diagnostics["weekly"] = weekly
+        diagnostics["signal_none"] = not changed and not weekly
+        diagnostics["no_rebalance_reason"] = (
+            "动量首选未变化且非周度调仓日，今日不产生新调仓指令"
+            if not changed and not weekly
+            else ""
+        )
+        diagnostics["macro"] = {
+            "term": bool(macro["term"]),
+            "fx": round(float(macro["fx"]), 6),
+            "eur": round(float(macro["eur"]), 6),
+            "nas": round(float(macro["nas"]), 6),
+            "observed": macro.get("sources", {}),
+        }
     if not changed and not weekly:
         return None
     w = combine(state["core"], state["sleeve"])
@@ -160,6 +218,10 @@ def step(state, day, macro):
         w[state["bond"]] = budget
     state["last_target"] = w
     state["target_day"] = day
+    if diagnostics is not None:
+        diagnostics["bond"] = state["bond"]
+        diagnostics["target"] = w
+        diagnostics["target_day"] = day
     return w
 
 

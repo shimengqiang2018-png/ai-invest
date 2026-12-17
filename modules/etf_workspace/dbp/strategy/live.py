@@ -180,6 +180,7 @@ def extend(doc, day, domestic, updates, source):
     merge(doc["series"], updates, day)
     macro = Overseas(doc["series"])
     actions = _verified_actions()
+    analysis = {}
     for s in POOL:
         raw, adjusted = domestic[s, ""], domestic[s, "qfq"]
         prior = state["hist"][s][-1]
@@ -223,7 +224,7 @@ def extend(doc, day, domestic, updates, source):
             # close untouched so a retry never advances either cursor twice.
             state = deepcopy(state)
         context = macro.before(state, d, strict=d == day)
-        plan = engine.step(state, d, context)
+        plan = engine.step(state, d, context, diagnostics=analysis if d == day else None)
         previous = d
     if (
         state["day"] != previous_session(date.fromisoformat(day)).isoformat()
@@ -255,6 +256,7 @@ def extend(doc, day, domestic, updates, source):
         observed=context["sources"],
         reference_day=state["target_day"],
         asof=state["day"],
+        analysis=analysis,
     )
 
 
