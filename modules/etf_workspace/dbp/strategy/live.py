@@ -7,6 +7,7 @@ import os
 from copy import deepcopy
 from datetime import date, timedelta
 from decimal import Decimal as D
+import inspect
 from pathlib import Path
 from statistics import median
 
@@ -252,6 +253,17 @@ def extend(doc, day, domestic, updates, source):
     )
 
 
+def _accepts_keyword(function, name):
+    target = getattr(function, "side_effect", None) or function
+    try:
+        parameters = inspect.signature(target).parameters.values()
+    except (TypeError, ValueError):
+        return True
+    return name in {
+        p.name for p in parameters if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+    } or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters)
+
+
 def market(day, runtime=None):
     if os.getenv("ETF_DBP_LIVE_DISABLED") == "1":
         raise RuntimeError("DBP 行情已禁用")
@@ -269,14 +281,13 @@ def market(day, runtime=None):
         doc = seed()
     anchor = doc["state"]["day"]
     required = (anchor, *sessions(anchor, day))[:-1]
-    try:
+    if _accepts_keyword(feeds.domestic, "required_days"):
         domestic = feeds.domestic(required_days=required)
-    except TypeError:
-        # Backward compatibility for injected legacy single-call providers/tests.
+    else:
         domestic = feeds.domestic()
-    try:
+    if _accepts_keyword(feeds.overseas, "anchors"):
         updates, source = feeds.overseas(day, anchors=_anchors(doc))
-    except TypeError:
+    else:
         updates, source = feeds.overseas(day)
     view = extend(doc, day, domestic, updates, source)
     _save_state(doc, runtime)

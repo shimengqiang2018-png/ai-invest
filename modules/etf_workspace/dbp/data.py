@@ -1,6 +1,7 @@
 """Store prices by session and phase, never use an old mark as a new quote."""
 
 import json
+import inspect
 from .strategy import feeds
 from .strategy.factors import POOL
 from .strategy.reference import reference_prices
@@ -18,12 +19,21 @@ def prices_for(day, store=None):
     raise RuntimeError("该日暂无已核验的纸面价格")
 
 
-def _minutes(symbol, day, stamp):
+def _accepts_cutoff(function):
+    target = getattr(function, "side_effect", None) or function
     try:
+        parameters = inspect.signature(target).parameters.values()
+    except (TypeError, ValueError):
+        return True
+    return "cutoff" in {p.name for p in parameters} or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters
+    )
+
+
+def _minutes(symbol, day, stamp):
+    if _accepts_cutoff(feeds.minutes):
         return feeds.minutes(symbol, day, stamp)
-    except TypeError:
-        # Legacy injected providers accept only (symbol, day).
-        return feeds.minutes(symbol, day)
+    return feeds.minutes(symbol, day)
 
 
 def minute_tapes(day, symbols, stamp):

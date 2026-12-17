@@ -113,6 +113,32 @@ def rotate_database_backups(code_root):
                           '-c', code, str(code_root), str(RUNTIME), capture_output=True).stdout)
 
 
+def backup_dbp(log_dir, stamp):
+    """Take an independent SQLite-consistent backup of DBP plus its state file."""
+    database = Path('/var/lib/ai-invest-dbp/dbp.sqlite3')
+    state = Path('/var/lib/ai-invest-dbp/signal_state_v2.gz')
+    info = {'database': None, 'state': None, 'state_missing': not state.exists()}
+    if database.exists():
+        destination = RUNTIME / 'backups' / f'dbp-{stamp}.sqlite3'
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        code = (
+            'import sqlite3,sys; '
+            'src=sqlite3.connect(f"file:{sys.argv[1]}?mode=ro",uri=True); '
+            'dst=sqlite3.connect(sys.argv[2]); '
+            'src.backup(dst); dst.close(); src.close()'
+        )
+        run('runuser', '-u', 'ai-invest-monitor', '--', sys.executable, '-c', code,
+            str(database), str(destination))
+        info['database'] = str(destination)
+    if state.exists():
+        destination = RUNTIME / 'backups' / f'dbp-signal_state-{stamp}.gz'
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(state.read_bytes())
+        info['state'] = str(destination)
+    (Path(log_dir) / 'dbp-backup.json').write_text(json.dumps(info, indent=2))
+    return info
+
+
 def health(release, dbp_active):
     checks = {'http://127.0.0.1:8766/healthz': {}}
     if dbp_active:
@@ -390,6 +416,7 @@ def main():
         release_backup = RUNTIME / 'backups' / (
             'release-' + now.strftime('%Y%m%dT%H%M%S') + '-' + args.commit[:12] + '.sqlite3')
         backup_database(release_backup, code_root=release)
+        dbp_backup = backup_dbp(log_dir, now.strftime('%Y%m%dT%H%M%S'))
         (log_dir / 'database-backup.json').write_text(json.dumps({'path': str(release_backup)}))
         (log_dir / 'before.json').write_text(json.dumps(before, indent=2))
         for path, (_, content) in file_changes.items():
@@ -413,7 +440,7 @@ def main():
         result = {'commit': args.commit, 'release': str(release), 'previous': str(previous),
                   'business_unchanged': True, 'unit_paths_updated': list(unit_changes),
                   'health': 'ok', 'services': {u: active(u) for u in SERVICES},
-                  'database_backup': str(release_backup)}
+                  'database_backup': str(release_backup), 'dbp_backup': dbp_backup}
         result['allow_during_market'] = args.allow_during_market
         try:
             result['releases_retention'] = prune_releases(release, previous)
