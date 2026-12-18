@@ -45,6 +45,9 @@ class Store:
             for name, ddl in (
                 ("breaker_active", "INTEGER NOT NULL DEFAULT 0"),
                 ("pending_reconcile", "INTEGER NOT NULL DEFAULT 0"),
+                ("pending_reconcile_day", "TEXT"),
+                ("pending_reconcile_reason", "TEXT"),
+                ("pending_reconcile_window", "TEXT"),
                 ("breaker_day", "TEXT"),
                 ("breaker_phase", "TEXT"),
                 ("breaker_reason", "TEXT"),
@@ -94,8 +97,9 @@ class Store:
     def update_risk(self, **fields):
         allowed = {
             "paused", "peak_nav", "last_drawdown", "breaker_active",
-            "pending_reconcile", "breaker_day", "breaker_phase", "breaker_reason",
-            "breaker_peak", "breaker_nav", "breaker_worst",
+            "pending_reconcile", "pending_reconcile_day", "pending_reconcile_reason",
+            "pending_reconcile_window", "breaker_day", "breaker_phase",
+            "breaker_reason", "breaker_peak", "breaker_nav", "breaker_worst",
         }
         sets = []
         args = []
@@ -110,10 +114,44 @@ class Store:
         args.append(now_iso())
         with self.tx() as conn:
             if fields.get("paused"):
+                plans = [
+                    row["plan_date"]
+                    for row in conn.execute(
+                        "SELECT plan_date FROM daily_plans WHERE status IN ('paper','published')"
+                    ).fetchall()
+                ]
                 conn.execute(
                     "UPDATE daily_plans SET status='cancelled' WHERE status IN ('paper','published')"
                 )
                 conn.execute("UPDATE orders SET status='expired' WHERE status='suggested'")
+                exposed = []
+                for plan_day in plans:
+                    if conn.execute(
+                        "SELECT 1 FROM paper_sessions WHERE day=?", (plan_day,)
+                    ).fetchone():
+                        continue
+                    if conn.execute(
+                        "SELECT 1 FROM paper_fills WHERE trade_date=? LIMIT 1", (plan_day,)
+                    ).fetchone():
+                        exposed.append(plan_day)
+                        continue
+                    preopen = conn.execute(
+                        "SELECT payload FROM paper_windows WHERE day=? AND phase='preopen'",
+                        (plan_day,),
+                    ).fetchone()
+                    if preopen:
+                        try:
+                            opening = json.loads(preopen[0]).get("plan", {}).get("opening", {})
+                        except (ValueError, TypeError):
+                            opening = {}
+                        if opening:
+                            exposed.append(plan_day)
+                if exposed:
+                    conn.execute(
+                        """UPDATE risk_state SET pending_reconcile=1,pending_reconcile_day=?,
+                           pending_reconcile_reason=?,pending_reconcile_window=? WHERE id=1""",
+                        (exposed[-1], "人工暂停取消存在暴露的计划", "manual_pause"),
+                    )
             conn.execute(f"UPDATE risk_state SET {', '.join(sets)} WHERE id=1", args)
 
     def snapshot_get(self, key):

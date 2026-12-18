@@ -11,10 +11,12 @@ import math
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, date, timedelta
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
@@ -32,6 +34,7 @@ except ValueError:
     MAX_WORKERS = 8
 TRANSIENT_ERRORS = (OSError, http.client.HTTPException)
 _SINGLE_ATTEMPT = contextvars.ContextVar("dbp_feed_single_attempt", default=False)
+_DEADLINE = contextvars.ContextVar("dbp_feed_deadline", default=None)
 
 TENCENT_BASES = (
     "https://web.ifzq.gtimg.cn",
@@ -41,6 +44,30 @@ TENCENT_BASES = (
 SOURCE_ORDER_ENV = "ETF_DBP_SOURCE_ORDER"
 DEFAULT_SOURCE_ORDER = ("tencent", "sina", "tdx")
 VALID_SOURCES = frozenset(DEFAULT_SOURCE_ORDER)
+
+
+@contextmanager
+def time_budget(seconds):
+    """Nested provider and batch deadlines can only shorten the enclosing window."""
+    deadline = time.monotonic() + seconds
+    parent = _DEADLINE.get()
+    token = _DEADLINE.set(deadline if parent is None else min(parent, deadline))
+    try:
+        remaining()
+        yield
+        remaining()
+    finally:
+        _DEADLINE.reset(token)
+
+
+def remaining(limit=None):
+    deadline = _DEADLINE.get()
+    if deadline is None:
+        return limit
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise TimeoutError("行情获取超出窗口时限")
+    return seconds if limit is None else min(limit, seconds)
 
 
 def source_order():
@@ -68,6 +95,7 @@ def _with_fallback(calls, label, validate):
     errors = []
     last = None
     for name in source_order():
+        remaining()
         call = calls.get(name)
         if call is None:
             continue
@@ -96,12 +124,12 @@ def _describe(url, error):
 
 
 def _delay(attempt):
-    return BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)]
+    return remaining(BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)])
 
 
 def _fetch_once(url):
     request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urlopen(request, timeout=TIMEOUT) as response:
+    with urlopen(request, timeout=remaining(TIMEOUT)) as response:
         return response.read().decode("utf-8-sig")
 
 
@@ -110,6 +138,7 @@ def fetch(url):
         return _fetch_once(url)
     errors = []
     for attempt in range(MAX_ATTEMPTS):
+        remaining()
         try:
             return _fetch_once(url)
         except TRANSIENT_ERRORS as error:
@@ -132,6 +161,7 @@ def read_first(urls, parse):
         raise RuntimeError("行情缺失 empty")
     errors = []
     for attempt in range(MAX_ATTEMPTS):
+        remaining()
         url = urls[attempt % len(urls)]
         try:
             value = parse(_fetch_single(url))
@@ -160,9 +190,20 @@ def code(s):
 
 
 def parallel(tasks):
-    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-        futures = {s: pool.submit(func, *args) for s, (func, *args) in tasks.items()}
-        return {s: f.result() for s, f in futures.items()}
+    if not tasks:
+        return {}
+    with time_budget(90):
+        pool = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+        try:
+            futures = {
+                s: pool.submit(contextvars.copy_context().run, func, *args)
+                for s, (func, *args) in tasks.items()
+            }
+            return {s: f.result(timeout=remaining()) for s, f in futures.items()}
+        finally:
+            # A blocking socket (including DNS) must not hold up the caller past
+            # the deadline. Running workers inherit it and cannot start retries.
+            pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _sina_factors(symbol):
@@ -266,18 +307,25 @@ def _valid_daily(source, data, required_days):
     return out
 
 
-def _accepts_param(function, name):
+def accepts_keyword(function, name):
+    target = getattr(function, "side_effect", None) or function
     try:
-        return name in inspect.signature(function).parameters
+        parameters = inspect.signature(target).parameters.values()
     except (TypeError, ValueError):
-        return False
+        return True
+    return any(
+        p.kind == inspect.Parameter.VAR_KEYWORD or (
+            p.name == name and p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        )
+        for p in parameters
+    )
 
 
 def _tdx_daily(s, adj, required_days=()):
     if s.startswith("us"):
         raise RuntimeError("TDX 不支持美股代码")
     module = _tdx_module()
-    if required_days and _accepts_param(module.daily, "required_days"):
+    if required_days and accepts_keyword(module.daily, "required_days"):
         return module.daily(s, adjusted=adj == "qfq", required_days=required_days)
     return module.daily(s, adjusted=adj == "qfq")
 
@@ -661,9 +709,16 @@ def _minute_shares(volume, unit=1):
 def require_minutes(data, stamp):
     if stamp not in SESSION_MINUTES:
         raise ValueError(f"无效分时截止时间 {stamp}")
+    auction, volume = data.get("0930", (None, 0))
+    last = positive(auction) if _minute_shares(volume) else None
     for key in SESSION_MINUTES:
         if key not in data:
             raise ValueError(f"缺少 {key} 分时行情，截止 {stamp}")
+        price, volume = data[key]
+        price = positive(price)
+        if not _minute_shares(volume) and price != last:
+            raise ValueError(f"{key} 零量异价或无前序成交")
+        last = price
         if key == stamp:
             break
 
@@ -676,6 +731,8 @@ def _valid_minutes(source, data, cutoff):
         stamp = str(raw_stamp)
         if len(stamp) != 4 or not stamp.isdigit() or stamp in out:
             raise RuntimeError(f"{source} 分时时间格式异常")
+        if cutoff and stamp > cutoff:
+            continue
         price, volume = row
         out[stamp] = (positive(price), _minute_shares(volume))
     require_minutes(out, cutoff or max(out))
@@ -686,7 +743,7 @@ def _tdx_minutes(symbol, day, cutoff=None):
     if symbol.startswith("us"):
         raise RuntimeError("TDX 不支持美股代码")
     module = _tdx_module()
-    if cutoff and _accepts_param(module.minutes, "cutoff"):
+    if cutoff and accepts_keyword(module.minutes, "cutoff"):
         return module.minutes(symbol, day, cutoff=cutoff)
     return module.minutes(symbol, day)
 

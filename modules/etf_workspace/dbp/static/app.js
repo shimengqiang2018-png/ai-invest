@@ -139,6 +139,7 @@ function renderAnalysisEvidence(d) {
   const observed = d?.observed || macro.observed || {};
   const observedText = Object.entries(observed)
     .map(([name, stamp]) => `${name} ${stamp}`).join(' · ');
+  const provenance = d?.provenance || {};
   const conclusion = a.no_rebalance_reason || (d?.kind === 'hold'
     ? '空信号，当前无新开仓指令。'
     : '');
@@ -152,11 +153,17 @@ function renderAnalysisEvidence(d) {
     ['动量首选', d?.leader ? `${nameOf(d.leader)} ${d.leader}` : '无'],
     ['合格候选', `${Object.keys(scores).length} 只${Object.keys(scores).length ? '：' + Object.keys(scores).join('、') : ''}`],
     ['动态债券', d?.bond ? `${nameOf(d.bond)} ${d.bond}` : '现金'],
-    ['VXN / VIX 分位', d?.nas != null ? (Number(d.nas) * 100).toFixed(2) + '%'
-      : (macro.nas != null ? (Number(macro.nas) * 100).toFixed(2) + '%' : '—')],
+    ['VXN / VIX 分位', (() => {
+      const parts = [];
+      if (macro.nas != null) parts.push(`当日观测 ${(Number(macro.nas) * 100).toFixed(2)}%`);
+      if (d?.nas != null) parts.push(`策略周度采用 ${(Number(d.nas) * 100).toFixed(2)}%`);
+      return parts.length ? parts.join(' · ') : '—';
+    })()],
     ['VIX 期限结构', macro.term === true ? '正常（未触发商品外排除）'
       : macro.term === false ? '不利（仅黄金/豆粕豁免）' : '—'],
     ['行情截至', `${d?.asof || '—'}（决策参考日 ${d?.reference_day || '—'}）`],
+    ...(Object.keys(provenance).length ? [['因子来源版本', Object.entries(provenance)
+      .map(([name, item]) => `${name} ${item.source || item}${item.latest ? ' @' + item.latest : ''}`).join(' · ')]] : []),
   ];
   const factHtml = facts.map(([label, value]) =>
     `<div class="evidence-item"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`).join('');
@@ -199,9 +206,11 @@ function renderStatus(s) {
       <div class="highlight"><span>动量首选</span><strong>${d?.leader ? esc(nameOf(d.leader)) : '无'}</strong><small>${d?.leader ? esc(d.leader) : '空仓 / 等待信号'}</small></div>
       <div class="highlight"><span>动态债券</span><strong>${d?.bond ? esc(nameOf(d.bond)) : '现金'}</strong><small>${d?.bond ? esc(d.bond) : '无合格债券'}</small></div>
     </div>`;
+    const opening = d?.opening || {};
+    const hasPositions = Object.values(opening).some((value) => Number(value) > 0);
     const note = closed ? '' : planNote(d, info);
     if (note) html += `<p class="muted small">${esc(note)}</p>`;
-    if (!closed && (!weights.length || d?.kind === 'hold')) {
+    if (d?.analysis || !hasPositions) {
       html += renderAnalysisEvidence(d);
     }
     if (!closed && (info.sells.length || info.buys.length)) {
@@ -237,13 +246,16 @@ function renderStatus(s) {
   $('plan').innerHTML = html;
   const risk = s.risk || {};
   const paused = Number(risk.paused) === 1;
-  $('risk-summary').textContent = paused ? '已暂停 · 纸面验证' : '仅纸面运行';
-  $('risk-summary').classList.toggle('warning', paused);
+  const breaker = Number(risk.breaker_active) === 1;
+  const pending = Number(risk.pending_reconcile) === 1;
+  const statusText = breaker ? '回撤熔断' : pending ? '待补账' : paused ? '已暂停 · 纸面验证' : '仅纸面运行';
+  $('risk-summary').textContent = statusText;
+  $('risk-summary').classList.toggle('warning', breaker || pending || paused);
   $('pause').textContent = paused ? '恢复纸面验证' : '暂停纸面验证';
   $('pause').dataset.paused = paused ? '1' : '0';
   $('pause').classList.toggle('warning', paused);
-  $('run-dot').classList.toggle('warning', paused || Boolean(s.error));
-  $('run-label').textContent = paused ? '已暂停' : (s.error ? '今日已拦截' : '仅纸面验证');
+  $('run-dot').classList.toggle('warning', breaker || pending || paused || Boolean(s.error));
+  $('run-label').textContent = breaker ? '回撤熔断' : pending ? '待补账' : paused ? '已暂停' : (s.error ? '今日已拦截' : '仅纸面验证');
 }
 
 function renderSummary(s, p) {
@@ -257,8 +269,10 @@ function renderSummary(s, p) {
     : '等待今日信号';
   $('summary-sessions').textContent = `${s.sessions} / 60`;
   $('summary-drawdown').textContent = s.max_drawdown == null ? '分钟回撤待收盘' : `分钟回撤 ${pct(s.max_drawdown)}`;
-  $('summary-risk').textContent = paused ? '已暂停' : (s.error ? '今日已拦截' : '仅纸面运行');
-  $('summary-risk').classList.toggle('paused', paused || Boolean(s.error));
+  const breaker = Number(s.risk?.breaker_active) === 1;
+  const pending = Number(s.risk?.pending_reconcile) === 1;
+  $('summary-risk').textContent = breaker ? '回撤熔断' : pending ? '待补账' : paused ? '已暂停' : (s.error ? '今日已拦截' : '仅纸面运行');
+  $('summary-risk').classList.toggle('paused', breaker || pending || paused || Boolean(s.error));
   $('summary-asof').textContent = d?.asof ? `行情截至 ${d.asof}` : (s.error ? '今日不计入进度 · 下一交易日重试' : '等待今日行情');
 }
 

@@ -189,6 +189,60 @@ def observe(conn, day, slot, now):
     return dict(orders=orders, fills=fills, notes=notes, trigger=trigger.isoformat())
 
 
+def _record_check(store, day, slot, checked_at):
+    try:
+        with store.tx() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO alert_checks(day,slot,checked_at) VALUES(?,?,?)",
+                (day, slot, checked_at),
+            )
+    except Exception:
+        pass
+
+
+def _session_minutes():
+    return [f"{m // 60:02d}{m % 60:02d}" for m in (*range(573, 691), *range(781, 901))]
+
+
+def recover_missed_minutes(store, now):
+    """Log and record minute checks missed while the alert service was down."""
+    day = now.date().isoformat()
+    if not trading_day(now.date()):
+        return []
+    current = now.strftime("%H%M")
+    if not ("0933" <= current <= "1130" and now.second >= 3):
+        return []
+    minutes = _session_minutes()
+    try:
+        with store.tx() as conn:
+            rows = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT slot FROM alert_checks WHERE day=? AND slot BETWEEN '0933' AND '1130'",
+                    (day,),
+                )
+            }
+            previous = sorted(rows)
+            if not previous:
+                return []
+            last = previous[-1]
+            missed = [
+                slot for slot in minutes
+                if last < slot < current and slot not in rows
+            ]
+            for slot in missed:
+                conn.execute(
+                    "INSERT OR IGNORE INTO alert_checks(day,slot,checked_at) VALUES(?,?,?)",
+                    (day, slot, now.isoformat()),
+                )
+    except Exception:
+        return []
+    for slot in missed:
+        audit.log("minute_missed", day=day, slot=slot, status="missed_restart")
+        audit.text("minute_missed", day=day, slot=slot, status="missed_restart")
+    return missed
+
+
 def tick(store):
     """Return False to poll again while a stage, fresh bar or delivery is pending."""
     now = now_cn()
@@ -197,6 +251,8 @@ def tick(store):
     if not slot or os.getenv(SWITCH) != "1" or not trading_day(now.date()):
         return True
     started = monotonic()
+    if slot.isdigit():
+        _record_check(store, day, slot, now.isoformat())
     with store.connect() as conn:
         if not valid(conn, day, slot):
             return False
@@ -321,6 +377,7 @@ def main():
         raise RuntimeError(reason)
     store = Store()
     store.initialize()
+    recover_missed_minutes(store, now_cn())
     audit.log("alert_watch_start", channel="feishu")
     last = None
     last_error = None

@@ -7,12 +7,12 @@ import os
 from copy import deepcopy
 from datetime import date, timedelta
 from decimal import Decimal as D
-import inspect
 from pathlib import Path
 from statistics import median
 
 from tools.trading_calendar import previous_session, trading_day
 from . import engine, feeds
+from . import corporate_actions
 from .factors import POOL
 from .macro import EUR_LAG_DAYS, Overseas
 
@@ -24,48 +24,22 @@ SOURCE = "dbp-live-v1"
 STATE_FILE = "signal_state_v2.gz"
 BASE_ANCHOR = "2026-12-01"
 ACTIONS_FILE = CONFIG / "corporate_actions_v1.json"
-ACTION_TOLERANCE = 0.00051
+ACTION_TOLERANCE = float(corporate_actions.ACTION_TOLERANCE)
+_accepts_keyword = feeds.accepts_keyword
 
 
 def _verified_actions():
-    try:
-        raw = json.loads(ACTIONS_FILE.read_text())
-    except (OSError, ValueError, KeyError):
-        return {}
-    out = {}
-    for item in raw.get("actions", []):
-        if not item.get("verified"):
-            continue
-        symbol = str(item["symbol"])
-        event = {
-            "ex_date": date.fromisoformat(item["ex_date"]).isoformat(),
-            "share_factor": D(str(item.get("share_factor", "1"))),
-            "cash_per_share": D(str(item.get("cash_per_share", "0"))),
-        }
-        if not event["share_factor"] > 0 or event["cash_per_share"] < 0:
-            raise ValueError("公司行动参数非法")
-        out.setdefault(symbol, []).append(event)
-    return out
+    return corporate_actions.load_actions("paper")
 
 
 def _event_on(actions, symbol, day):
-    ratio, cash = D(1), D(0)
-    for event in actions.get(symbol, ()):
-        if event["ex_date"] == day:
-            ratio *= event["share_factor"]
-            cash += event["cash_per_share"]
-    return ratio, cash
+    return corporate_actions.event_on(actions, symbol, day)
 
 
 def _adjustment_explained(actions, symbol, day, raw_close, adjusted_close):
-    diff = abs(D(str(raw_close)) - D(str(adjusted_close)))
-    if diff <= D(str(ACTION_TOLERANCE)):
-        return True
-    future = [event for event in actions.get(symbol, ()) if event["ex_date"] > day]
-    if any(event["share_factor"] != 1 for event in future):
-        return False
-    expected = sum((event["cash_per_share"] for event in future), D(0))
-    return expected > 0 and abs(diff - expected) <= D(str(ACTION_TOLERANCE))
+    return corporate_actions.adjustment_explained(
+        actions, symbol, day, raw_close, adjusted_close
+    )
 
 
 def _validate(doc, origin):
@@ -120,10 +94,14 @@ def _save_state(doc, runtime):
     with open(lock_path, "a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         existing = _load_runtime(runtime)
-        if existing:
-            old = existing["state"]
-            anchor = doc["state"]["day"]
-            if old["day"] > anchor or (old["day"] == anchor and old["reviewed"] == anchor):
+        if existing and (("decision_state" in existing) == ("decision_state" in doc)):
+            old = existing.get("decision_state") or existing["state"]
+            new = doc.get("decision_state") or doc["state"]
+            old_day = old.get("reviewed") or old.get("day", "")
+            new_day = new.get("reviewed") or new.get("day", "")
+            if old_day > new_day or (
+                old_day == new_day and old.get("day", "") >= new.get("day", "")
+            ):
                 return
         _prune_series(doc["series"])
         payload = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
@@ -159,7 +137,7 @@ def merge(base, updates, day=None):
         for d, v in values.items():
             if d > last or d not in existing:
                 existing[d] = v * scale
-            elif unconsumed_after is not None and d > unconsumed_after:
+            elif unconsumed_after is not None and d >= unconsumed_after:
                 existing[d] = v
     base["VIX_OPTIONS"].update({d: v for d, v in updates["VIX"].items() if d > max(base["VIX_OPTIONS"])})
 
@@ -168,16 +146,43 @@ def _anchors(doc):
     return {s: max(doc["series"][s]) for s in feeds.OVERSEAS_KEYS}
 
 
-def extend(doc, day, domestic, updates, source):
+def extend(doc, day, domestic, updates, source, freeze=False):
     """Advance the checkpoint through the prior close, returning today's separate decision."""
     state = doc["state"]
     start = state["day"]
-    if day <= start or state["reviewed"] != start:
+    reviewed = state.get("reviewed", start)
+    if day <= start:
         raise ValueError("行情和决策锚点不一致")
+    if not (reviewed == start or (
+        reviewed and previous_session(date.fromisoformat(reviewed)).isoformat() == start
+    )):
+        raise ValueError("行情和决策锚点不一致")
+    if day <= reviewed:
+        raise ValueError("当日决策已冻结")
     if set(updates) != set(doc["series"]) - {"VIX_OPTIONS"}:
         raise ValueError("海外因子输入不完整")
     feeds.validate_overseas(day, updates, _anchors(doc))
     merge(doc["series"], updates, day)
+    provenance = doc.setdefault("provenance", {})
+    source_map = source if isinstance(source, dict) else {}
+    for name in ("CNY=X", "DEXUSEU"):
+        src = source_map.get(name)
+        if src:
+            # A fallback source must provide a coherent full window, never be
+            # spliced into the historical research seed on a row-by-row basis.
+            fallback = (name == "DEXUSEU" and src != "FRED") or (
+                name == "CNY=X" and src != "Yahoo"
+            )
+            series = {d: v for d, v in updates[name].items() if d < day}
+            if fallback and len(series) >= 21:
+                doc["series"][name] = series
+            provenance[name] = {
+                "source": src,
+                "latest": max(updates[name]) if updates[name] else None,
+                "coherent": bool(fallback),
+            }
+        else:
+            provenance.setdefault(name, {"source": "seed"})
     macro = Overseas(doc["series"])
     actions = _verified_actions()
     analysis = {}
@@ -191,6 +196,8 @@ def extend(doc, day, domestic, updates, source):
         if not _adjustment_explained(actions, s, start, raw[start][0], adjusted[start][0]):
             raise ValueError(f"{s} 发现分红或拆分，须复核账户与行情再续算")
     previous = start
+    plan = None
+    context = None
     for d in sessions(start, day):
         if previous != start:
             bars = {}
@@ -219,6 +226,9 @@ def extend(doc, day, domestic, updates, source):
                     close,
                 ]
             engine.append(state, previous, bars)
+        if d <= reviewed:
+            previous = d
+            continue
         if d == day:
             # Both before() and step() consume observations. Keep the committed
             # close untouched so a retry never advances either cursor twice.
@@ -229,6 +239,7 @@ def extend(doc, day, domestic, updates, source):
     if (
         state["day"] != previous_session(date.fromisoformat(day)).isoformat()
         or state.get("reviewed") != day
+        or plan is None and (analysis.get("changed") is None and analysis.get("signal_none") is None)
     ):
         raise ValueError("缺少上一个交易日行情")
     prices = {s: h[-1][4] for s, h in state["hist"].items()}
@@ -240,7 +251,7 @@ def extend(doc, day, domestic, updates, source):
         if ratio != 1 or cash != 0:
             prices[s] = float((D(str(prices[s])) - cash) / ratio)
             auction[s] = 0
-    return dict(
+    view = dict(
         prices=prices,
         auction=auction,
         signal=plan,
@@ -253,50 +264,61 @@ def extend(doc, day, domestic, updates, source):
         nas=state["nas"],
         signal_source=SOURCE,
         source=source,
-        observed=context["sources"],
+        observed=(context or {"sources": {}})["sources"],
         reference_day=state["target_day"],
         asof=state["day"],
         analysis=analysis,
+        provenance=provenance,
     )
-
-
-def _accepts_keyword(function, name):
-    target = getattr(function, "side_effect", None) or function
-    try:
-        parameters = inspect.signature(target).parameters.values()
-    except (TypeError, ValueError):
-        return True
-    return name in {
-        p.name for p in parameters if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
-    } or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters)
+    if freeze:
+        doc["decision_state"] = state
+        doc["decision_day"] = day
+        doc["decision_view"] = view
+    return view
 
 
 def market(day, runtime=None):
     if os.getenv("ETF_DBP_LIVE_DISABLED") == "1":
         raise RuntimeError("DBP 行情已禁用")
     doc = seed(runtime)
+    if doc.get("decision_day") == day and doc.get("decision_view"):
+        return deepcopy(doc["decision_view"])
+    state = doc.get("decision_state") or doc["state"]
     if day <= doc["state"]["day"]:
         raise ValueError("历史冻结样本禁止生成纸面交易")
-    state = doc["state"]
-    if state["reviewed"] != state["day"]:
+    if "decision_state" not in doc and doc["state"].get("reviewed") != doc["state"]["day"]:
         # Legacy v2 stored T's mutated indicators next to the T-1 close.
         # Replay from the verified seed once. Never rewind just the date field.
-        reviewed = date.fromisoformat(state["reviewed"])
-        if (state["reviewed"] > day or not trading_day(reviewed)
-                or previous_session(reviewed).isoformat() != state["day"]):
+        legacy = doc["state"]
+        reviewed = date.fromisoformat(legacy["reviewed"])
+        if (legacy["reviewed"] > day or not trading_day(reviewed)
+                or previous_session(reviewed).isoformat() != legacy["day"]):
             raise ValueError("滚动状态决策日期不连续")
         doc = seed()
-    anchor = doc["state"]["day"]
+        state = doc["state"]
+    anchor = state["day"]
     required = (anchor, *sessions(anchor, day))[:-1]
-    if _accepts_keyword(feeds.domestic, "required_days"):
+    if feeds.accepts_keyword(feeds.domestic, "required_days"):
         domestic = feeds.domestic(required_days=required)
     else:
         domestic = feeds.domestic()
-    if _accepts_keyword(feeds.overseas, "anchors"):
+    if feeds.accepts_keyword(feeds.overseas, "anchors"):
         updates, source = feeds.overseas(day, anchors=_anchors(doc))
     else:
         updates, source = feeds.overseas(day)
-    view = extend(doc, day, domestic, updates, source)
+    work = {
+        "version": 2,
+        "state": deepcopy(state),
+        "series": doc["series"],
+        "provenance": doc.get("provenance", {}),
+    }
+    view = extend(work, day, domestic, updates, source, freeze=True)
+    doc["series"] = work["series"]
+    doc["state"] = work["state"]
+    doc["decision_state"] = work["decision_state"]
+    doc["decision_day"] = work["decision_day"]
+    doc["decision_view"] = work["decision_view"]
+    doc["provenance"] = work.get("provenance", doc.get("provenance", {}))
     _save_state(doc, runtime)
     return view
 

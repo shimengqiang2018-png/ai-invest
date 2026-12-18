@@ -4,6 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+TimeoutStartSec=180
 Type=oneshot
 User=ai-invest-monitor
 Group=ai-invest-monitor

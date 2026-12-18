@@ -315,6 +315,23 @@ class DailyMappingTests(TdxTestBase):
 
 
 class HostHealthTests(TdxTestBase):
+    def test_total_timeout_limits_station_attempts_and_last_connection_timeout(self):
+        now = [1000.0]
+
+        def slow_kline(*args):
+            now[0] += 3
+            raise TimeoutError("slow station")
+
+        script = self.install("h1,h2,h3", {h: {"kline": slow_kline} for h in ("h1", "h2", "h3")})
+        with (
+            patch.object(tdx.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(tdx, "STATION_BUDGET", 5.0),
+            self.assertRaisesRegex(RuntimeError, "TDX 超时"),
+        ):
+            tdx.daily("510300")
+        connects = [(r[1], r[3]) for r in script.records if r[0] == "connect"]
+        self.assertEqual(connects, [("h1", 4.0), ("h2", 2.0)])
+
     def test_round_robin_rotates_starting_host(self):
         script = self.install(
             "h1:7709,h2:7709,h3:7709",
@@ -603,6 +620,34 @@ class QfqTests(TdxTestBase):
 
 
 class MinutesTests(TdxTestBase):
+    def test_cutoff_rejects_known_gap_or_zero_volume_jump_before_using_another_station(self):
+        start = datetime.combine(date.today(), datetime.min.time()).replace(hour=9, minute=31)
+        rows = [
+            {"datetime": start + timedelta(minutes=i), "close": 4 + i / 100, "vol": 1200}
+            for i in range(4)
+        ]
+        bad = [
+            [rows[0], *rows[2:]],
+            [rows[0], dict(rows[1], vol=0), *rows[2:]],
+            [rows[0], dict(rows[1], vol=0.5), *rows[2:]],
+        ]
+        for bars in bad:
+            with self.subTest(bars=bars):
+                script = self.install("h1,h2", {
+                    "h1": {"kline": bars, "tick": tick_bars(3, base=9)},
+                    "h2": {"kline": rows},
+                })
+                result = tdx.minutes("510300", start.date().isoformat(), cutoff="0933")
+                self.assertEqual(result, {"0931": (4, 1200), "0932": (4.01, 1200), "0933": (4.02, 1200)})
+                requests = [r[:2] for r in script.records if r[0] in ("tick", "kline")]
+                self.assertEqual(requests, [("kline", "h1"), ("kline", "h2")])
+
+    def test_bounded_fetch_never_relabels_chart_data_without_timestamps(self):
+        script = self.install("h1", {"h1": {"kline": [], "tick": tick_bars(3)}})
+        with self.assertRaisesRegex(RuntimeError, "K线为空"):
+            tdx.minutes("510300", date.today().isoformat(), cutoff="0933")
+        self.assertNotIn("tick", [r[0] for r in script.records])
+
     def test_minutes_maps_240_bars_to_session_minutes_and_shares(self):
         day = (date.today() - timedelta(days=1)).isoformat()
         bars = tick_bars(240)

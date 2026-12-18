@@ -66,6 +66,9 @@ CREATE TABLE IF NOT EXISTS risk_state (
   last_drawdown TEXT NOT NULL DEFAULT '0',
   breaker_active INTEGER NOT NULL DEFAULT 0,
   pending_reconcile INTEGER NOT NULL DEFAULT 0,
+  pending_reconcile_day TEXT,
+  pending_reconcile_reason TEXT,
+  pending_reconcile_window TEXT,
   breaker_day TEXT,
   breaker_phase TEXT,
   breaker_reason TEXT,
@@ -108,4 +111,10 @@ CREATE TABLE IF NOT EXISTS paper_alerts (
 CREATE TABLE IF NOT EXISTS revoked_sessions (
   csrf_hash TEXT PRIMARY KEY,
   expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS alert_checks (
+  day TEXT NOT NULL,
+  slot TEXT NOT NULL,
+  checked_at TEXT NOT NULL,
+  PRIMARY KEY(day,slot)
 );

@@ -48,6 +48,42 @@ def _record(conn, day, phase):
     return json.loads(row[0]) if row else None
 
 
+def _exposure_reason(conn, day):
+    """Return a reconciliation reason only when a day carries real exposure."""
+    if conn.execute("SELECT 1 FROM paper_sessions WHERE day=?", (day,)).fetchone():
+        return None
+    if conn.execute(
+        "SELECT 1 FROM paper_fills WHERE trade_date=? LIMIT 1", (day,)
+    ).fetchone():
+        return "存在未结算成交"
+    preopen = conn.execute(
+        "SELECT payload FROM paper_windows WHERE day=? AND phase='preopen'", (day,)
+    ).fetchone()
+    if preopen:
+        try:
+            opening = json.loads(preopen[0]).get("plan", {}).get("opening", {})
+        except (ValueError, TypeError):
+            opening = {}
+        if opening:
+            return "存在未结算开盘持仓"
+    risk = conn.execute("SELECT * FROM risk_state WHERE id=1").fetchone()
+    if risk and risk["breaker_day"] == day:
+        return "当日触发熔断但未收盘"
+    snapshot = conn.execute(
+        """SELECT holdings_json FROM account_snapshots
+           WHERE account_kind='paper' AND snapshot_date<? ORDER BY snapshot_date DESC LIMIT 1""",
+        (day,),
+    ).fetchone()
+    if snapshot:
+        try:
+            holdings = json.loads(snapshot[0])
+        except (ValueError, TypeError):
+            holdings = {}
+        if holdings:
+            return "账户仍有持仓且当日未结算"
+    return None
+
+
 def _available(conn, day, phase):
     risk = conn.execute("SELECT * FROM risk_state WHERE id=1").fetchone()
     paused = int(risk["paused"] or 0) if risk else 0
@@ -59,13 +95,30 @@ def _available(conn, day, phase):
         if breaker:
             raise ValueError("回撤熔断未解除，禁止新增计划")
         if pending:
-            raise ValueError("存在未结算交易日，需补账")
+            pending_day = risk["pending_reconcile_day"] if risk else None
+            reason = risk["pending_reconcile_reason"] if risk else None
+            suffix = f" {pending_day}" if pending_day else ""
+            if reason:
+                suffix += f" ({reason})"
+            raise ValueError(f"存在未结算交易日{suffix}，需补账")
         unclosed = conn.execute(
-            "SELECT plan_date FROM daily_plans WHERE plan_date<? AND status='paper' ORDER BY plan_date DESC LIMIT 1",
+            """SELECT plan_date FROM daily_plans
+               WHERE plan_date<? AND status IN ('paper','cancelled')
+               ORDER BY plan_date DESC""",
             (day,),
+        ).fetchall()
+        for row in unclosed:
+            reason = _exposure_reason(conn, row["plan_date"])
+            if reason:
+                raise ValueError(f"存在未结算交易日 {row['plan_date']}：{reason}，需补账")
+    elif phase == "close":
+        row = conn.execute(
+            "SELECT status,strategy_version FROM daily_plans WHERE plan_date=?", (day,)
         ).fetchone()
-        if unclosed:
-            raise ValueError(f"存在未结算计划 {unclosed[0]}，需补账")
+        if not row or row["strategy_version"] != live.VERSION or row["status"] not in ("paper", "cancelled"):
+            raise ValueError("当日纸面计划无效")
+        if not _record(conn, day, "followup"):
+            raise ValueError("上一窗口未正常完成")
     else:
         if paused and not breaker:
             raise ValueError("已暂停")
@@ -195,7 +248,8 @@ def _start(store, day, context=None):
         raise ValueError(",".join(reasons))
     orders = execution.auction(plan)
     return dict(
-        plan=plan, orders=orders, prices=view["prices"], asof=view["asof"] + "T15:00:00+08:00", fills=[]
+        plan=plan, orders=orders, prices=view["prices"], asof=view["asof"] + "T15:00:00+08:00",
+        fills=[], day_start_peak=str(peak),
     )
 
 
@@ -214,7 +268,8 @@ def _plan_meta(plan):
 
 def _advance(store, day, phase, now, context=None):
     with store.connect() as conn:
-        plan = _record(conn, day, "preopen")["plan"]
+        preopen_record = _record(conn, day, "preopen")
+        plan = preopen_record["plan"]
         opening = _record(conn, day, "auction") or {}
         previous = _record(
             conn, day, "preopen" if phase == "auction" else PHASES[PHASES.index(phase) - 1]
@@ -226,7 +281,15 @@ def _advance(store, day, phase, now, context=None):
                 "SELECT * FROM paper_fills WHERE trade_date=? ORDER BY trade_time,id", (day,)
             )
         ]
-        high = max(D(60000), D(store.get_risk()["peak_nav"]))
+        prior_paths = []
+        if phase in PHASES:
+            for earlier in PHASES[: PHASES.index(phase)]:
+                record = _record(conn, day, earlier)
+                if record and record.get("path"):
+                    prior_paths.append({stamp: nav for stamp, nav in record["path"]})
+        risk_row = store.get_risk()
+        day_start_peak = preopen_record.get("day_start_peak") or risk_row.get("peak_nav") or 60000
+        high = max(D(60000), D(str(day_start_peak)))
     if context is not None:
         context.update(
             fetch_source=plan.get("source"),
@@ -296,12 +359,14 @@ def _advance(store, day, phase, now, context=None):
     dd = max(dd, risk.drawdown(peak, nav))
     final_dd = risk.drawdown(peak, nav)
     revised = False
-    if trace_previous and trace_previous.get("path"):
-        old_path = {stamp: value for stamp, value in trace_previous["path"]}
-        revised = any(
+    current_path = {stamp: value for stamp, value in path}
+    for old_path in prior_paths:
+        if any(
             stamp in old_path and abs(value - old_path[stamp]) > 0.01
-            for stamp, value in path
-        )
+            for stamp, value in current_path.items()
+        ):
+            revised = True
+            break
     if dd >= risk.DRAWDOWN_LIMIT:
         result["blocked"] = list(dict.fromkeys([*(result.get("blocked") or []), risk.BREAKER]))
     result.update(
@@ -319,12 +384,13 @@ def _advance(store, day, phase, now, context=None):
     return result
 
 
-def _commit(store, day, phase, result):
+def _commit(store, day, phase, result, reconcile=False):
     with store.tx() as conn:
-        try:
-            _guard(day, phase)
-        except ValueError as exc:
-            raise RuntimeError("纸面窗口已超时，未提交结算") from exc
+        if not reconcile:
+            try:
+                _guard(day, phase)
+            except ValueError as exc:
+                raise RuntimeError("纸面窗口已超时，未提交结算") from exc
         _available(conn, day, phase)
         existing = _record(conn, day, phase)
         if existing and (phase != "auction" or _auction_complete(conn, day)):
@@ -400,7 +466,8 @@ def _commit(store, day, phase, result):
             breaker_worst = current["breaker_worst"] or (str(result["worst"]) if result["paused"] else None)
             conn.execute(
                 """UPDATE risk_state SET peak_nav=?,last_drawdown=?,paused=?,breaker_active=?,
-                   pending_reconcile=0,breaker_day=?,breaker_phase=?,breaker_reason=?,
+                   pending_reconcile=0,pending_reconcile_day=NULL,pending_reconcile_reason=NULL,
+                   pending_reconcile_window=NULL,breaker_day=?,breaker_phase=?,breaker_reason=?,
                    breaker_peak=?,breaker_nav=?,breaker_worst=?,updated_at=? WHERE id=1""",
                 (
                     str(peak_new), str(result["drawdown"]), result["paused"], breaker,
@@ -451,7 +518,7 @@ def _commit(store, day, phase, result):
     )
 
 
-def _run(store, day, phase, do_notify=True):
+def _run(store, day, phase, do_notify=True, reconcile=False):
     started = monotonic()
     run_id = uuid4().hex[:12]
     context = {}
@@ -460,8 +527,15 @@ def _run(store, day, phase, do_notify=True):
     audit.text("phase_start", day=day, phase=phase, run_id=run_id, status="start")
     try:
         store.initialize()
-        now = _guard(day, phase)
-        guard_checked = True
+        if reconcile:
+            today = now_cn().date().isoformat()
+            if not trading_day(date.fromisoformat(day)) or day > today:
+                raise ValueError("补账日期无效")
+            now = now_cn()
+            guard_checked = True
+        else:
+            now = _guard(day, phase)
+            guard_checked = True
         audit.store_event(
             store, day, "phase_start", phase=phase, run_id=run_id, status="start"
         )
@@ -483,7 +557,7 @@ def _run(store, day, phase, do_notify=True):
             if phase == "preopen"
             else _advance(store, day, phase, now, context)
         )
-        out = _commit(store, day, phase, result)
+        out = _commit(store, day, phase, result, reconcile=reconcile)
     except Exception as exc:
         message = exception_text(exc, 240)
         if not guard_checked and (
@@ -508,10 +582,14 @@ def _run(store, day, phase, do_notify=True):
         if phase != "preopen":
             try:
                 with store.tx() as conn:
-                    conn.execute(
-                        "UPDATE risk_state SET pending_reconcile=1,updated_at=? WHERE id=1",
-                        (now_iso(),),
-                    )
+                    reason = _exposure_reason(conn, day)
+                    if reason:
+                        conn.execute(
+                            """UPDATE risk_state SET pending_reconcile=1,
+                               pending_reconcile_day=?,pending_reconcile_reason=?,
+                               pending_reconcile_window=?,updated_at=? WHERE id=1""",
+                            (day, reason, phase, now_iso()),
+                        )
             except Exception:
                 pass
         audit.text(
@@ -564,6 +642,11 @@ def close(store, day, do_notify=True):
     return _run(store, day, "close", do_notify=do_notify)
 
 
+def reconcile(day, runtime=None, do_notify=True):
+    """Idempotent post-close reconciliation using stored window evidence only."""
+    return _run(Store(runtime), day, "close", do_notify=do_notify, reconcile=True)
+
+
 JOBS = {"preopen": preopen, "open": open_orders, "followup": followup, "close": close}
 
 
@@ -593,19 +676,29 @@ def run(job, day=None, runtime=None, do_notify=True):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--job", required=True, choices=PHASES)
+    parser.add_argument("--job", choices=PHASES)
     parser.add_argument("--date")
     parser.add_argument("--runtime")
     parser.add_argument("--no-notify", action="store_true")
+    parser.add_argument("--reconcile", action="store_true", help="幂等补账并结算历史未完成交易日")
     args = parser.parse_args(argv)
+    if args.reconcile:
+        if not args.date:
+            parser.error("--reconcile requires --date YYYY-MM-DD")
+    elif not args.job:
+        parser.error("--job or --reconcile is required")
+    job = "reconcile" if args.reconcile else args.job
     audit.setup("scheduler")
-    audit.log("task_start", job=args.job, date=args.date)
+    audit.log("task_start", job=job, date=args.date)
     try:
-        result = run(args.job, args.date, args.runtime, do_notify=not args.no_notify)
+        if args.reconcile:
+            result = reconcile(args.date, args.runtime, do_notify=not args.no_notify)
+        else:
+            result = run(args.job, args.date, args.runtime, do_notify=not args.no_notify)
     except Exception as exc:
         reason = exception_text(exc, 300)
-        audit.log("task_failure", job=args.job, date=args.date, reason=reason)
-        audit.text("task_failure", job=args.job, date=args.date, reason=reason)
+        audit.log("task_failure", job=job, date=args.date, reason=reason)
+        audit.text("task_failure", job=job, date=args.date, reason=reason)
         day = args.date or now_cn().date().isoformat()
         try:
             store = Store(args.runtime)
@@ -614,11 +707,11 @@ def main(argv=None):
                 store,
                 day,
                 "task_failure",
-                job=args.job,
+                job=job,
                 reason=reason,
             )
             _failure_alert(
-                store, day, args.job, reason, uuid4().hex[:12], monotonic(),
+                store, day, job, reason, uuid4().hex[:12], monotonic(),
                 notify=not args.no_notify,
             )
         except Exception:

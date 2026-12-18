@@ -91,6 +91,24 @@ def minute_payload(day="20261216"):
 
 
 class FetchRetryTests(unittest.TestCase):
+    def test_window_budget_reaches_parallel_requests_and_stops_retries(self):
+        now = [10.0]
+
+        def slow_host(request, timeout):
+            self.assertEqual(timeout, 2.0)
+            now[0] += 2
+            raise TimeoutError("slow")
+
+        with (
+            patch.object(feeds, "urlopen", side_effect=slow_host) as request,
+            patch.object(feeds.time, "monotonic", side_effect=lambda: now[0]),
+            self.assertRaisesRegex(TimeoutError, "时限"),
+            feeds.time_budget(2),
+        ):
+            feeds.parallel({"quote": (feeds.fetch, "https://a.test/1")})
+        request.assert_called_once()
+        self.assertEqual(feeds.remaining(8), 8)
+
     def test_transient_http_error_retried_and_succeeds(self):
         url = "https://feed.test/data"
         with (
@@ -289,6 +307,35 @@ class DomesticWindowTests(unittest.TestCase):
 
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {feeds.SOURCE_ORDER_ENV: "tencent,sina,tdx"}))
+
+    def test_keyword_only_cutoff_reaches_adapter_and_cash_never_fetches(self):
+        def adapter(symbol, day, *, cutoff):
+            self.assertEqual((symbol, day, cutoff), (self.symbol, self.day, "0932"))
+            return {"0931": (4, 100), "0932": (4, 0), "0933": (3, 0)}
+
+        with (
+            patch.dict(os.environ, {feeds.SOURCE_ORDER_ENV: "tdx"}),
+            fake_tdx(minutes=adapter),
+        ):
+            bars = data.minute_tapes(self.day, [self.symbol], "0932")
+            self.assertEqual(bars[self.symbol], {"0931": (4, 100), "0932": (4, 0)})
+        with patch.object(feeds, "parallel", side_effect=AssertionError("no positions")):
+            self.assertEqual(data.minute_tapes(self.day, set(), "0932"), {})
+
+    def test_zero_volume_price_change_triggers_fallback_and_never_marks_a_dip(self):
+        bogus = {"0931": (4, 100), "0932": (3.5, 0)}
+        good = {"0931": (4, 100), "0932": (4, 0)}
+        with (
+            patch.object(feeds, "_tencent_minutes", return_value=bogus),
+            patch.object(feeds, "_sina_minutes_source", return_value=good) as backup,
+            patch.object(feeds, "_tdx_minutes", return_value=bogus),
+        ):
+            self.assertEqual(data.minute_tapes(self.day, [self.symbol], "0932")[self.symbol], good)
+            backup.return_value = bogus
+            with self.assertRaisesRegex(RuntimeError, "0932 零量异价"):
+                data.minute_tapes(self.day, [self.symbol], "0932")
+        with patch.object(feeds, "minutes", return_value=bogus), self.assertRaisesRegex(ValueError, "零量异价"):
+            data.minute_tapes(self.day, [self.symbol], "0932")
 
     def test_stale_tencent_and_gapped_sina_switch_to_complete_tdx(self):
         rows = [

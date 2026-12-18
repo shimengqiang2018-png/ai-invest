@@ -454,13 +454,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def readiness(self, day):
         """Read-only business readiness summary for operations acceptance."""
+        from . import scheduler
+
         with self.store.connect() as conn:
             latest = conn.execute(
                 "SELECT day,phase,created_at FROM paper_windows ORDER BY created_at DESC LIMIT 1"
             ).fetchone()
-            unclosed = [r[0] for r in conn.execute(
-                "SELECT plan_date FROM daily_plans WHERE status='paper' ORDER BY plan_date"
-            )]
+            current_plan = conn.execute(
+                "SELECT status FROM daily_plans WHERE plan_date=? ORDER BY created_at DESC LIMIT 1",
+                (day,),
+            ).fetchone()
+            previous_plans = conn.execute(
+                """SELECT plan_date FROM daily_plans
+                   WHERE plan_date<? AND status IN ('paper','cancelled')
+                   ORDER BY plan_date""",
+                (day,),
+            ).fetchall()
+            historical_unsettled = [
+                row[0] for row in previous_plans if scheduler._exposure_reason(conn, row[0])
+            ]
             counts = conn.execute(
                 "SELECT COUNT(*), COALESCE(SUM(complete),0) FROM paper_sessions"
             ).fetchone()
@@ -468,16 +480,38 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT snapshot_key,fetched_at FROM data_snapshots ORDER BY fetched_at DESC LIMIT 1"
             ).fetchone()
             risk = self.store.get_risk()
+        paused = bool(int(risk.get("paused") or 0))
+        breaker = bool(int(risk.get("breaker_active") or 0))
+        pending = bool(int(risk.get("pending_reconcile") or 0))
+        reasons = []
+        if paused:
+            reasons.append("manual_paused")
+        if breaker:
+            reasons.append("drawdown_breaker_active")
+        if pending:
+            reasons.append("pending_reconcile")
+        if historical_unsettled:
+            reasons.append("historical_unsettled")
+        if not coverage:
+            reasons.append("no_data_coverage")
+        business_ready = not reasons
         return {
             "day": day,
+            "service_alive": True,
+            "business_ready": business_ready,
+            "ready": business_ready,
+            "reasons": reasons,
+            "current_plan_status": current_plan[0] if current_plan else None,
             "latest_window": dict(latest) if latest else None,
-            "unclosed_plans": unclosed,
+            "unclosed_plans": historical_unsettled,
+            "historical_unsettled": historical_unsettled,
+            "manual_paused": paused,
+            "breaker_active": breaker,
+            "pending_reconcile": pending,
             "complete_sessions": int(counts[1]),
             "total_sessions": int(counts[0]),
             "data_coverage": dict(coverage) if coverage else None,
             "risk": risk,
-            "ready": not unclosed and not int(risk.get("breaker_active") or 0)
-            and not int(risk.get("pending_reconcile") or 0),
         }
 
     def orders(self, day, q):

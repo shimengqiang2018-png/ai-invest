@@ -10,11 +10,9 @@ two data contracts consumed by :mod:`feeds`:
   the Sina qfq factor endpoint when XDXR is unavailable or contains an
   unsupported event.  Unadjusted prices are never silently returned as qfq.
 * :func:`minutes` - ``{HHMM: (price, shares)}`` for the 240 session minutes
-  (09:31..11:30, 13:01..15:00).  Data comes from TDX minute tick chart bars;
-  TDX reports tick-chart volume in lots (100 shares) which is converted to
-  shares.  Complete past days must contain exactly 240 bars; the current
-  trading day may be partial (09:31 onward, including the opening auction in
-  the first bar).
+  (09:31..11:30, 13:01..15:00).  Time-bounded requests require timestamped
+  minute K-lines. Only unbounded queries may use the older tick chart when
+  K-lines are unavailable. A known gap is never filled by positional data.
 
 Stations are selected round-robin across the TDX main hosts, with bounded
 socket timeouts, per-host cooldowns after any connection/protocol/validation
@@ -42,6 +40,7 @@ import time
 from datetime import date, datetime
 from urllib.request import Request, urlopen
 
+from . import feeds
 from .vendor.opentdx import QuotationClient
 from .vendor.opentdx.const import ADJUST, MARKET, PERIOD, main_hosts
 from .vendor.opentdx.parser import quotation
@@ -53,15 +52,14 @@ COOLDOWN_ENV = "ETF_DBP_TDX_COOLDOWN"
 DEFAULT_PORT = 7709
 DEFAULT_HOSTS = tuple((ip, port) for _, ip, port in main_hosts)
 TIMEOUT = 4.0
+STATION_BUDGET = 12.0
 HOST_COOLDOWN = 30.0
 DAILY_COUNT = 200
 MIN_DAILY_ROWS = 21
 TICK_CHART_COUNT = 0xBA00
 SINA_TIMEOUT = 6.0
 
-_MORNING = tuple(f"{m // 60:02d}{m % 60:02d}" for m in range(571, 691))
-_AFTERNOON = tuple(f"{m // 60:02d}{m % 60:02d}" for m in range(781, 901))
-SESSION_STAMPS = _MORNING + _AFTERNOON
+SESSION_STAMPS = feeds.SESSION_MINUTES
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _POOL = None
@@ -178,54 +176,45 @@ class _Host:
     def in_cooldown(self, now):
         return now < self.cooldown_until
 
-    def mark_failure(self, error, cooldown):
-        with self.lock:
-            self.failures += 1
-            self.last_error = error
-            self.cooldown_until = time.monotonic() + cooldown
-
-    def mark_success(self):
-        with self.lock:
+    def run(self, operation, timeout, cooldown):
+        # Include queuing for a shared connection in the request deadline.
+        if not self.lock.acquire(timeout=feeds.remaining()):
+            raise TimeoutError("TDX 等待站点超时")
+        try:
+            started = time.monotonic()
+            if self.in_cooldown(started):
+                raise RuntimeError("冷却中 " + self.last_error)
+            try:
+                result = self._request(operation, timeout)
+            except Exception as error:
+                self.failures += 1
+                self.last_error = _short_error(error)
+                self.cooldown_until = time.monotonic() + cooldown
+                _close_client(self.client)
+                self.client = None
+                raise
             self.failures = 0
             self.last_error = ""
             self.cooldown_until = 0.0
-
-    def run(self, operation, timeout):
-        # Serialize access to this host's persistent TCP client.  A failed
-        # connection is dropped so the next attempt reconnects cleanly.
-        with self.lock:
-            client = self.client
-            if client is not None and getattr(client, "connected", True) is False:
-                _close_client(client)
-                client = None
-                self.client = None
-            started = time.monotonic()
-            if client is None:
-                client = _make_client()
-                try:
-                    try:
-                        setattr(client, "_port", self.port)
-                    except Exception:
-                        pass
-                    connected = client.connect(ip=self.ip, time_out=timeout)
-                    if connected is None or connected is False:
-                        raise RuntimeError("连接失败")
-                    if getattr(client, "connected", True) is False:
-                        raise RuntimeError("连接失败")
-                    if not client.login():
-                        raise RuntimeError("登录失败")
-                except Exception:
-                    _close_client(client)
-                    raise
-                self.client = client
-            try:
-                result = operation(client)
-            except Exception:
-                _close_client(client)
-                self.client = None
-                raise
             self.last_latency = time.monotonic() - started
             return result
+        finally:
+            self.lock.release()
+
+    def _request(self, operation, timeout):
+        if self.client is None or not self.client.connected:
+            _close_client(self.client)
+            self.client = _make_client()
+            self.client._port = self.port
+            if not self.client.connect(ip=self.ip, time_out=feeds.remaining(timeout)) or not self.client.connected:
+                raise RuntimeError("连接失败")
+            if not self.client.login():
+                raise RuntimeError("登录失败")
+        # Persistent sockets otherwise retain the timeout of the first call.
+        socket = getattr(getattr(self.client, "_t", None), "client", None)
+        if socket is not None:
+            socket.settimeout(feeds.remaining(timeout))
+        return operation(self.client)
 
 
 class _Pool:
@@ -290,21 +279,20 @@ def _execute(label, operation, validate=None):
     timeout = _timeout()
     cooldown = _cooldown_seconds()
     errors = []
-    for host in healthy:
-        try:
-            result = host.run(operation, timeout)
-            if validate is not None:
-                result = validate(result)
-        except Exception as error:
-            message = _short_error(error)
-            host.mark_failure(message, cooldown)
-            errors.append(
-                f"{host.label} {type(error).__name__}"
-                + (f": {message}" if message else "")
-            )
-            continue
-        host.mark_success()
-        return result
+    def checked(client):
+        result = operation(client)
+        return validate(result) if validate else result
+
+    try:
+        with feeds.time_budget(STATION_BUDGET):
+            for host in healthy:
+                feeds.remaining()
+                try:
+                    return host.run(checked, timeout, cooldown)
+                except Exception as error:
+                    errors.append(f"{host.label} {type(error).__name__}: {_short_error(error)}")
+    except TimeoutError as error:
+        raise RuntimeError(f"行情缺失 {label} TDX 超时 ({'; '.join(errors)})") from error
 
     raise RuntimeError(
         f"行情缺失 {label} TDX 全部站点失败 ({'; '.join(errors)})"
@@ -517,7 +505,7 @@ def _sina_qfq_factors(symbol, market):
         f"{_sina_code(symbol, market)}/qfq.js"
     )
     request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urlopen(request, timeout=SINA_TIMEOUT) as response:
+    with urlopen(request, timeout=feeds.remaining(SINA_TIMEOUT)) as response:
         raw = response.read().decode("utf-8-sig")
     brace = raw.find("{")
     if brace < 0:
@@ -718,21 +706,12 @@ def _parse_minute_kline(bars, day, cutoff=None):
             raise ValueError("TDX 1分钟K线价格无效")
         if not math.isfinite(volume) or volume < 0:
             raise ValueError("TDX 1分钟K线成交量无效")
-        shares = int(round(volume))
-        if abs(volume - shares) > 0.51:
-            raise ValueError("TDX 1分钟K线成交量无效")
-        out[hm] = (round(close, 4), shares)
+        out[hm] = (round(close, 4), feeds._minute_shares(volume))
     if not out:
         raise ValueError(f"TDX 1分钟K线缺少 {day_stamp}")
-    limit = cutoff or last
-    if limit not in SESSION_STAMPS:
-        raise ValueError(f"无效分时截止时间 {limit}")
-    index = SESSION_STAMPS.index(limit)
-    expected = SESSION_STAMPS[: index + 1]
-    for hm in expected:
-        if hm not in out:
-            raise ValueError(f"TDX 1分钟K线缺少 {hm} 分钟")
-    return {hm: out[hm] for hm in expected}
+    limit = cutoff or ("1500" if day < date.today() else last)
+    feeds.require_minutes(out, limit)
+    return {hm: bar for hm, bar in out.items() if hm <= limit}
 
 
 def _tick_minutes_from_client(client, symbol, market, decimals, day):
@@ -746,34 +725,20 @@ def _tick_minutes_from_client(client, symbol, market, decimals, day):
 
 def _minutes_from_client(client, symbol, market, decimals, day, cutoff=None):
     _configure_decimal(client, market, symbol, decimals)
-    kline_error = None
     try:
         bars = client.get_kline(
             market, symbol, PERIOD.MIN_1, start=0, count=800, times=1, adjust=ADJUST.NONE
         )
+    except Exception:
+        if cutoff:
+            raise
+        bars = None
+    if bars or cutoff:
+        # Missing timestamps, missing minutes and bad prices reject this host.
+        # Positional chart data could otherwise shift later prices backwards.
         return _parse_minute_kline(bars, day, cutoff)
-    except Exception as error:
-        kline_error = error
-    try:
-        result = _tick_minutes_from_client(client, symbol, market, decimals, day)
-    except Exception as tick_error:
-        raise ValueError(
-            f"TDX 分时校验失败 (1分钟K线: {_short_error(kline_error)}; 分时图: {_short_error(tick_error)})"
-        ) from tick_error
-    if cutoff:
-        _validated_minutes(result, cutoff)
-    return result
-
-
-def _validated_minutes(result, cutoff):
-    if not isinstance(result, dict) or not result:
-        raise ValueError("TDX 分时行情为空")
-    if cutoff:
-        if cutoff not in SESSION_STAMPS:
-            raise ValueError(f"无效分时截止时间 {cutoff}")
-        index = SESSION_STAMPS.index(cutoff)
-        if len(result) < index + 1:
-            raise ValueError(f"TDX 分时缺少 {cutoff} 分钟")
+    result = _tick_minutes_from_client(client, symbol, market, decimals, day)
+    feeds.require_minutes(result, max(result))
     return result
 
 
@@ -782,11 +747,9 @@ def minutes(
 ) -> dict[str, tuple[float, int]]:
     """Return validated TDX minute bars for ``day`` as ``HHMM -> (price, shares)``.
 
-    Historical days must contain exactly the 240 session minutes.  The current
-    day may be partial; bars are mapped sequentially from 09:31 onwards (TDX
-    folds the 09:30 opening auction into the first 09:31 bar).  Volumes are
-    converted from TDX lots to shares.  Raises ``RuntimeError`` when no station
-    yields valid data.
+    Without a cutoff, past days require all 240 session minutes. With one,
+    each station must supply timestamped bars from 09:31 through the cutoff.
+    Raises ``RuntimeError`` when no station yields valid data.
     """
     normalized, market = _symbol_info(symbol)
     decimals = _tick_decimals(normalized, market)
@@ -797,5 +760,4 @@ def minutes(
         lambda client: _minutes_from_client(
             client, normalized, market, decimals, target, cutoff
         ),
-        validate=lambda result: _validated_minutes(result, cutoff),
     )
