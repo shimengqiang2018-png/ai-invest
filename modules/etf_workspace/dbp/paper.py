@@ -39,7 +39,11 @@ def _scale_wanted(wanted, view, previous):
     return wanted
 
 
-def prepare(view, previous, portfolio):
+def scale_targets(wanted, view, previous):
+    return _scale_wanted(wanted, view, previous)
+
+
+def prepare(view, previous, portfolio, *, scale_wanted=True):
     if view["signal_source"] != SOURCE:
         raise ValueError("未通过实时信号校验")
     portfolio = portfolio.copy()
@@ -77,7 +81,9 @@ def prepare(view, previous, portfolio):
             for s, v in target.items()
         }
     else:
-        wanted = _scale_wanted(previous.get("wanted", {}).copy(), view, previous)
+        wanted = previous.get("wanted", {}).copy()
+        if scale_wanted:
+            wanted = _scale_wanted(wanted, view, previous)
         for s in exiting:
             wanted[s] = 0
     return {

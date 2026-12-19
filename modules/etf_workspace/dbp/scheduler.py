@@ -200,28 +200,37 @@ def _start(store, day, context=None):
         sessions = list(live.sessions(row["plan_date"], day))
         if previous.get("index") != view["index"] - len(sessions):
             raise ValueError("持仓决策序号不连续，需核验")
-    if row and (
+    forced_hold = bool(row and (
         row["status"] == "cancelled" or row["plan_date"] != expected
         or not prior_close or prior_close.get("valuation_only") or prior_close.get("revised")
-    ):
+    ))
+    if forced_hold:
         # Preserve exit memory, never turn an abandoned target into a new order.
         # An explicit manual cancellation abandons the target entirely; a revised
         # or valuation-only close still carries protective exits and pending sells.
         wanted = dict(pf["positions"])
         exiting = []
         if row["status"] != "cancelled":
+            previous_wanted = previous.get("wanted")
+            scaled = (
+                paper.scale_targets(previous_wanted.copy(), view, previous)
+                if previous_wanted is not None else None
+            )
             exiting = [s for s in previous.get("exiting", []) if pf["positions"].get(s)]
-            for s, target in previous.get("wanted", {}).items():
-                held = pf["positions"].get(s, 0)
-                if held and isinstance(target, (int, float)) and 0 <= target < held:
-                    wanted[s] = int(target)
+            if scaled is not None:
+                for s, held in pf["positions"].items():
+                    if not held:
+                        continue
+                    target = scaled.get(s, 0)
+                    if isinstance(target, (int, float)) and 0 <= target < held:
+                        wanted[s] = int(target)
             for s in exiting:
                 wanted[s] = 0
             exiting = sorted(set(exiting))
         previous.update(
             kind="stop" if exiting else "hold", wanted=wanted, weights={}, exiting=exiting
         )
-    plan = paper.prepare(view, previous, pf)
+    plan = paper.prepare(view, previous, pf, scale_wanted=not forced_hold)
     risk_state = store.get_risk()
     peak = max(D(60000), D(str(risk_state.get("peak_nav") or 60000)))
     drawdown = max(D(pf["exact_drawdown"]), risk.drawdown(peak, D(str(pf["exact_nav"]))))
@@ -338,9 +347,15 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         # fall back to verified daily closing prices for NAV and risk marks.
         minute_fallback = exception_text(exc, 180)
         closing_prices = data.closing(day)
+        fallback_stamps = {cutoff}
+        for fill in old:
+            fallback_stamps.add(str(fill["trade_time"])[:5].replace(":", ""))
+        if opening.get("prints"):
+            fallback_stamps.add("0925")
         tapes = {
             s: feeds.MinuteTape(
-                {cutoff: (float(closing_prices[s]), 0)}, source="closing_fallback"
+                {stamp: (float(closing_prices[s]), 0) for stamp in fallback_stamps},
+                source="closing_fallback",
             )
             for s in symbols
         }

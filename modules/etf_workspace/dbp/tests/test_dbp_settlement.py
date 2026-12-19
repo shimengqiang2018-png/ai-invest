@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from modules.etf_workspace.dbp import data, scheduler, settlement
+from modules.etf_workspace.dbp import account, data, scheduler, settlement
 from modules.etf_workspace.dbp.store import CN, Store
 from modules.etf_workspace.dbp.strategy import feeds, live
 from modules.etf_workspace.dbp.tests.test_dbp_paper import sample
@@ -338,3 +338,90 @@ class SettlementTests(TestCase):
         self.assertTrue(close["revised"])
         self.assertTrue(close["valuation_only"])
         self.assertTrue(self.store.get_risk()["pending_reconcile"])
+
+    def test_forced_hold_does_not_double_scale_split_positions(self):
+        self.buy()
+        self.start(D2, None)
+        self.finish(3)
+        self.bars[S] = {"0934": (2.0, 0)}
+        self.stage(4)
+        self.assertTrue(self.row(D2, "close")["revised"])
+        with self.store.connect() as conn:
+            raw = conn.execute(
+                "SELECT payload FROM paper_windows WHERE day=? AND phase='close'", (D2,)
+            ).fetchone()[0]
+        scheduler.acknowledge_revision(
+            self.store,
+            D2,
+            dict(day=D2, reviewer="offline", reason="validated", close_sha256=hashlib.sha256(raw.encode()).hexdigest()),
+        )
+        account.register_corporate_action(self.store, "paper", D3, S, "2", "0", D3)
+        self.start(D3, None)
+        self.market.return_value["prices"][S] = 1.0
+        self.market.return_value["actions"] = [
+            dict(account_kind="paper", symbol=S, ex_date=D3, share_factor="2",
+                 cash_per_share="0", pay_date=D3)
+        ]
+        self.stage(0)
+        plan = self.row(D3, "preopen")["plan"]
+        self.assertEqual(plan["opening"][S], 36000)
+        self.assertEqual(plan["wanted"][S], 36000)
+
+    def test_cancelled_plan_does_not_double_scale_split_positions(self):
+        self.buy()
+        self.start(D2, None)
+        self.stage(0)
+        self.store.update_risk(paused=1)
+        self.recover(D2)
+        self.store.update_risk(paused=0)
+        account.register_corporate_action(self.store, "paper", D3, S, "2", "0", D3)
+        self.start(D3, None)
+        self.market.return_value["prices"][S] = 1.0
+        self.market.return_value["actions"] = [
+            dict(account_kind="paper", symbol=S, ex_date=D3, share_factor="2",
+                 cash_per_share="0", pay_date=D3)
+        ]
+        self.stage(0)
+        plan = self.row(D3, "preopen")["plan"]
+        self.assertEqual(plan["opening"][S], 36000)
+        self.assertEqual(plan["wanted"][S], 36000)
+
+    def test_reconcile_fallback_uses_closing_marks_for_filled_trades(self):
+        self.buy()
+        x = "510500"
+        self.start(D2, {x: 0.65})
+        self.market.return_value["prices"][x] = 1.9
+        self.finish(3)
+        self.assertIn(x, {f["symbol"] for f in self.row(D2, "followup")["fills"]})
+        with patch.object(feeds, "minutes", side_effect=RuntimeError("历史分时不可用")):
+            self.stage(4, "fail_closed")
+            self.recover(D2)
+        close = self.row(D2, "close")
+        self.assertTrue(close["valuation_only"])
+        self.assertFalse(self.store.get_risk()["breaker_active"])
+        self.assertLess(D(close["worst"]), D("0.01"))
+
+    def test_forced_hold_preserves_sell_absent_from_previous_wanted(self):
+        self.buy()
+        self.start(D2, {})
+        self.finish(2)
+        self.bars[S] = {t: (2.0, 10000) for t in feeds.SESSION_MINUTES}
+        self.stage(3)
+        self.assertLess(sum(f["shares"] for f in self.row(D2, "followup")["fills"]), 18000)
+        self.bars[S] = {"0934": (2.0, 0)}
+        self.stage(4)
+        self.assertTrue(self.row(D2, "close")["revised"])
+        with self.store.connect() as conn:
+            raw = conn.execute(
+                "SELECT payload FROM paper_windows WHERE day=? AND phase='close'", (D2,)
+            ).fetchone()[0]
+        scheduler.acknowledge_revision(
+            self.store,
+            D2,
+            dict(day=D2, reviewer="offline", reason="validated", close_sha256=hashlib.sha256(raw.encode()).hexdigest()),
+        )
+        self.start(D3, None)
+        self.stage(0)
+        plan = self.row(D3, "preopen")["plan"]
+        self.assertGreater(plan["opening"].get(S, 0), 0)
+        self.assertEqual(plan["wanted"].get(S, 0), 0)
