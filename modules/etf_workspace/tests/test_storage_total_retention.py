@@ -353,6 +353,44 @@ class TotalRetentionAcceptanceTests(unittest.TestCase):
         self.assertTrue(outside.is_file())
         self.assertTrue(newest.is_file())
 
+    def test_rotation_cleans_stale_temps_and_orphan_metadata(self):
+        newest = self.saved_backup("2026-12-11.sqlite3", stamp=BASE_NS + 3 * 10**9)
+        stale = self.backups / "2026-12-01.sqlite3.deadbeef.tmp"
+        stale.write_bytes(b"stale-temp")
+        orphan_manifest = self.backups / "2026-12-01.sqlite3.manifests"
+        orphan_manifest.mkdir()
+        (orphan_manifest / "manifest.json").write_text("{}")
+        orphan_sidecar = self.backups / "2026-12-01.sqlite3-wal"
+        orphan_sidecar.write_bytes(b"sidecar")
+        unknown_manifest = self.backups / "custom.sqlite3.manifests"
+        unknown_manifest.mkdir()
+        (unknown_manifest / "manifest.json").write_text("{}")
+        unknown_tmp = self.backups / "custom.sqlite3.abc12345.tmp"
+        unknown_tmp.write_bytes(b"unknown")
+
+        preview = b.backup_inventory(self.runtime)
+        self.assertIn(stale.name, preview["protected"])
+        self.assertIn(unknown_manifest.name, preview["protected"])
+        report = b.apply_rotation(self.runtime, expected_plan=preview)
+        self.assertIn(stale.name, report["cleaned_artifacts"])
+        self.assertFalse(stale.exists())
+        self.assertFalse(orphan_manifest.exists())
+        self.assertFalse(orphan_sidecar.exists())
+        self.assertTrue(unknown_manifest.is_dir())
+        self.assertTrue(unknown_tmp.exists())
+        self.assertTrue(newest.is_file())
+        self.assertTrue(b._manifest_dir(newest).is_dir())
+
+    def test_create_backup_cleans_stale_temporary_files_before_backup(self):
+        self.backups.mkdir(parents=True, exist_ok=True)
+        stale = self.backups / "2026-12-12.sqlite3.deadbeef.tmp"
+        stale.write_bytes(b"stale-temp")
+        destination = Path(
+            b.create_backup(self.runtime / "trading.sqlite3", self.backups / "2026-12-12.sqlite3")
+        )
+        self.assertTrue(destination.is_file())
+        self.assertFalse(stale.exists())
+
     def test_missing_monthly_archive_reference_blocks_retained_copy(self):
         referenced = self.work / "referenced-runtime"
         make_source(referenced)

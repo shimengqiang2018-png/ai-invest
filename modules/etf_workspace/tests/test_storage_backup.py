@@ -561,7 +561,7 @@ class BackupTests(unittest.TestCase):
         b.apply_rotation(self.root, keep_daily=3, keep_release=3, expected_plan=preview)
         self.assertTrue(copied.is_file())
         self.assertEqual(sha256(copied), digest)
-        self.assertTrue(manifests.is_dir())
+        self.assertFalse(manifests.exists())
 
     def test_rotation_release_names_and_safe_suffix(self):
         folder = self.root / "backups"

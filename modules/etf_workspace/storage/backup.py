@@ -51,6 +51,9 @@ _RELEASE_RE = re.compile(
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
 _ARCHIVE_SUFFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.sqlite3$")
+_BACKUP_TEMP_RE = re.compile(r"^(?P<base>.+\.sqlite3)\.[A-Za-z0-9_-]+\.tmp$")
+MANIFEST_SUFFIX = ".manifests"
+SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 
 
 class BackupError(StorageError):
@@ -396,9 +399,141 @@ def _reject_symlink(path: Path | str, label: str) -> None:
 def _sidecars(path: Path | str) -> list[Path]:
     return [
         Path(str(path) + suffix)
-        for suffix in ("-wal", "-shm", "-journal")
+        for suffix in SQLITE_SIDECARS
         if os.path.lexists(str(path) + suffix)
     ]
+
+
+def _safe_manifest_directory(path: Path, backups_dir: Path) -> bool:
+    """A manifest directory is removable only when it is a real directory of plain JSON files."""
+    try:
+        if path.parent.resolve() != backups_dir.resolve():
+            return False
+    except OSError:
+        return False
+    if not path.name.endswith(MANIFEST_SUFFIX) or _classify_backup(
+        path.name[: -len(MANIFEST_SUFFIX)]
+    ) is None:
+        return False
+    try:
+        st = os.lstat(path)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            return False
+        for child in path.iterdir():
+            child_st = os.lstat(child)
+            if stat.S_ISLNK(child_st.st_mode) or not stat.S_ISREG(child_st.st_mode):
+                return False
+            if not child.name.endswith(".json"):
+                return False
+        return True
+    except OSError:
+        return False
+
+
+def _stale_artifact_candidates(runtime: Path) -> list[dict[str, Any]]:
+    """Known backup-adjacent leftovers safe to clean while holding the maintenance lock."""
+    backups_dir = runtime / "backups"
+    if not backups_dir.is_dir() or backups_dir.is_symlink():
+        return []
+    try:
+        children = sorted(backups_dir.iterdir(), key=lambda item: item.name)
+    except OSError:
+        return []
+    candidates: list[dict[str, Any]] = []
+    for child in children:
+        name = child.name
+        kind = None
+        if name.endswith(MANIFEST_SUFFIX):
+            base = name[: -len(MANIFEST_SUFFIX)]
+            if os.path.lexists(backups_dir / base):
+                continue
+            if _safe_manifest_directory(child, backups_dir):
+                kind = "orphan_manifest_dir"
+        else:
+            temp = _BACKUP_TEMP_RE.fullmatch(name)
+            if temp and _classify_backup(temp.group("base")) is not None:
+                kind = "stale_temp"
+            else:
+                for suffix in SQLITE_SIDECARS:
+                    if name.endswith(suffix):
+                        base = name[: -len(suffix)]
+                        if (
+                            _classify_backup(base) is not None
+                            and not os.path.lexists(backups_dir / base)
+                        ):
+                            kind = "orphan_sidecar"
+                        break
+        if kind is None:
+            continue
+        try:
+            st = os.lstat(child)
+        except OSError:
+            continue
+        if stat.S_ISLNK(st.st_mode) or (st.st_mode & 0o170000) not in (stat.S_IFREG, stat.S_IFDIR):
+            continue
+        if kind == "orphan_manifest_dir" and not stat.S_ISDIR(st.st_mode):
+            continue
+        candidates.append(
+            {"kind": kind, "path": child, "fingerprint": _fingerprint(st, name), "size": st.st_size}
+        )
+    return candidates
+
+
+def _cleanup_stale_artifacts(
+    runtime: Path, *, expected: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    candidates = _stale_artifact_candidates(runtime)
+    if expected is not None and [item["fingerprint"] for item in candidates] != expected:
+        raise RotationConflict("清理计划已变化：临时文件/孤立清单列表不一致")
+    removed: list[str] = []
+    errors: list[str] = []
+    for item in candidates:
+        path = item["path"]
+        try:
+            if item["kind"] == "orphan_manifest_dir":
+                shutil.rmtree(path)
+                removed.append(path.name)
+            else:
+                os.unlink(path)
+                removed.append(path.name)
+                if item["kind"] == "stale_temp":
+                    for suffix in SQLITE_SIDECARS:
+                        side = Path(str(path) + suffix)
+                        if not os.path.lexists(side):
+                            continue
+                        side_st = os.lstat(side)
+                        if stat.S_ISLNK(side_st.st_mode) or not stat.S_ISREG(side_st.st_mode):
+                            continue
+                        os.unlink(side)
+                        removed.append(side.name)
+        except OSError as exc:
+            errors.append(f"{path.name}: {type(exc).__name__}")
+    return {"removed": removed, "errors": errors}
+
+
+def _remove_deleted_backup_metadata(path: Path, backups_dir: Path) -> list[str]:
+    removed: list[str] = []
+    path = Path(path)
+    manifest_dir = path.parent / (path.name + MANIFEST_SUFFIX)
+    if os.path.lexists(manifest_dir) and _safe_manifest_directory(manifest_dir, backups_dir):
+        try:
+            shutil.rmtree(manifest_dir)
+            removed.append(manifest_dir.name)
+        except OSError:
+            pass
+    for suffix in SQLITE_SIDECARS:
+        side = Path(str(path) + suffix)
+        if not os.path.lexists(side):
+            continue
+        try:
+            st = os.lstat(side)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                continue
+            os.unlink(side)
+            removed.append(side.name)
+        except OSError:
+            pass
+    return removed
 
 
 def _reject_sqlite_sidecars(path: Path | str, label: str) -> None:
@@ -865,6 +1000,7 @@ def create_backup(
 
     with maintenance_lock(runtime):
         _precheck_destination(runtime, db, destination)
+        _cleanup_stale_artifacts(runtime)
         destination.parent.mkdir(parents=True, exist_ok=True)
         _reject_symlink(destination.parent, "备份目标父目录")
         if not destination.parent.is_dir():
@@ -1443,6 +1579,9 @@ def _total_rotation_inventory(
         "disk_total_bytes": used.total if used else 0,
         "disk_free_bytes": used.free if used else 0,
     }
+    cleanup = _stale_artifact_candidates(runtime)
+    cleanup_fingerprints = [item["fingerprint"] for item in cleanup]
+    cleanup_names = [item["fingerprint"]["name"] for item in cleanup]
     plan = {
         "policy": "global",
         "mode": "total",
@@ -1454,6 +1593,7 @@ def _total_rotation_inventory(
         "categories": categories,
         "retain": [entry["fingerprint"] for entry in retained],
         "delete": [entry["fingerprint"] for entry in delete_entries],
+        "cleanup": cleanup_fingerprints,
         "protected": [entry["name"] for entry in protected],
         "errors": [entry["name"] for entry in errors],
         "legacy_release_names": sorted(legacy_names),
@@ -1464,6 +1604,7 @@ def _total_rotation_inventory(
         "entries": entries,
         "retained": [entry["name"] for entry in retained],
         "delete": [entry["name"] for entry in delete_entries],
+        "cleanup": cleanup_names,
         "protected": [entry["name"] for entry in protected],
         "errors": [entry["name"] for entry in errors],
         "sufficient": sufficient,
@@ -1608,6 +1749,9 @@ def backup_inventory(
         "disk_total_bytes": used.total if used else 0,
         "disk_free_bytes": used.free if used else 0,
     }
+    cleanup = _stale_artifact_candidates(runtime)
+    cleanup_fingerprints = [item["fingerprint"] for item in cleanup]
+    cleanup_names = [item["fingerprint"]["name"] for item in cleanup]
     plan = {
         "policy": "category",
         "mode": "category",
@@ -1619,6 +1763,7 @@ def backup_inventory(
         "categories": categories,
         "retain": [entry["fingerprint"] for entry in retained],
         "delete": [entry["fingerprint"] for entry in delete_entries],
+        "cleanup": cleanup_fingerprints,
         "protected": [entry["name"] for entry in protected],
         "errors": [entry["name"] for entry in errors],
         "legacy_release_names": sorted(legacy_names),
@@ -1629,6 +1774,7 @@ def backup_inventory(
         "entries": entries,
         "retained": [entry["name"] for entry in retained],
         "delete": [entry["name"] for entry in delete_entries],
+        "cleanup": cleanup_names,
         "protected": [entry["name"] for entry in protected],
         "errors": [entry["name"] for entry in errors],
         "sufficient": sufficient,
@@ -1755,6 +1901,11 @@ def _compare_expected(
         ]
         _compare_fingerprint_list(actual_retain, expected_retain, "保留副本")
 
+    expected_cleanup = _expected_fingerprints(expected_plan, "cleanup")
+    if expected_cleanup is not None:
+        actual_cleanup = _expected_fingerprints(preview, "cleanup") or []
+        _compare_fingerprint_list(actual_cleanup, expected_cleanup, "清理残留")
+
 
 def apply_rotation(
     runtime: Path | str,
@@ -1788,6 +1939,7 @@ def apply_rotation(
         )
         if expected_plan is not None:
             _compare_expected(preview, expected_plan, retention, effective_names)
+        cleanup_expected = _expected_fingerprints(preview, "cleanup") or []
 
         delete_entries = [
             entry for entry in preview["entries"] if entry["action"] == "delete"
@@ -1846,6 +1998,7 @@ def apply_rotation(
 
         freed = 0
         deleted: list[str] = []
+        metadata_deleted: list[str] = []
         try:
             for entry in delete_entries:
                 path = Path(entry["path"])
@@ -1856,6 +2009,7 @@ def apply_rotation(
                 os.unlink(path)
                 freed += st.st_size
                 deleted.append(path.name)
+                metadata_deleted.extend(_remove_deleted_backup_metadata(path, backups_dir))
         except BaseException:
             # 失败时保留安全名单：未删除则恢复旧名单；部分删除则剔除已删项。
             if registration_changed or deleted:
@@ -1869,8 +2023,9 @@ def apply_rotation(
                         "轮换失败，且旧发布名单未能回滚：" + str(rollback_exc)
                     ) from rollback_exc
             raise
-        if deleted:
+        if deleted or metadata_deleted:
             _fsync_dir(runtime / "backups")
+        cleanup = _cleanup_stale_artifacts(runtime, expected=cleanup_expected)
 
         # 成功后收敛名单：合法轮换删除的旧发布项不再制造缺失告警。
         remaining = safe_names - set(deleted)
@@ -1883,6 +2038,9 @@ def apply_rotation(
         return {
             "deleted": deleted,
             "freed_bytes": freed,
+            "metadata_deleted": metadata_deleted,
+            "cleaned_artifacts": cleanup["removed"],
+            "cleanup_errors": cleanup["errors"],
             "retained": preview["retained"],
             "protected": preview["protected"],
             "errors": preview["errors"],
