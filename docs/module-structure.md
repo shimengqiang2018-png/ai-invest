@@ -39,7 +39,7 @@ node modules/etf_workspace/tests/check_signal_review.cjs
 
 ## 生产发布
 
-在服务器以root运行 `python3 scripts/deploy-production.py --commit <完整提交哈希>`，脚本从GitHub拉取指定提交到独立发布目录，先运行隔离回归，再备份业务库、更新实际安装unit中的路径、原子切换 `current` 并验证服务。生产路径、环境配置、timer时刻及既有策略不变。仅在工作日08:50前或16:10后的维护窗口执行，并在切换前再次检查窗口与定时任务状态。
+在服务器以root运行 `python3 scripts/deploy-production.py --commit <完整提交哈希>`，脚本从GitHub拉取指定提交到独立发布目录，先运行隔离回归，再备份业务库、更新实际安装unit中的路径、原子切换 `current` 并验证服务。生产路径、环境配置、timer时刻及既有策略不变。仅在工作日08:15前或16:10后的维护窗口执行，并在切换前再次检查窗口与定时任务状态。
 
 发布测试使用独立systemd挂载命名空间，对生产运行库、行情档案和凭据不可见。发布证据和私有数据库备份保存在 `/var/backups/ai-invest/modules-<提交>-<时刻>/`。切换失败恢复代码、unit和原活动服务；不自动覆盖数据库，避免抹除新成交。
 

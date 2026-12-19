@@ -146,7 +146,15 @@ def deliveries(conn, day):
     rows = conn.execute(
         "SELECT state,attempts,updated_at FROM paper_alerts WHERE day=? ORDER BY updated_at", (day,)
     ).fetchall()
+    checks = dict(conn.execute(
+        "SELECT status,count(*) FROM alert_checks WHERE day=? GROUP BY status", (day,)
+    ))
+    checks["recovered"] = conn.execute(
+        "SELECT count(*) FROM alert_checks WHERE day=? AND recovered_at IS NOT NULL", (day,)
+    ).fetchone()[0]
     return dict(
+        checks=checks,
+        unknown=sum(state == "unknown" for state, _, _ in rows),
         accepted=sum(state == "accepted" for state, _, _ in rows),
         failed=sum(state == "failed" for state, _, _ in rows),
         sending=sum(state == "sending" for state, _, _ in rows),

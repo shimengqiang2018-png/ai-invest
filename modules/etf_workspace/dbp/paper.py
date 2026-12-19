@@ -156,14 +156,8 @@ def trace(plan, tapes, fills, high, *, previous=None):
         groups.setdefault(f["trade_time"][:5].replace(":", ""), []).append(f)
     peak = D(str(high))
     worst = D(0)
-    # An earlier confirmed peak only applies from that window's end onward.
-    # Applying it to the start of the day would introduce a future high.
-    boundary = (
-        previous["path"][-1][0]
-        if previous and previous.get("path") and previous.get("peak") is not None
-        and previous.get("worst") is not None
-        else None
-    )
+    # A full replay belongs to a single revision. A previously observed
+    # drawdown remains auditable but its peak must never price this tape.
     values = []
     for stamp in sorted({m for tape in tapes.values() for m in tape} | set(groups)):
         cash, _ = apply(positions, cash, groups.get(stamp, []))
@@ -174,10 +168,9 @@ def trace(plan, tapes, fills, high, *, previous=None):
             if stamp in tapes[s]:
                 prices[s] = D(str(tapes[s][stamp][0]))
         nav = cash + sum(prices[s] * n for s, n in positions.items())
-        if stamp == boundary:
-            peak = max(peak, D(previous["peak"]))
-            worst = max(worst, D(previous["worst"]))
         peak = max(peak, nav)
         worst = max(worst, risk.drawdown(peak, nav))
         values.append((stamp, float(nav)))
+    if previous and previous.get("worst") is not None:
+        worst = max(worst, D(str(previous["worst"])))
     return values, peak, worst

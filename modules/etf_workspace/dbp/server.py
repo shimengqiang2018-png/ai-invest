@@ -27,7 +27,8 @@ if __package__ in (None, ""):
     ]
 
 from modules.etf_workspace.dbp import account, audit, data  # noqa: E402
-from modules.etf_workspace.dbp.store import Store, now_iso  # noqa: E402
+from modules.etf_workspace.dbp.store import Store, now_cn, now_iso
+from modules.etf_workspace.dbp.readiness import readiness  # noqa: E402
 from modules.etf_workspace.dbp.strategy import factors, reference  # noqa: E402
 from tools.service_logging import exception_text  # noqa: E402
 
@@ -319,8 +320,6 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/dbp/status":
                 return self.send_json(200, self.status(day))
             if path == "/api/dbp/readiness":
-                if not self.require_auth():
-                    return
                 return self.send_json(200, self.readiness(day))
             if path == "/api/dbp/orders":
                 return self.send_json(200, self.orders(day, q))
@@ -396,123 +395,34 @@ class Handler(BaseHTTPRequestHandler):
 
     def status(self, day):
         with self.store.connect() as c:
-            plan = c.execute(
-                "SELECT * FROM daily_plans WHERE plan_date=? AND strategy_version=?",
-                (day, reference.reference()["strategy_version"]),
-            ).fetchone()
-            total = c.execute(
-                "SELECT coalesce(sum(complete),0),max(cast(worst_drawdown as real)) FROM paper_sessions WHERE day<=?",
-                (day,),
-            ).fetchone()
-            phases = [
-                r[0]
-                for r in c.execute(
-                    "SELECT phase FROM paper_windows WHERE day=? ORDER BY created_at", (day,)
-                )
-            ]
-            errors = c.execute(
-                "SELECT detail_json, created_at FROM events WHERE plan_date=? AND event_type='paper_fail_closed' ORDER BY id ASC",
-                (day,),
-            ).fetchall()
+            c.execute("BEGIN")
+            progress = readiness(c, day, now_cn())
+            plan = c.execute("SELECT * FROM daily_plans WHERE plan_date=?", (day,)).fetchone()
+            worst = c.execute(
+                "SELECT max(cast(worst_drawdown as real)) FROM paper_sessions WHERE day<=?", (day,),
+            ).fetchone()[0]
             delivery = audit.deliveries(c, day)
-            last = None
-            for row in errors:
-                detail = json.loads(row[0])
-                if detail.get("phase") not in phases:
-                    detail["at"] = row[1]
-                    last = detail
-                    break
-            if last is None:
-                row = c.execute(
-                    """SELECT detail_json, created_at FROM events
-                       WHERE plan_date=? AND event_type IN ('prefetch_failure','task_failure')
-                       ORDER BY id DESC LIMIT 1""",
-                    (day,),
-                ).fetchone()
-                if row:
-                    detail = json.loads(row[0])
-                    detail["at"] = row[1]
-                    last = detail
+            snapshot = c.execute(
+                "SELECT holdings_json FROM account_snapshots WHERE account_kind='paper' AND snapshot_date=?",
+                (day,),
+            ).fetchone()
         out = None
         if plan:
             out = dict(plan)
             out["weights"] = json.loads(out.pop("weights_json"))
-            out["diagnostics"] = json.loads(out.pop("diagnostics_json"))
+            out["diagnostics"] = json.loads(out.pop("diagnostics_json") or "{}")
         return dict(
-            date=day,
-            mode="paper",
-            plan=out,
-            phases=phases,
-            delivery=delivery,
-            risk=self.store.get_risk(),
-            sessions=total[0],
-            max_drawdown=total[1],
-            error=last,
-            pool=pool_info(),
-            reference=reference.parity_summary(),
+            date=day, mode="paper", plan=out, phases=progress["phases"], delivery=delivery,
+            risk=progress["risk"], sessions=progress["complete_sessions"], max_drawdown=worst,
+            error=progress["error"], readiness=progress,
+            closing_positions=json.loads(snapshot[0]) if snapshot else None,
+            pool=pool_info(), reference=reference.parity_summary(),
         )
 
     def readiness(self, day):
-        """Read-only business readiness summary for operations acceptance."""
-        from . import scheduler
-
         with self.store.connect() as conn:
-            latest = conn.execute(
-                "SELECT day,phase,created_at FROM paper_windows ORDER BY created_at DESC LIMIT 1"
-            ).fetchone()
-            current_plan = conn.execute(
-                "SELECT status FROM daily_plans WHERE plan_date=? ORDER BY created_at DESC LIMIT 1",
-                (day,),
-            ).fetchone()
-            previous_plans = conn.execute(
-                """SELECT plan_date FROM daily_plans
-                   WHERE plan_date<? AND status IN ('paper','cancelled')
-                   ORDER BY plan_date""",
-                (day,),
-            ).fetchall()
-            historical_unsettled = [
-                row[0] for row in previous_plans if scheduler._exposure_reason(conn, row[0])
-            ]
-            counts = conn.execute(
-                "SELECT COUNT(*), COALESCE(SUM(complete),0) FROM paper_sessions"
-            ).fetchone()
-            coverage = conn.execute(
-                "SELECT snapshot_key,fetched_at FROM data_snapshots ORDER BY fetched_at DESC LIMIT 1"
-            ).fetchone()
-            risk = self.store.get_risk()
-        paused = bool(int(risk.get("paused") or 0))
-        breaker = bool(int(risk.get("breaker_active") or 0))
-        pending = bool(int(risk.get("pending_reconcile") or 0))
-        reasons = []
-        if paused:
-            reasons.append("manual_paused")
-        if breaker:
-            reasons.append("drawdown_breaker_active")
-        if pending:
-            reasons.append("pending_reconcile")
-        if historical_unsettled:
-            reasons.append("historical_unsettled")
-        if not coverage:
-            reasons.append("no_data_coverage")
-        business_ready = not reasons
-        return {
-            "day": day,
-            "service_alive": True,
-            "business_ready": business_ready,
-            "ready": business_ready,
-            "reasons": reasons,
-            "current_plan_status": current_plan[0] if current_plan else None,
-            "latest_window": dict(latest) if latest else None,
-            "unclosed_plans": historical_unsettled,
-            "historical_unsettled": historical_unsettled,
-            "manual_paused": paused,
-            "breaker_active": breaker,
-            "pending_reconcile": pending,
-            "complete_sessions": int(counts[1]),
-            "total_sessions": int(counts[0]),
-            "data_coverage": dict(coverage) if coverage else None,
-            "risk": risk,
-        }
+            conn.execute("BEGIN")
+            return readiness(conn, day, now_cn())
 
     def orders(self, day, q):
         with self.store.connect() as c:
@@ -574,7 +484,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body.get("paused"), bool):
             return self.send_json(400, {"error": "invalid_control"})
         paused = body["paused"]
-        previous = int(self.store.get_risk().get("paused") or 0)
+        previous = int(self.store.get_risk().get("manual_paused") or 0)
         self.store.update_risk(paused=int(paused))
         day = now_iso()[:10]
         action = "pause" if paused else "resume"

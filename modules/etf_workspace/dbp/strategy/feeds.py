@@ -2,6 +2,7 @@
 
 import contextvars
 import csv
+import hashlib
 import http.client
 import importlib
 import inspect
@@ -12,7 +13,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -304,7 +305,7 @@ def _valid_daily(source, data, required_days):
     for day in required_days:
         if day not in out or not out[day][2]:
             raise RuntimeError(f"{source} 缺少 {day} 的完整日线")
-    return out
+    return MarketRows(out, source=source.lower())
 
 
 def accepts_keyword(function, name):
@@ -440,33 +441,68 @@ def ecb(s):
     }
 
 
-def currency(s):
+FX_LAGS = {"DEXUSEU": EUR_LAG_DAYS, "CNY=X": 1}
+
+
+def _fx_window(day, name, series):
+    cutoff = date.fromisoformat(day) - timedelta(days=FX_LAGS[name])
+    dates = sorted(d for d in series if d <= cutoff.isoformat())[-21:]
+    if len(dates) != 21:
+        raise ValueError(f"{name} 截至 {cutoff} 同源汇率历史长度不足 21")
+    if (cutoff - date.fromisoformat(dates[-1])).days > MAX_STALE_DAYS:
+        raise ValueError(f"{name} 过期 {dates[-1]}")
+    rows = [[date.fromisoformat(d).isoformat(), positive(series[d])] for d in dates]
+    for left, right in zip(dates, dates[1:]):
+        if (date.fromisoformat(right) - date.fromisoformat(left)).days > 7:
+            raise ValueError(f"{name} 汇率序列断档 {left} 至 {right}")
+    return cutoff.isoformat(), rows
+
+
+def fx_provenance(day, values, sources):
+    """Record the exact 21 observations used by macro.before, including the lag."""
+    result = {}
+    for name in FX_LAGS:
+        source = sources.get(name)
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError(f"{name} 汇率来源缺失")
+        cutoff, rows = _fx_window(day, name, values[name])
+        payload = json.dumps([name, source, rows], separators=(",", ":"), allow_nan=False)
+        result[name] = {
+            "source": source, "fetched_at": getattr(sources, "fetched_at", None),
+            "cutoff": cutoff, "start": rows[0][0], "latest": rows[-1][0],
+            "count": len(rows), "coherent": True, "rows": rows,
+            "sha256": hashlib.sha256(payload.encode()).hexdigest(),
+        }
+    return result
+
+
+def currency(s, day=None):
+    def checked(rows, source):
+        if day is not None:
+            _fx_window(day, s, rows)
+        elif len(rows) < 21:
+            raise ValueError(f"{s} 汇率历史长度不足")
+        return rows, source
+
     if s == "DEXUSEU":
         try:
-            usd = ecb("USD")
-            if len(usd) >= 21:
-                return usd, "ECB"
+            return checked(ecb("USD"), "ECB")
         except (RuntimeError, ValueError, OSError, KeyError):
             pass
-        try:
-            raw = fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DEXUSEU")
-            seq = {
-                r["observation_date"]: positive(r[s])
-                for r in csv.DictReader(io.StringIO(raw))
-                if r[s] not in ("", ".")
-            }
-            if len(seq) >= 21:
-                return seq, "FRED"
-        except (RuntimeError, ValueError, OSError, KeyError):
-            pass
-        raise RuntimeError("DEXUSEU 汇率缺失")
+        raw = fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DEXUSEU")
+        seq = {
+            r["observation_date"]: positive(r[s])
+            for r in csv.DictReader(io.StringIO(raw))
+            if r[s] not in ("", ".")
+        }
+        return checked(seq, "FRED")
     try:
-        return yahoo(s), "Yahoo"
+        return checked(yahoo(s), "Yahoo")
     except (RuntimeError, ValueError, OSError, KeyError):
         pass
     usd = ecb("USD")
     cny = ecb("CNY")
-    return {d: cny[d] / usd[d] for d in cny.keys() & usd.keys()}, "ECB cross"
+    return checked({d: cny[d] / usd[d] for d in cny.keys() & usd.keys()}, "ECB cross")
 
 
 def vix_close(rows, expected):
@@ -609,7 +645,7 @@ def validate_overseas(day, values, anchors=None):
             raise ValueError(f"{name} 缺少收盘数据")
         if max(seq) != expected:
             raise ValueError(f"{name} 数据日期 {max(seq)} 与美股最近交易日 {expected} 不符")
-    for name, lag in (("CNY=X", 1), ("DEXUSEU", EUR_LAG_DAYS)):
+    for name, lag in FX_LAGS.items():
         seq = values[name]
         if not isinstance(seq, dict) or not seq:
             raise ValueError(f"{name} 缺少收盘数据")
@@ -622,7 +658,9 @@ def validate_overseas(day, values, anchors=None):
     for name, seq in values.items():
         for price in seq.values():
             positive(price)
-        if anchors is None:
+        # FX series are fully replaced, so a previous provider's last date
+        # need not be a publishing day for this provider.
+        if anchors is None or name in FX_LAGS:
             continue
         anchor = anchors[name]
         if anchor not in seq:
@@ -643,6 +681,14 @@ def _overseas_cache_path(day):
     return Path(runtime) / "cache" / f"overseas-{day}.json"
 
 
+class OverseasSources(dict):
+    """Keep the original acquisition time when reusing a verified prefetch."""
+
+    def __init__(self, labels, fetched_at=None):
+        super().__init__(labels)
+        self.fetched_at = fetched_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 def _read_overseas_cache(day, anchors=None):
     path = _overseas_cache_path(day)
     if path is None or not path.exists():
@@ -655,7 +701,11 @@ def _read_overseas_cache(day, anchors=None):
         if not isinstance(values, dict) or not isinstance(sources, dict) or not values:
             return None
         validate_overseas(day, values, anchors)
-        return values, sources
+        fx_provenance(day, values, sources)
+        fetched = datetime.fromisoformat(payload["fetched_at"])
+        if fetched.tzinfo is None or fetched > datetime.now(timezone.utc):
+            return None
+        return values, OverseasSources(sources, payload["fetched_at"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -664,13 +714,19 @@ def _write_overseas_cache(day, values, sources):
     path = _overseas_cache_path(day)
     if path is None:
         return
+    tmp = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"day": day, "values": values, "sources": sources}, ensure_ascii=False))
+        with NamedTemporaryFile("w", dir=path.parent, delete=False) as fp:
+            tmp = Path(fp.name)
+            json.dump({
+                "day": day, "values": values, "sources": sources,
+                "fetched_at": getattr(sources, "fetched_at", None) or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            }, fp, ensure_ascii=False, allow_nan=False)
         os.replace(tmp, path)
     except OSError:
-        pass
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 def overseas(day, *, anchors=None):
@@ -680,11 +736,12 @@ def overseas(day, *, anchors=None):
     expected = prior_us_session(day)
     jobs = {s: (cboe, s, expected) for s in ("VIX", "VIX3M", "VIX9D", "VXN")}
     jobs.update({s: (etf, s, expected) for s in ("QQQ", "SPY")})
-    jobs.update({s: (currency, s) for s in ("CNY=X", "DEXUSEU")})
+    jobs.update({s: (currency, s, day) for s in FX_LAGS})
     results = parallel(jobs)
     values = {s: {d: v for d, v in x.items() if d < day} for s, (x, _) in results.items()}
-    sources = {s: y for s, (_, y) in results.items()}
+    sources = OverseasSources({s: y for s, (_, y) in results.items()})
     validate_overseas(day, values, anchors)
+    fx_provenance(day, values, sources)
     _write_overseas_cache(day, values, sources)
     return values, sources
 
@@ -723,6 +780,17 @@ def require_minutes(data, stamp):
             break
 
 
+class MarketRows(dict):
+    """Provider reported by the winning adapter, independent of source order."""
+
+    def __init__(self, rows, *, source):
+        super().__init__(rows)
+        self.source = source
+
+
+MinuteTape = MarketRows
+
+
 def _valid_minutes(source, data, cutoff):
     if not isinstance(data, dict) or not data:
         raise RuntimeError(f"{source} 分时行情为空")
@@ -736,7 +804,7 @@ def _valid_minutes(source, data, cutoff):
         price, volume = row
         out[stamp] = (positive(price), _minute_shares(volume))
     require_minutes(out, cutoff or max(out))
-    return out
+    return MinuteTape(out, source=source.lower())
 
 
 def _tdx_minutes(symbol, day, cutoff=None):

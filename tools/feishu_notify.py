@@ -4,6 +4,7 @@ import base64
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hashlib
 import hmac
+import http.client
 import json
 import re
 import time
@@ -213,6 +214,10 @@ def _payload(msgtype, content, secret, *, message_format=None):
     return encode(content[:low], truncation_tail)
 
 
+class DeliveryUnknown(RuntimeError):
+    """The request may have reached the bot, but there was no reliable receipt."""
+
+
 def _send(cfg, msgtype, content):
     url = cfg['webhook_url']
     parsed = urllib.parse.urlsplit(url)
@@ -226,10 +231,12 @@ def _send(cfg, msgtype, content):
     try:
         with urllib.request.urlopen(request, timeout=8) as response:
             result = json.loads(response.read().decode('utf-8'))
-    except (OSError, ValueError) as exc:
-        raise RuntimeError('飞书通知请求失败（'+type(exc).__name__+'）') from None
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        raise DeliveryUnknown('飞书通知请求失败（'+type(exc).__name__+'）') from None
     codes = [result[key] for key in ('code', 'StatusCode') if key in result] if isinstance(result, dict) else []
-    if not codes or any(type(code) is not int or code != 0 for code in codes):
+    if not codes or any(type(code) is not int for code in codes) or (0 in codes and any(codes)):
+        raise DeliveryUnknown('飞书通知应答缺失或不一致')
+    if any(codes):
         raise RuntimeError('飞书通知未受理（状态码'+str(codes)+'）')
     return {'errcode': 0, 'channel': 'feishu', 'response': result}
 

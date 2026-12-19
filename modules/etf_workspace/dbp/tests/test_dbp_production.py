@@ -141,12 +141,16 @@ class OverseasCacheTests(unittest.TestCase):
             for name in ("QQQ", "SPY", "CNY=X", "VIX", "VIX3M", "VIX9D", "VXN"):
                 values[name] = {expected: 1.0}
             values["DEXUSEU"] = {"2026-12-04": 1.0}
+            from datetime import date, timedelta
+            for key in feeds.FX_LAGS:
+                end = date.fromisoformat(max(values[key]))
+                values[key] = {(end - timedelta(days=i)).isoformat(): 1.0 for i in range(21)}
             sources = {k: "cache-test" for k in values}
             feeds._write_overseas_cache(day, values, sources)
             with patch.object(feeds, "parallel", side_effect=AssertionError("should not fetch")):
                 got_values, got_sources = feeds.overseas(day)
             self.assertEqual(got_sources["QQQ"], "cache-test")
-            self.assertEqual(got_values["DEXUSEU"], {"2026-12-04": 1.0})
+            self.assertEqual(got_values["DEXUSEU"], values["DEXUSEU"])
             # stale cache for a different day is not used
             with patch.object(feeds, "parallel", side_effect=RuntimeError("fetch called")):
                 with self.assertRaises(RuntimeError):

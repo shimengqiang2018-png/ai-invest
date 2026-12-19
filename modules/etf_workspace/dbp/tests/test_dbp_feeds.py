@@ -497,7 +497,8 @@ class SourceFallbackTests(unittest.TestCase):
             patch.dict(os.environ, {feeds.SOURCE_ORDER_ENV: "tdx,tencent,sina"}),
         ):
             result = feeds.tencent("518880", "")
-        self.assertEqual(type(result), dict)
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result.source, "sina")
         self.assertEqual(len(result), 21)
         self.assertAlmostEqual(result["2026-11-01"][0], 4.01)
         self.assertAlmostEqual(result["2026-11-01"][1], 4.11)
@@ -693,6 +694,10 @@ class OverseasHolidayTests(unittest.TestCase):
 
         day = "2026-12-28"
         values = self.overseas_values(day, latest="2026-12-24", cny="2026-12-24", eur="2026-12-18")
+        from datetime import date, timedelta
+        for key in feeds.FX_LAGS:
+            end = date.fromisoformat(max(values[key]))
+            values[key] = {(end - timedelta(days=i)).isoformat(): 1.1 for i in range(21)}
         sources = {k: "cache-test" for k in values}
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"ETF_DBP_RUNTIME": tmp}):
             feeds._write_overseas_cache(day, values, sources)

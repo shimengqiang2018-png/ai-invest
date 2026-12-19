@@ -58,21 +58,8 @@ def _has_corporate_actions(conn):
     return row is not None
 
 
-def _load_actions(conn, kind):
-    rows = []
-    if _has_corporate_actions(conn):
-        rows = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM corporate_actions WHERE account_kind=? ORDER BY ex_date, symbol", (kind,)
-            ).fetchall()
-        ]
-    if kind == "paper":
-        rows = corporate_actions.format_rows(
-            corporate_actions.merge_actions(rows, "paper")
-        )
-    rows.sort(key=lambda row: (row["ex_date"], row["symbol"]))
-    return rows
+def _load_actions(conn, kind, as_of=None):
+    return corporate_actions.ledger_actions(conn, kind, as_of=_cutoff(as_of)[0])
 
 
 def _cutoff(as_of):
@@ -244,7 +231,7 @@ def portfolio(store, kind="manual", prices=None, as_of=None):
     prices = prices or {}
     with store.connect() as conn:
         fills = _rows(conn, table)
-        actions = _load_actions(conn, kind)
+        actions = _load_actions(conn, kind, as_of=as_of)
         cut_date, _ = _cutoff(as_of)
         sql = "SELECT * FROM account_snapshots WHERE account_kind=?"
         args = [kind]
@@ -283,6 +270,7 @@ def portfolio(store, kind="manual", prices=None, as_of=None):
         "exact_cash": str(cash),
         "exact_nav": str(nav),
         "exact_due": str(receivable),
+        "exact_drawdown": str(dd),
         "cash": _q2(cash),
         "receivable": _q2(receivable),
         "positions": {s: _qty_out(q) for s, q in sorted(pos.items()) if q != 0},

@@ -52,7 +52,7 @@ async function refresh() {
       api('api/dbp/portfolio?date=' + date), api('api/dbp/history?limit=50'), api('api/dbp/backtest')
     ]);
     setPool(status);
-    renderStatus(status); renderOrders(orders, status); renderPortfolio(portfolio); renderPool(status, portfolio);
+    renderStatus(status, portfolio.paper?.positions); renderOrders(orders, status); renderPortfolio(portfolio); renderPool(status, portfolio);
     renderProgress(status); renderSummary(status, portfolio); renderHistory(history); renderBacktest(backtest);
   } catch (e) {
     for (const id of ['orders','portfolio','pool','history','progress','backtest','delivery']) $(id).replaceChildren();
@@ -66,10 +66,9 @@ const phases = {preopen:'盘前计划',auction:'竞价采集',open:'开盘确认
 const planStates = {paper:'模拟中',closed:'已结算',cancelled:'已取消'};
 const planKinds = {rebalance:'更新目标',retry:'继续处理剩余份额',stop:'辅助仓退出',hold:'维持持仓'};
 
-function planSnapshot(d, status) {
+function planSnapshot(d, status, opening) {
   const kind = d?.kind || '';
   if (status === 'closed' || status === 'cancelled') return {kind, sells: [], buys: []};
-  const opening = d?.opening || {};
   const wanted = d?.wanted || {};
   const banned = new Set(d?.banned || []);
   const sells = [], buys = [];
@@ -92,10 +91,10 @@ function planSnapshot(d, status) {
   return {kind, sells, buys};
 }
 
-function planKindLabel(d, info) {
+function planKindLabel(d, info, held) {
   const kind = d?.kind;
   if (!kind) return '参考';
-  if (kind === 'hold') return info?.sells?.length ? '空信号 · 延续卖出' : '空信号 · 维持持仓';
+  if (kind === 'hold') return info?.sells?.length ? '空信号 · 延续卖出' : held ? '空信号 · 维持持仓' : '空信号 · 维持现金';
   if (kind === 'stop') return '辅助仓退出（止损）';
   const hasWeights = Object.keys(d?.weights || {}).length > 0;
   if (kind === 'retry') return hasWeights ? '重试剩余调仓' : '重试清仓';
@@ -106,9 +105,7 @@ function planKindLabel(d, info) {
   return planKinds[kind] || kind;
 }
 
-function planNote(d, info) {
-  const opening = d?.opening || {};
-  const held = Object.keys(opening).length > 0;
+function planNote(d, info, held) {
   const hasWeights = Object.keys(d?.weights || {}).length > 0;
   if (!d?.kind) return '';
   if (d.kind === 'hold') {
@@ -147,8 +144,8 @@ function renderAnalysisEvidence(d) {
     ? `合格动量候选 ${Object.keys(scores).length} 只`
     : '没有标的通过动量、趋势、期限结构与冷却期筛选');
   const facts = [
-    ['信号方式', a.signal_none || d?.kind === 'hold' ? '空信号 · 维持当前持仓/现金' : (planKinds[d?.kind] || '—')],
-    ['空仓原因', conclusion || '当前空仓且今日无新开仓信号'],
+    ['计划类型', planKinds[d?.kind] || '—'],
+    ...(conclusion ? [['未调仓原因', conclusion]] : []),
     ['筛选结论', selection],
     ['动量首选', d?.leader ? `${nameOf(d.leader)} ${d.leader}` : '无'],
     ['合格候选', `${Object.keys(scores).length} 只${Object.keys(scores).length ? '：' + Object.keys(scores).join('、') : ''}`],
@@ -178,20 +175,44 @@ function renderAnalysisEvidence(d) {
         <tbody>${candidateRows}</tbody></table></div>`
     : '<p class="muted small">该计划由旧版本生成，未保存逐标的筛选明细；已保存证据如上。下一交易日计划将记录完整候选原因。</p>';
   return `<details class="details evidence" open>
-    <summary>空仓分析证据</summary>
+    <summary>筛选与决策依据</summary>
     <div class="evidence-grid">${factHtml}</div>
-    <p class="evidence-target"><span>上次调仓目标（参考，非今日新开仓指令）</span><strong>${targetText ? esc(targetText) : '无'}</strong></p>
+    <p class="evidence-target"><span>${d?.kind === 'rebalance' ? '本次信号目标' : '上次调仓目标（参考）'}</span><strong>${targetText ? esc(targetText) : '无'}</strong></p>
     ${candidateHtml}
     ${observedText ? `<p class="muted small evidence-observed">海外观测：${esc(observedText)}</p>` : ''}
   </details>`;
 }
 
-function renderStatus(s) {
+function riskDisplay(s) {
+  const risk = s.risk || {};
+  const r = s.readiness || {};
+  const paused = Number(risk.manual_paused ?? risk.paused) === 1;
+  const warnings = [];
+  if (Number(risk.breaker_active)) warnings.push('回撤熔断');
+  if (Number(risk.pending_reconcile) || r.historical_unsettled?.length) warnings.push('待补账');
+  if (paused) warnings.push('人工暂停');
+  if (s.error) warnings.push('任务失败');
+  const stages = {holiday:'休市', waiting:'待执行', running:'纸面运行', settled:'已结算',
+    cancelled:'已取消', overdue:'已逾期', unverified:'待核验'};
+  const stage = stages[r.stage] || '仅纸面运行';
+  const pending = r.expected_window === 'prefetch' ? '预取' : phases[r.expected_window];
+  if (r.stage === 'overdue') warnings.push('窗口逾期');
+  if (r.reasons?.some(x => ['no_data_coverage','stale_data','incomplete_auction','incomplete_session',
+    'strategy_version_mismatch','verification_failed'].includes(x))) warnings.push('数据待核验');
+  const text = warnings.length ? warnings.join(' · ') :
+    (r.stage === 'waiting' && pending ? stage + ' · ' + pending : stage);
+  return {text, paused, warning: warnings.length > 0};
+}
+
+function renderStatus(s, positions) {
   const p = s.plan, d = p?.diagnostics;
   const state = planStates[p?.status] || '参考';
   const closed = p?.status === 'closed' || p?.status === 'cancelled';
-  const info = planSnapshot(d, p?.status);
-  const kind = planKindLabel(d, info);
+  const actual = s.closing_positions ?? positions;
+  const opening = actual ?? d?.opening ?? {};
+  const held = Object.values(opening).some(x => Number(x) > 0);
+  const info = planSnapshot(d, p?.status, opening);
+  const kind = planKindLabel(d, info, held);
   let html = '';
   if (s.error) {
     const at = s.error.at ? fmtTime(s.error.at) : '';
@@ -203,17 +224,15 @@ function renderStatus(s) {
     html += `<div class="plan-top"><span class="status-badge paper">${esc(state)}</span><span class="status-badge">${esc(kind)}</span></div>
       <p class="plan-meta"><span>行情截至 ${esc(d?.asof || '—')}</span><span>上次调仓信号 ${esc(d?.reference_day || '—')}</span></p>`;
     html += `<div class="highlight-grid">
-      <div class="highlight"><span>动量首选</span><strong>${d?.leader ? esc(nameOf(d.leader)) : '无'}</strong><small>${d?.leader ? esc(d.leader) : '空仓 / 等待信号'}</small></div>
+      <div class="highlight"><span>动量首选</span><strong>${d?.leader ? esc(nameOf(d.leader)) : '无'}</strong><small>${d?.leader ? esc(d.leader) : '无动量首选'}</small></div>
       <div class="highlight"><span>动态债券</span><strong>${d?.bond ? esc(nameOf(d.bond)) : '现金'}</strong><small>${d?.bond ? esc(d.bond) : '无合格债券'}</small></div>
     </div>`;
-    const opening = d?.opening || {};
-    const hasPositions = Object.values(opening).some((value) => Number(value) > 0);
-    const note = closed ? '' : planNote(d, info);
+    const note = closed
+      ? (actual == null ? '' : (held ? '账本仍有持仓。' : '账本显示当前空仓。'))
+      : planNote(d, info, held);
     if (note) html += `<p class="muted small">${esc(note)}</p>`;
-    if (d?.analysis || !hasPositions) {
-      html += renderAnalysisEvidence(d);
-    }
-    if (!closed && (info.sells.length || info.buys.length)) {
+    if (d) html += renderAnalysisEvidence(d);
+    if (!closed && !riskDisplay(s).warning && (info.sells.length || info.buys.length)) {
       const parts = [];
       if (info.sells.length) parts.push('待卖 ' + info.sells.map(x => `${esc(nameOf(x.symbol))} ${esc(x.shares)} 份`).join('、'));
       if (info.buys.length) parts.push('待买 ' + info.buys.map(x => `${esc(nameOf(x.symbol))} ${esc(x.shares)} 份`).join('、'));
@@ -244,23 +263,18 @@ function renderStatus(s) {
     html += '<div class="empty">当日暂无有效计划</div>';
   }
   $('plan').innerHTML = html;
-  const risk = s.risk || {};
-  const paused = Number(risk.paused) === 1;
-  const breaker = Number(risk.breaker_active) === 1;
-  const pending = Number(risk.pending_reconcile) === 1;
-  const statusText = breaker ? '回撤熔断' : pending ? '待补账' : paused ? '已暂停 · 纸面验证' : '仅纸面运行';
-  $('risk-summary').textContent = statusText;
-  $('risk-summary').classList.toggle('warning', breaker || pending || paused);
-  $('pause').textContent = paused ? '恢复纸面验证' : '暂停纸面验证';
+  const {text, paused, warning} = riskDisplay(s);
+  $('risk-summary').textContent = text;
+  $('risk-summary').classList.toggle('warning', warning);
+  $('pause').textContent = paused ? '解除人工暂停' : '暂停纸面验证';
   $('pause').dataset.paused = paused ? '1' : '0';
   $('pause').classList.toggle('warning', paused);
-  $('run-dot').classList.toggle('warning', breaker || pending || paused || Boolean(s.error));
-  $('run-label').textContent = breaker ? '回撤熔断' : pending ? '待补账' : paused ? '已暂停' : (s.error ? '今日已拦截' : '仅纸面验证');
+  $('run-dot').classList.toggle('warning', warning);
+  $('run-label').textContent = text;
 }
 
 function renderSummary(s, p) {
   const a = p.paper, d = s.plan?.diagnostics;
-  const paused = Number(s.risk?.paused) === 1;
   $('summary-nav').textContent = a ? `${a.nav} 元` : '—';
   $('summary-cash').textContent = a ? `现金 ${a.cash} 元` : '等待当日估值';
   $('summary-leader').textContent = d?.leader || '—';
@@ -269,11 +283,10 @@ function renderSummary(s, p) {
     : '等待今日信号';
   $('summary-sessions').textContent = `${s.sessions} / 60`;
   $('summary-drawdown').textContent = s.max_drawdown == null ? '分钟回撤待收盘' : `分钟回撤 ${pct(s.max_drawdown)}`;
-  const breaker = Number(s.risk?.breaker_active) === 1;
-  const pending = Number(s.risk?.pending_reconcile) === 1;
-  $('summary-risk').textContent = breaker ? '回撤熔断' : pending ? '待补账' : paused ? '已暂停' : (s.error ? '今日已拦截' : '仅纸面运行');
-  $('summary-risk').classList.toggle('paused', breaker || pending || paused || Boolean(s.error));
-  $('summary-asof').textContent = d?.asof ? `行情截至 ${d.asof}` : (s.error ? '今日不计入进度 · 下一交易日重试' : '等待今日行情');
+  const {text, warning} = riskDisplay(s);
+  $('summary-risk').textContent = text;
+  $('summary-risk').classList.toggle('paused', warning);
+  $('summary-asof').textContent = d?.asof ? `行情截至 ${d.asof}` : (s.error ? '等待故障恢复' : '等待当日行情');
 }
 
 function renderOrders(o, s) {
@@ -291,9 +304,12 @@ function renderOrders(o, s) {
   }).join('') + '</div>' : '<div class="empty">等待本日行情与阶段任务</div>';
   const delivery = s?.delivery;
   if (delivery) {
+    const checks = delivery.checks || {};
     $('delivery').textContent = '飞书纸面提醒 · 已受理 ' + delivery.accepted +
       ' 条，发送中 ' + delivery.sending + ' 条，失败 ' + delivery.failed +
-      ' 条，重试 ' + delivery.retries + ' 次' +
+      ' 条，待核实 ' + (delivery.unknown || 0) + ' 条，重试 ' + delivery.retries + ' 次' +
+      (Object.keys(checks).some(k => checks[k]) ?
+        ` · 分钟已查 ${checks.checked || 0}，等待 ${checks.waiting || 0}，失败 ${checks.failed || 0}，漏检 ${checks.missed || 0}，事后核对 ${checks.recovered || 0}` : '') +
       (delivery.last ? ' · 最近更新 ' + fmtTime(delivery.last).slice(11, 19) : '');
   } else {
     $('delivery').textContent = '';

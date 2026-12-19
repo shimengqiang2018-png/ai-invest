@@ -1,0 +1,280 @@
+"""Cross-day accounting and time-ordered risk using real windows and an isolated ledger."""
+
+import hashlib
+from datetime import datetime
+from decimal import Decimal as D
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from modules.etf_workspace.dbp import data, scheduler, settlement
+from modules.etf_workspace.dbp.store import CN, Store
+from modules.etf_workspace.dbp.strategy import feeds, live
+from modules.etf_workspace.dbp.tests.test_dbp_paper import sample
+
+D1, D2, D3, D4 = DAYS = ("2026-12-16", "2026-12-17", "2026-12-18", "2026-12-21")
+S, B = "159915", "510300"
+SLOTS = (("preopen", "08:45"), ("preopen", "09:26"), ("open", "09:33"),
+         ("followup", "10:33"), ("close", "15:10"))
+
+
+class SettlementTests(TestCase):
+    def setUp(self):
+        self.store = Store(self.enterContext(TemporaryDirectory()))
+        self.store.initialize()
+        self.market = self.enterContext(patch.object(live, "market"))
+        self.enterContext(patch.object(live, "refresh_cache"))
+        self.enterContext(patch.object(data, "opening_prints", side_effect=lambda d, ss: {
+            s: (2.0, 10000000) for s in ss
+        }))
+        self.closing = self.enterContext(patch.object(data, "closing", return_value=sample()["prices"]))
+        self.enterContext(patch.object(feeds, "minutes", side_effect=self.minutes))
+        self.source = "tdx"
+        self.bars = {}
+
+    def minutes(self, symbol, day, cutoff=None):
+        rows = {t: (2.0, 10000000) for t in feeds.SESSION_MINUTES}
+        rows.update(self.bars.get(symbol, {}))
+        return feeds.MinuteTape(rows, source=self.source)
+
+    def start(self, day, signal=None, *, auction=None):
+        self.market.side_effect = None
+        self.market.return_value = dict(
+            sample(), asof=scheduler.previous_session(datetime.fromisoformat(day).date()).isoformat(),
+            reference_day=day, index=3000 + DAYS.index(day), signal=signal,
+            auction=auction or {}, leader=S,
+        )
+        self.day = day
+
+    def stage(self, i, expected="ok"):
+        job, clock = SLOTS[i]
+        now = datetime.fromisoformat(self.day + "T" + clock).replace(tzinfo=CN)
+        with patch.object(scheduler, "now_cn", return_value=now):
+            out = scheduler.run(job, runtime=self.store.runtime, do_notify=False)
+        self.assertEqual(out["status"], expected, out)
+        return out
+
+    def finish(self, last=4):
+        for i in range(last + 1):
+            self.stage(i)
+
+    def recover(self, day, expected="ok"):
+        now = datetime.fromisoformat(D4 + "T08:00").replace(tzinfo=CN)
+        with patch.object(scheduler, "now_cn", return_value=now):
+            out = scheduler.reconcile(day, runtime=self.store.runtime, do_notify=False)
+        self.assertEqual(out["status"], expected, out)
+        self.assertFalse(out["orders"])
+        self.assertFalse(out.get("fills"))
+
+    def row(self, day, phase):
+        with self.store.connect() as conn:
+            return settlement.window(conn, day, phase)
+
+    def buy(self):
+        self.start(D1, {S: .6})
+        self.finish()
+
+    def test_cash_gap_skips_credit_without_blocking_preopen(self):
+        self.start(D1)
+        self.market.side_effect = ValueError("upstream unavailable")
+        for i in range(5):
+            self.stage(i, "fail_closed")
+        self.assertFalse(self.store.get_risk()["pending_reconcile"])
+        self.start(D2, {S: .6})
+        self.finish()
+        with self.store.connect() as conn:
+            self.assertEqual(conn.execute("SELECT sum(complete) FROM paper_sessions").fetchone()[0], 1)
+
+    def test_calendar_gap_and_two_obligations_recover_in_order(self):
+        self.buy()
+        # D2 was skipped entirely. D3 attempts must not obscure the older obligation.
+        self.start(D3)
+        self.stage(0, "fail_closed")
+        self.stage(1, "fail_closed")
+        self.assertEqual(self.store.get_risk()["pending_reconcile_day"], D2)
+        self.recover(D3, "fail_closed")
+        self.recover(D2)
+        self.recover(D2, "duplicate")
+        self.assertEqual(self.store.get_risk()["pending_reconcile_day"], D3)
+        self.recover(D3)
+        self.assertFalse(self.store.get_risk()["pending_reconcile"])
+        for day in (D2, D3):
+            self.assertIsNone(self.row(day, "preopen"))
+            self.assertFalse(self.row(day, "close")["complete"])
+            self.assertEqual(self.row(day, "close")["positions"], {S: 18000})
+        self.start(D4)
+        self.stage(0)
+        self.assertEqual(self.row(D4, "preopen")["plan"]["kind"], "hold")
+
+    def test_invalid_reconcile_writes_nothing(self):
+        self.buy()
+        with self.store.connect() as conn:
+            before = list(conn.iterdump())
+        for invalid in ("bad", "20261218", "2026-12-19", D4, "2026-12-22"):
+            self.recover(invalid, "fail_closed")
+        with self.store.connect() as conn:
+            self.assertEqual(before, list(conn.iterdump()))
+
+    def test_missing_open_then_missing_followup_never_create_receipts(self):
+        self.buy()
+        for day, last in ((D2, 1), (D3, 2)):
+            self.start(day, {B: .6}, auction={B: 200})
+            self.finish(last)
+            self.stage(4, "fail_closed")
+            self.recover(day)
+            self.assertFalse(self.row(day, "close")["complete"])
+        self.assertEqual(self.row(D2, "close")["positions"], {S: 18000})
+        self.assertEqual(self.row(D3, "close")["positions"], {S: 18000, B: 200})
+
+    def test_cancel_before_commit_discards_computed_fills_and_keeps_pause(self):
+        self.buy()
+        self.start(D2, {B: .6})
+        self.finish(3)
+        real = scheduler._advance
+
+        def pause(*args, **kwargs):
+            result = real(*args, **kwargs)
+            self.assertEqual(result["fills"][0]["shares"], 6000)
+            self.store.update_risk(paused=1)
+            return result
+
+        with patch.object(scheduler, "_advance", side_effect=pause):
+            self.stage(4, "fail_closed")
+        self.assertIsNone(self.row(D2, "close"))
+        self.stage(4)
+        self.stage(4, "duplicate")
+        close = self.row(D2, "close")
+        self.assertTrue(close["cancelled"])
+        self.assertFalse(close["complete"])
+        self.assertFalse(close["orders"] or close["fills"])
+        self.assertEqual(close["positions"], {B: 11900})
+        self.assertEqual(self.store.get_risk()["manual_paused"], 1)
+        self.start(D3)
+        self.stage(0, "fail_closed")
+        self.store.update_risk(paused=0)
+        self.finish(3)
+        self.assertEqual(self.row(D3, "preopen")["plan"]["wanted"], {B: 11900})
+        self.assertFalse(self.row(D3, "followup")["fills"])
+
+    def test_cancel_after_sale_cannot_bypass_pending_with_zero_shares(self):
+        self.buy()
+        self.start(D2, {})
+        self.finish(3)
+        self.store.update_risk(paused=1)
+        self.store.update_risk(paused=0)
+        self.start(D3)
+        self.stage(0, "fail_closed")
+        self.recover(D2)
+        self.assertEqual(self.row(D2, "close")["positions"], {})
+        self.stage(0)
+
+    def test_close_race_is_idempotent_even_after_status_changed(self):
+        self.start(D1, {S: .6})
+        self.finish(3)
+        now = datetime.fromisoformat(D1 + "T15:10").replace(tzinfo=CN)
+        late = scheduler._advance(self.store, D1, "close", now)
+        self.stage(4)
+        with patch.object(scheduler, "now_cn", return_value=now):
+            out = scheduler._commit(self.store, D1, "close", late)
+        self.assertEqual(out["status"], "duplicate")
+        self.assertFalse(self.store.get_risk()["pending_reconcile"])
+        with self.store.connect() as conn:
+            for table in ("paper_sessions", "paper_fills", "account_snapshots"):
+                self.assertEqual(conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 1)
+
+    def test_revision_cannot_join_a_replaced_peak_to_its_own_low(self):
+        self.buy()
+        self.start(D2)
+        self.bars[S] = {"0932": (2.15, 10000000)}
+        self.finish(2)
+        self.bars[S] = {"0932": (1.85, 10000000)}
+        self.stage(3)
+        self.stage(4)
+        close = self.row(D2, "close")
+        self.assertEqual(D(close["worst"]), D(".045330015"))
+        self.assertFalse(self.store.get_risk()["breaker_active"])
+        self.assertFalse(close["complete"])
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])
+        evidence = dict(day=D2, reviewer="offline", reason="validated close", close_sha256="wrong")
+        with self.assertRaises(ValueError):
+            scheduler.acknowledge_revision(self.store, D2, evidence)
+        with self.store.connect() as conn:
+            raw = conn.execute(
+                "SELECT payload FROM paper_windows WHERE phase='close' AND day=?", (D2,)
+            ).fetchone()[0]
+        evidence["close_sha256"] = hashlib.sha256(raw.encode()).hexdigest()
+        scheduler.acknowledge_revision(self.store, D2, evidence)
+        self.assertFalse(self.store.get_risk()["pending_reconcile"])
+        self.assertFalse(self.row(D2, "close")["complete"])
+
+    def test_source_change_blocks_matching_before_first_fill_and_survives_reversion(self):
+        self.start(D1, {S: .6})
+        self.finish(2)
+        self.source = "sina"
+        self.stage(3)
+        self.assertFalse(self.row(D1, "followup")["fills"])
+        self.source = "tdx"
+        self.stage(4)
+        self.assertTrue(self.row(D1, "close")["revised"])
+        self.assertFalse(self.row(D1, "close")["complete"])
+
+    def test_volume_revision_preserves_committed_receipts_and_marks_incomplete(self):
+        self.start(D1, {S: .6})
+        self.finish(3)
+        self.bars[S] = {"0934": (2., 0)}
+        self.stage(4)
+        close = self.row(D1, "close")
+        self.assertTrue(close["revised"])
+        self.assertEqual(close["revision_details"][0]["minutes"], ["0934"])
+        self.assertFalse(close["complete"])
+        self.assertEqual(close["positions"], {S: 18000})
+
+    def test_same_tape_replayed_from_day_start_and_true_breach_kept(self):
+        self.buy()
+        self.start(D2)
+        self.bars[S] = {k: (p, 10000000) for k, p in (
+            ("0931", 1.85), ("0932", 2.15), ("0933", 2.30)
+        )}
+        self.finish()
+        self.assertEqual(self.row(D2, "followup")["worst"], self.row(D2, "close")["worst"])
+        self.assertEqual(D(self.row(D2, "close")["worst"]), D(".08259381394266815562511800304"))
+        self.store.update_risk(paused=0)
+        self.assertTrue(self.store.get_risk()["breaker_active"])
+        self.start(D3)
+        self.stage(0, "fail_closed")
+
+    def test_rounding_for_display_does_not_trip_preopen_guard(self):
+        self.start(D1, {S: .399})
+        self.market.return_value["prices"][S] = 1.85
+        self.bars[S] = {k: (1.859 if k < "1500" else 1.488, 10000000) for k in feeds.SESSION_MINUTES}
+        self.closing.return_value[S] = 1.488
+        self.finish()
+        self.assertEqual(D(self.row(D1, "close")["worst"]), D(".079999995"))
+        self.start(D2)
+        self.market.return_value["prices"][S] = 1.488
+        self.stage(0)
+
+    def test_partial_rebalance_cancelled_then_reconciled_and_resumed(self):
+        self.buy()
+        self.start(D2, {B: .6})
+        self.finish(3)
+        self.store.update_risk(paused=1)
+        self.recover(D2)
+        self.recover(D2, "duplicate")
+        close = self.row(D2, "close")
+        self.assertTrue(close["cancelled"] and close["valuation_only"])
+        self.assertFalse(close["orders"] or close["fills"] or close["complete"])
+        self.assertTrue(self.store.get_risk()["paused"])
+        self.store.update_risk(paused=0)
+        self.start(D3)
+        self.finish()
+        self.assertEqual(self.row(D3, "preopen")["plan"]["kind"], "hold")
+        self.assertEqual(close["positions"], self.row(D3, "close")["positions"])
+
+    def test_no_plan_reconciliation_rejects_lost_receipts(self):
+        self.buy()
+        with self.store.tx() as conn:
+            conn.execute("DELETE FROM paper_fills")
+        self.recover(D2, "fail_closed")
+        self.assertIsNone(self.row(D2, "close"))
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])

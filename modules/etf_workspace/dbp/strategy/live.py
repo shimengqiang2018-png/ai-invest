@@ -1,6 +1,5 @@
 """Advance a verified state up to a trading day, without consulting its close."""
 
-import fcntl
 import gzip
 import json
 import os
@@ -11,25 +10,31 @@ from pathlib import Path
 from statistics import median
 
 from tools.trading_calendar import previous_session, trading_day
-from . import engine, feeds
-from . import corporate_actions
+from ..store import Store
+from . import checkpoint, corporate_actions, engine, feeds
+from .checkpoint import (
+    STATE_FILE as STATE_FILE,
+    VERSION as VERSION,
+    commit_checkpoint as commit_checkpoint,
+    freeze_legacy as freeze_legacy,
+    load_file as _load_runtime,
+    migrate_checkpoint as migrate_checkpoint,
+)
 from .factors import POOL
 from .macro import EUR_LAG_DAYS, Overseas
 
 CONFIG = Path(__file__).resolve().parents[1] / "config"
-VERSION = "dbp-paper-v2"
 SOURCE = "dbp-live-v1"
 
 
-STATE_FILE = "signal_state_v2.gz"
 BASE_ANCHOR = "2026-12-01"
 ACTIONS_FILE = CONFIG / "corporate_actions_v1.json"
 ACTION_TOLERANCE = float(corporate_actions.ACTION_TOLERANCE)
 _accepts_keyword = feeds.accepts_keyword
 
 
-def _verified_actions():
-    return corporate_actions.load_actions("paper")
+def _verified_actions(day=None, conn=None):
+    return corporate_actions.load_actions("paper", conn=conn, as_of=day)
 
 
 def _event_on(actions, symbol, day):
@@ -42,39 +47,32 @@ def _adjustment_explained(actions, symbol, day, raw_close, adjusted_close):
     )
 
 
-def _validate(doc, origin):
-    if doc.get("version") != 2 or not isinstance(doc.get("state"), dict) or not isinstance(doc.get("series"), dict):
-        raise ValueError("DBP 历史状态版本不匹配 " + origin)
-    day = doc["state"].get("day")
-    if not isinstance(day, str) or not day:
-        raise ValueError("DBP 历史状态日期缺失 " + origin)
-    return doc
+def _committed(runtime):
+    if runtime and (Path(runtime) / "dbp.sqlite3").is_file():
+        with Store(runtime).connect() as conn:
+            return checkpoint.latest(conn, runtime)
+    return None
 
 
-def _load_runtime(runtime):
-    path = Path(runtime) / STATE_FILE
-    if not path.exists():
-        return None
-    try:
-        with gzip.open(path, "rt") as fp:
-            doc = json.load(fp)
-    except (OSError, EOFError, ValueError, KeyError) as exc:
-        raise ValueError(f"DBP 滚动状态损坏 {path}: {type(exc).__name__}") from exc
-    return _validate(doc, "runtime")
-
-
-def seed(runtime=None):
+def seed(runtime=None, *, ledger_only=False):
+    doc = _committed(runtime)
+    if doc is None and runtime and not ledger_only:
+        doc = _load_runtime(runtime)
+    if doc is not None:
+        if doc["state"]["day"] < BASE_ANCHOR:
+            raise ValueError("DBP 滚动状态早于历史锚点")
+        return doc
     with gzip.open(CONFIG / "signal_history_v1.gz", "rt") as fp:
         base = json.load(fp)
     if base.get("version") != 2 or base["state"].get("day") != BASE_ANCHOR:
         raise ValueError("DBP 历史状态版本不匹配")
-    if runtime:
-        doc = _load_runtime(runtime)
-        if doc is not None:
-            if doc["state"]["day"] < base["state"]["day"]:
-                raise ValueError("DBP 滚动状态早于历史锚点")
-            return doc
     return base
+
+
+def refresh_cache(runtime):
+    # Acquire the file lock before looking up the latest committed row. An
+    # older writer finishing late must never replace a more recent decision.
+    checkpoint.write_file(runtime, lambda: _committed(runtime), replace=True)
 
 
 def _prune_series(series, keep=400):
@@ -85,29 +83,11 @@ def _prune_series(series, keep=400):
 
 
 def _save_state(doc, runtime):
-    if not runtime:
-        return
-    runtime = Path(runtime)
-    runtime.mkdir(parents=True, exist_ok=True)
-    path = runtime / STATE_FILE
-    lock_path = runtime / "signal_state.lock"
-    with open(lock_path, "a+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        existing = _load_runtime(runtime)
-        if existing and (("decision_state" in existing) == ("decision_state" in doc)):
-            old = existing.get("decision_state") or existing["state"]
-            new = doc.get("decision_state") or doc["state"]
-            old_day = old.get("reviewed") or old.get("day", "")
-            new_day = new.get("reviewed") or new.get("day", "")
-            if old_day > new_day or (
-                old_day == new_day and old.get("day", "") >= new.get("day", "")
-            ):
-                return
+    """Standalone replay only. The scheduler stages a decision until SQLite commit."""
+    if runtime:
         _prune_series(doc["series"])
-        payload = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(gzip.compress(payload, mtime=0))
-        os.replace(tmp, path)
+        checkpoint.write_file(runtime, lambda: doc)
+
 
 def sessions(anchor, day):
     end = date.fromisoformat(day)
@@ -146,7 +126,7 @@ def _anchors(doc):
     return {s: max(doc["series"][s]) for s in feeds.OVERSEAS_KEYS}
 
 
-def extend(doc, day, domestic, updates, source, freeze=False):
+def extend(doc, day, domestic, updates, source, freeze=False, *, actions=None):
     """Advance the checkpoint through the prior close, returning today's separate decision."""
     state = doc["state"]
     start = state["day"]
@@ -159,32 +139,8 @@ def extend(doc, day, domestic, updates, source, freeze=False):
         raise ValueError("行情和决策锚点不一致")
     if day <= reviewed:
         raise ValueError("当日决策已冻结")
-    if set(updates) != set(doc["series"]) - {"VIX_OPTIONS"}:
-        raise ValueError("海外因子输入不完整")
-    feeds.validate_overseas(day, updates, _anchors(doc))
-    merge(doc["series"], updates, day)
-    provenance = doc.setdefault("provenance", {})
-    source_map = source if isinstance(source, dict) else {}
-    for name in ("CNY=X", "DEXUSEU"):
-        src = source_map.get(name)
-        if src:
-            # A fallback source must provide a coherent full window, never be
-            # spliced into the historical research seed on a row-by-row basis.
-            fallback = (name == "DEXUSEU" and src != "FRED") or (
-                name == "CNY=X" and src != "Yahoo"
-            )
-            series = {d: v for d, v in updates[name].items() if d < day}
-            if fallback and len(series) >= 21:
-                doc["series"][name] = series
-            provenance[name] = {
-                "source": src,
-                "latest": max(updates[name]) if updates[name] else None,
-                "coherent": bool(fallback),
-            }
-        else:
-            provenance.setdefault(name, {"source": "seed"})
-    macro = Overseas(doc["series"])
-    actions = _verified_actions()
+    if actions is None:
+        actions = _verified_actions(day)
     analysis = {}
     for s in POOL:
         raw, adjusted = domestic[s, ""], domestic[s, "qfq"]
@@ -195,6 +151,22 @@ def extend(doc, day, domestic, updates, source, freeze=False):
             raise ValueError(f"{s} 历史价格不连续")
         if not _adjustment_explained(actions, s, start, raw[start][0], adjusted[start][0]):
             raise ValueError(f"{s} 发现分红或拆分，须复核账户与行情再续算")
+    if set(updates) != set(doc["series"]) - {"VIX_OPTIONS"}:
+        raise ValueError("海外因子输入不完整")
+    feeds.validate_overseas(day, updates, _anchors(doc))
+    if source:
+        provenance = feeds.fx_provenance(day, updates, source)
+        # Replace the whole series on every labelled provider, including a
+        # switch back to the original research provider. Never carry old rows.
+        for name in feeds.FX_LAGS:
+            doc["series"][name] = dict(updates[name])
+        merge(doc["series"], {k: v for k, v in updates.items() if k not in feeds.FX_LAGS}, day)
+    else:
+        # Offline research fixtures stream deltas from the original seed.
+        provenance = {}
+        merge(doc["series"], updates, day)
+    doc["provenance"] = provenance
+    macro = Overseas(doc["series"])
     previous = start
     plan = None
     context = None
@@ -269,6 +241,7 @@ def extend(doc, day, domestic, updates, source, freeze=False):
         asof=state["day"],
         analysis=analysis,
         provenance=provenance,
+        actions=[event for rows in actions.values() for event in rows],
     )
     if freeze:
         doc["decision_state"] = state
@@ -277,10 +250,10 @@ def extend(doc, day, domestic, updates, source, freeze=False):
     return view
 
 
-def market(day, runtime=None):
+def market(day, runtime=None, *, staged=None):
     if os.getenv("ETF_DBP_LIVE_DISABLED") == "1":
         raise RuntimeError("DBP 行情已禁用")
-    doc = seed(runtime)
+    doc = seed(runtime, ledger_only=staged is not None)
     if doc.get("decision_day") == day and doc.get("decision_view"):
         return deepcopy(doc["decision_view"])
     state = doc.get("decision_state") or doc["state"]
@@ -312,14 +285,23 @@ def market(day, runtime=None):
         "series": doc["series"],
         "provenance": doc.get("provenance", {}),
     }
-    view = extend(work, day, domestic, updates, source, freeze=True)
-    doc["series"] = work["series"]
-    doc["state"] = work["state"]
-    doc["decision_state"] = work["decision_state"]
-    doc["decision_day"] = work["decision_day"]
-    doc["decision_view"] = work["decision_view"]
-    doc["provenance"] = work.get("provenance", doc.get("provenance", {}))
-    _save_state(doc, runtime)
+    actions = None
+    if runtime and (Path(runtime) / "dbp.sqlite3").is_file():
+        with Store(runtime).connect() as conn:
+            actions = _verified_actions(day, conn)
+    view = extend(work, day, domestic, updates, source, freeze=True, actions=actions)
+    if staged is not None:
+        if not view["provenance"]:
+            raise ValueError("盘前汇率来源缺失")
+        view["checkpoint_version"] = 1
+        view["daily_sources"] = {f"{s}:{kind}": getattr(rows, "source", None)
+                                 for (s, kind), rows in domestic.items()}
+        work["parent_day"] = doc.get("decision_day")
+        _prune_series(work["series"])
+        view["inputs_sha256"] = checkpoint.input_digest(work)
+        staged.update(work)
+    elif not _committed(runtime):
+        _save_state(work, runtime)
     return view
 
 

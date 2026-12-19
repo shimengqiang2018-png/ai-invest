@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import importlib.util
+import inspect
 import json
 import math
 import os
@@ -38,6 +39,7 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+SHANGHAI = timezone(timedelta(hours=8))
 DEFAULT_ADAPTER_MODULE = "modules.etf_workspace.dbp.strategy.tdx"
 DEFAULT_SYMBOLS = ("518880", "511010")
 DEFAULT_DRY_RUN_DAY = "2026-12-15"
@@ -161,6 +163,7 @@ class ValidationOptions:
     timeout: float = 8.0
     allow_unverified: bool = False
     today: str | None = None
+    full_day: bool = False
 
 
 class ReferenceUnavailable(RuntimeError):
@@ -322,6 +325,7 @@ def validate_minute_contract(
     day: str,
     *,
     today: date | None = None,
+    full_day: bool = False,
 ) -> dict[str, Any]:
     """Validate ``{HHMM: (price, shares)}`` for a trading day."""
     errors: list[str] = []
@@ -407,12 +411,12 @@ def validate_minute_contract(
             "warnings": warnings,
         }
 
-    if parsed_day < today:
+    if full_day or parsed_day < today:
         if len(ordered) != MINUTE_BARS or set(ordered) != SESSION_SET:
             missing = sorted(SESSION_SET - set(ordered))
             extra = sorted(set(ordered) - SESSION_SET)
             errors.append(
-                "historical day requires 240 session bars, got "
+                "complete day requires 240 session bars, got "
                 f"{len(ordered)}"
                 + (f"; missing={missing[:8]}" if missing else "")
                 + (f"; extra={extra[:8]}" if extra else "")
@@ -692,8 +696,8 @@ def fetch_tencent_minutes(symbol: str, day: str, *, timeout: float = 8.0) -> Ref
                 price = float(parts[1])
                 total_lots = float(parts[2])
                 shares = int(round(total_lots * 100))
-                if shares < previous:
-                    raise ValueError("cumulative volume decreased")
+                if shares < previous or (out and stamp <= next(reversed(out))):
+                    raise ValueError("invalid minute sequence or cumulative volume")
                 if not (math.isfinite(price) and price > 0):
                     raise ValueError("invalid minute price")
                 out[stamp] = (price, shares - previous)
@@ -758,7 +762,7 @@ class HttpReference:
             f"{'qfq' if adjusted else 'raw'} ({' | '.join(errors)})"
         )
 
-    def minutes(self, symbol: str, day: str) -> ReferenceResult:
+    def minutes(self, symbol: str, day: str, *, full_day=False) -> ReferenceResult:
         if self.mode == "tencent":
             order = ("tencent",)
         elif self.mode == "sina":
@@ -768,9 +772,17 @@ class HttpReference:
         errors: list[str] = []
         for source in order:
             try:
-                if source == "sina":
-                    return fetch_sina_minutes(symbol, day, timeout=self.timeout)
-                return fetch_tencent_minutes(symbol, day, timeout=self.timeout)
+                fetch = fetch_sina_minutes if source == "sina" else fetch_tencent_minutes
+                result = fetch(symbol, day, timeout=self.timeout)
+                missing = sorted(SESSION_SET - result.rows.keys())
+                if full_day and self.mode == "auto" and missing:
+                    # Decide eligibility before comparing to TDX. Never switch
+                    # providers merely because a complete reference disagrees.
+                    total = sum(qty for _, qty in result.rows.values())
+                    errors.append(f"{source} incomplete: missing={missing}, total={total}")
+                    continue
+                result.errors.extend(errors)
+                return result
             except ReferenceUnavailable as error:
                 errors.append(str(error))
             except Exception as error:
@@ -1175,8 +1187,16 @@ def check_minutes(
         "daily_crosscheck": {"status": "pending"},
         "metrics": {},
     }
+    at = datetime.now(SHANGHAI)
+    full = options.full_day or parse_iso_day(day) < today or (
+        day == at.date().isoformat() and at.strftime("%H%M") >= "1510"
+    )
+    check.update(full_day=full, sampled_at=at.isoformat(timespec="seconds"))
     try:
-        payload = adapter.minutes(symbol, day)
+        if full and "cutoff" in inspect.signature(adapter.minutes).parameters:
+            payload = adapter.minutes(symbol, day, cutoff="1500")
+        else:
+            payload = adapter.minutes(symbol, day)
     except Exception as error:
         check["status"] = "error"
         check["errors"].append(
@@ -1184,7 +1204,7 @@ def check_minutes(
         )
         return check
 
-    contract = validate_minute_contract(payload, day, today=today)
+    contract = validate_minute_contract(payload, day, today=today, full_day=full)
     check["contract"] = _public_contract(contract)
     check["warnings"].extend(contract["warnings"])
     if contract["errors"]:
@@ -1215,7 +1235,11 @@ def check_minutes(
 
     if reference_enabled:
         try:
-            reference = ref_client.minutes(symbol, day)
+            if isinstance(ref_client, HttpReference):
+                reference = ref_client.minutes(symbol, day, full_day=full)
+            else:
+                reference = ref_client.minutes(symbol, day)
+            check["warnings"].extend(getattr(reference, "errors", []))
         except ReferenceUnavailable as error:
             reference_meta["status"] = "unavailable"
             reference_meta["errors"].append(str(error))
@@ -1231,10 +1255,10 @@ def check_minutes(
                     rows,
                     ref_rows,
                     tolerances,
-                    current_day=(parse_iso_day(day) >= today),
+                    current_day=not full,
                 )
                 min_common = max(
-                    1, int(0.8 * min(len(rows), len(ref_rows)))
+                    1, int(0.8 * (MINUTE_BARS if full else min(len(rows), len(ref_rows))))
                 )
                 if metrics["common_bars"] < min_common:
                     check["errors"].append(
@@ -1267,7 +1291,10 @@ def check_minutes(
                     reference_violation = True
                 reference_meta.update(
                     {
-                        "status": "ok",
+                        "status": "fail" if reference_violation else "ok",
+                        "total_volume_tolerance": metrics["total_volume_tolerance"],
+                        "missing_stamps": sorted(set(rows) - set(ref_rows)),
+                        "extra_stamps": sorted(set(ref_rows) - set(rows)),
                         "source": getattr(reference, "source", None),
                         "common_bars": metrics["common_bars"],
                         "reference_bars": metrics["reference_bars"],
@@ -1286,7 +1313,7 @@ def check_minutes(
                 if metrics["adapter_missing_bars"]:
                     check["warnings"].append(
                         f"reference has {metrics['adapter_missing_bars']} minute bars "
-                        "not in adapter (partial day or source gap)"
+                        f"outside adapter stamps: {reference_meta['extra_stamps']}"
                     )
     check["reference"] = reference_meta
 
@@ -1429,7 +1456,7 @@ def run_validation(
     """Run all configured checks and return a JSON-serialisable summary."""
     tolerances = tolerances or Tolerances()
     today_date = (
-        parse_iso_day(options.today) if options.today else date.today()
+        parse_iso_day(options.today) if options.today else datetime.now(SHANGHAI).date()
     )
     if options.reference_mode == "none":
         ref_client = None
@@ -1545,6 +1572,7 @@ def run_validation(
             "reference_daily_count": options.reference_daily_count,
             "allow_unverified": options.allow_unverified,
             "today": today_date.isoformat(),
+            "full_day": options.full_day,
         },
         "tolerances": tolerances.to_dict(),
         "symbols": symbols_result,
@@ -1754,12 +1782,14 @@ def format_text(result: dict[str, Any]) -> str:
                 ref = check.get("reference", {})
                 metrics = check.get("metrics", {})
                 details = []
+                if "full_day" in check:
+                    details.append("full-day" if check["full_day"] else "intraday")
                 if contract:
                     details.append(
                         f"rows={contract.get('count')}"
                         f" ({contract.get('min_date')}..{contract.get('max_date')})"
                     )
-                if ref.get("status") == "ok":
+                if ref.get("status") in ("ok", "fail"):
                     details.append(
                         f"ref={ref.get('source')} compared={ref.get('compared_dates')}"
                         f" max_close_diff={ref.get('max_close_diff')}"
@@ -1777,16 +1807,18 @@ def format_text(result: dict[str, Any]) -> str:
                 ref = check.get("reference", {})
                 cross = check.get("daily_crosscheck", {})
                 details = []
+                if "full_day" in check:
+                    details.append("full-day" if check["full_day"] else "intraday")
                 if contract:
                     details.append(
                         f"bars={contract.get('count')}"
                         f" ({contract.get('min_stamp')}..{contract.get('max_stamp')})"
                     )
-                if ref.get("status") == "ok":
+                if ref.get("status") in ("ok", "fail"):
                     details.append(
                         f"ref={ref.get('source')} common={ref.get('common_bars')}"
                         f" max_price_diff={ref.get('max_price_diff')}"
-                        f" total_vol_diff={ref.get('total_volume_diff')}"
+                        f" total_vol_diff={ref.get('total_volume_diff')}/{ref.get('total_volume_tolerance')}"
                         f" L1={ref.get('volume_l1_rel')}"
                     )
                 elif ref.get("status"):
@@ -2055,7 +2087,17 @@ def run_self_test() -> tuple[bool, list[str]]:
         )
         return ok, json.dumps(result["summary"])
 
+    def full_day_case():
+        good_day = DEFAULT_DRY_RUN_DAY
+        day = date.fromisoformat(good_day)
+        rows = _syn_minutes("518880", good_day)
+        same_day = validate_minute_contract(rows, good_day, today=day, full_day=True)
+        rows.pop("1500")
+        partial = validate_minute_contract(rows, good_day, today=day, full_day=True)
+        return same_day["ok"] and not partial["ok"], str(partial["errors"])
+
     cases = [
+        ("same-day close rejects incomplete minutes", full_day_case),
         ("synthetic passing pipeline", passing_case),
         ("daily price mismatch fails", mismatch_case),
         ("minute lots-vs-shares unit error fails", minute_unit_case),
@@ -2180,6 +2222,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--json-out", metavar="PATH", help="write JSON summary to PATH")
     parser.add_argument("--text-out", metavar="PATH", help="write text summary to PATH")
+    parser.add_argument("--full-day", action="store_true", help="require 240 bars and strict closing volume tolerances")
     parser.add_argument(
         "--today",
         help=argparse.SUPPRESS,
@@ -2218,6 +2261,7 @@ def _options_from_args(args: argparse.Namespace) -> ValidationOptions:
         timeout=args.timeout,
         allow_unverified=args.allow_unverified,
         today=args.today,
+        full_day=args.full_day,
     )
 
 

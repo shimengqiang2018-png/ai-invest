@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 import json
 import os
@@ -14,37 +14,43 @@ from tools.service_logging import exception_text
 from tools.trading_calendar import trading_day
 from . import audit, data, paper
 from .store import Store, now_cn
+from .scheduler import TIMES, minute_revisions
 from .strategy import execution, live
 
 SWITCH = "ETF_DBP_PAPER_ALERTS"
 
 
+MINUTES = tuple(f"{m // 60:02d}{m % 60:02d}" for m in range(9 * 60 + 33, 11 * 60 + 31))
+# Each committed window owns the receipts from the preceding observation interval.
+RECEIPT_SLOTS = {
+    "open": ("auction", "auction"),
+    "followup": (MINUTES[0], "1032"),
+    "close": ("1033", MINUTES[-1]),
+}
+
+
 def slot_for(now):
     t = now.strftime("%H%M")
-    if "0830" <= t <= "0918":
-        return "preopen"
-    if "0925" <= t <= "0929":
-        return "auction"
-    if "0933" <= t <= "1130" and now.second >= 3:
+    if t in MINUTES and now.second >= 3:
         return t
-    if "1510" <= t <= "1540":
-        return "close"
+    for slot in ("preopen", "auction", "close"):
+        low, high = TIMES[slot]
+        if low <= t <= high:
+            return slot
     return None
 
 
 def valid(conn, day, slot):
+    if slot.startswith("review:"):
+        return conn.execute(
+            "SELECT 1 FROM paper_windows WHERE day=? AND phase=?", (day, slot.split(":")[1])
+        ).fetchone() is not None
     row = conn.execute(
-        """SELECT p.status,p.strategy_version,r.paused FROM daily_plans p
-            JOIN risk_state r ON r.id=1 WHERE p.plan_date=?""",
+        """SELECT p.status,p.strategy_version,r.paused,r.breaker_active,r.pending_reconcile
+           FROM daily_plans p JOIN risk_state r ON r.id=1 WHERE p.plan_date=?""",
         (day,),
     ).fetchone()
-    if not row:
-        return False
-    status, version, paused = tuple(row)
-    if status != ("closed" if slot == "close" else "paper") or version != live.VERSION:
-        return False
-    # A close-triggered circuit breaker must still allow the reconciliation notice.
-    return slot == "close" or not paused
+    return bool(row and row[0] == "paper" and row[1] == live.VERSION and not any(row[2:]))
 
 
 def snapshot(conn, day, slot):
@@ -79,6 +85,9 @@ def minute_events(day, stamp, windows):
     positions = plan["opening"].copy()
     cash, _ = paper.apply(positions, Decimal(plan["opening_cash"]), fills)
     tape = data.minute_tapes(day, set(plan["wanted"]) | set(plan["opening"]), stamp)
+    prior = {phase: windows[phase] for phase in ("open", "followup") if phase in windows}
+    if minute_revisions(prior, tape):
+        raise ValueError("分钟行情与已结算窗口不一致，暂停本次交易提醒")
     attempts, receipts = execution.simulated_window(
         day, plan, tape, positions, cash, fills, second, include_pending=True
     )
@@ -90,32 +99,51 @@ def minute_events(day, stamp, windows):
 
 def reconciliation(conn, day, phase, settled):
     """Report missed or revised receipts, never send historical limits as new tickets."""
-    low, high = {
-        "open": ("auction", "auction"),
-        "followup": ("0933", "1032"),
-        "close": ("1033", "1130"),
-    }[phase]
+    low, high = RECEIPT_SLOTS[phase]
 
     def key(f):
         return f["trade_time"], f["symbol"], f["side"], f["shares"], f["price"], f["fee"]
 
-    actual = Counter(map(key, settled["fills"]))
+    actual = Counter(map(key, settled.get("fills", [])))
     sent = Counter()
-    for row in conn.execute(
-        "SELECT payload FROM paper_alerts WHERE day=? AND slot BETWEEN ? AND ? AND state='accepted'",
+    uncertain = Counter()
+    for state, raw in conn.execute(
+        """SELECT state,payload FROM paper_alerts WHERE day=? AND slot BETWEEN ? AND ?
+           AND state IN ('accepted','sending','unknown')""",
         (day, low, high),
     ):
-        sent.update(map(key, json.loads(row[0])["fills"]))
-    if actual == sent:
-        return []
-    return [
-        f"结算核对 · {phase} 时段共 {actual.total()} 笔模拟成交",
-        f"漏报或变更 {(actual - sent).total()} 笔，撤销或修正 {(sent - actual).total()} 笔。以策略台账本为准。",
-    ]
+        (sent if state == "accepted" else uncertain).update(map(key, json.loads(raw)["fills"]))
+    # An unacknowledged send remains visible for manual review. It is never resent.
+    missing = actual - sent - uncertain
+    extra = sent - actual
+    notes = []
+    if missing or extra:
+        times = sorted({f"{k[0][:5]} {k[1]}" for k in missing.keys() | extra.keys()})
+        notes.extend([
+            f"历史成交核对 · {phase} 时段共 {actual.total()} 笔模拟成交",
+            f"漏报或变更 {missing.total()} 笔，撤销或修正 {extra.total()} 笔。以策略台账本为准。",
+            "原成交时间及标的 · " + "、".join(times),
+        ])
+    if settled.get("blocked"):
+        notes.append("风控拦截，后续模拟申报暂停。")
+    return notes
+
+
+def _reviews(conn, day):
+    """Check every settled phase, even if the first two notification slots were missed."""
+    for phase, payload in conn.execute(
+        """SELECT phase,payload FROM paper_windows w WHERE day=? AND phase IN ('open','followup','close')
+           AND NOT EXISTS (SELECT 1 FROM paper_alerts a WHERE a.day=w.day
+                           AND a.slot='review:'||w.phase AND a.state<>'failed')
+           ORDER BY created_at""", (day,)
+    ):
+        yield phase, reconciliation(conn, day, phase, json.loads(payload))
 
 
 def render(day, slot, event):
-    heading = {"preopen": "盘前调仓", "auction": "集合竞价", "close": "收盘核对"}.get(slot, "分时交易")
+    heading = {"preopen": "盘前调仓", "auction": "集合竞价"}.get(slot, "分时交易")
+    if slot.startswith("review:"):
+        heading = "结算核对"
     clock = event["trigger"][11:19]
     lines = [f"DBP 纸面模拟 · {heading}", f"{day} {clock} 北京时间 · 未下实单", *event["notes"]]
     for f in event["fills"]:
@@ -131,7 +159,14 @@ def render(day, slot, event):
     return "\n".join(lines)
 
 
-def observe(conn, day, slot, now):
+def observe(conn, day, slot, now, *, include_reviews=True):
+    """Observe only the current minute. A review never contains an order."""
+    if include_reviews and (slot == "close" or slot.isdigit()):
+        notes = [line for _, lines in _reviews(conn, day) for line in lines]
+        if notes:
+            return dict(orders=[], fills=[], notes=notes, trigger=now.isoformat())
+        if slot == "close":
+            return {}
     w = snapshot(conn, day, slot)
     start = w["preopen"]
     plan = start["plan"]
@@ -148,12 +183,8 @@ def observe(conn, day, slot, now):
         orders = start["orders"]
     elif slot == "auction":
         prints = w["auction"]["prints"]
-        missing = [
-            o["symbol"] for o in start["orders"] if o["symbol"] not in prints
-        ]
+        missing = [o["symbol"] for o in start["orders"] if o["symbol"] not in prints]
         if missing and now.strftime("%H%M") < "0929":
-            # 09:27/09:28 are retry collection slots; do not publish a final
-            # "missing" conclusion before the last collection attempt.
             return None
         for o in start["orders"]:
             s = o["symbol"]
@@ -165,121 +196,68 @@ def observe(conn, day, slot, now):
             else:
                 notes.append(f"{s} 竞价模拟未成交")
     else:
-        phase = "close" if slot == "close" else "followup" if slot >= "1033" else "open"
+        phase = "followup" if slot >= "1033" else "open"
         if phase not in w:
             return None
-        if slot == "close" or slot in ("0933", "0934", "1033", "1034"):
-            notes = reconciliation(conn, day, phase, w[phase])
-            if w[phase].get("blocked"):
-                notes.append("风控拦截，后续模拟申报暂停。")
-            if slot.isdigit():
-                prior = "0933" if phase == "open" else "1033"
-                if (
-                    slot != prior
-                    and conn.execute(
-                        "SELECT 1 FROM paper_alerts WHERE day=? AND slot=? AND state='accepted'",
-                        (day, prior),
-                    ).fetchone()
-                ):
-                    notes = []
-        if slot != "close" and changes(plan):
+        if changes(plan):
             orders, fills = minute_events(day, slot, w)
     if not (notes or orders or fills):
         return {}
     return dict(orders=orders, fills=fills, notes=notes, trigger=trigger.isoformat())
 
 
-def _record_check(store, day, slot, checked_at):
-    try:
-        with store.tx() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO alert_checks(day,slot,checked_at) VALUES(?,?,?)",
-                (day, slot, checked_at),
-            )
-    except Exception:
-        pass
-
-
-def _session_minutes():
-    return [f"{m // 60:02d}{m % 60:02d}" for m in (*range(573, 691), *range(781, 901))]
+def _record_check(store, day, slot, checked_at, status="checked"):
+    with store.tx() as conn:
+        conn.execute(
+            """INSERT INTO alert_checks(day,slot,checked_at,status) VALUES(?,?,?,?)
+               ON CONFLICT(day,slot) DO UPDATE SET status=excluded.status,checked_at=excluded.checked_at
+               WHERE alert_checks.status NOT IN ('checked','missed') AND alert_checks.status<>excluded.status""",
+            (day, slot, checked_at, status),
+        )
 
 
 def recover_missed_minutes(store, now):
-    """Log and record minute checks missed while the alert service was down."""
-    day = now.date().isoformat()
+    """Record gaps separately from completed observations, even on an afternoon restart."""
     if not trading_day(now.date()):
         return []
+    day = now.date().isoformat()
     current = now.strftime("%H%M")
-    if not ("0933" <= current <= "1130" and now.second >= 3):
-        return []
-    minutes = _session_minutes()
-    try:
-        with store.tx() as conn:
-            rows = {
-                row[0]
-                for row in conn.execute(
-                    "SELECT slot FROM alert_checks WHERE day=? AND slot BETWEEN '0933' AND '1130'",
-                    (day,),
-                )
-            }
-            previous = sorted(rows)
-            if not previous:
-                return []
-            last = previous[-1]
-            missed = [
-                slot for slot in minutes
-                if last < slot < current and slot not in rows
-            ]
-            for slot in missed:
-                conn.execute(
-                    "INSERT OR IGNORE INTO alert_checks(day,slot,checked_at) VALUES(?,?,?)",
-                    (day, slot, now.isoformat()),
-                )
-    except Exception:
-        return []
+    missed = []
+    with store.tx() as conn:
+        # Network timeout is 8s. A claim still pending after 120s must never be auto-retried.
+        expired = conn.execute(
+            """UPDATE paper_alerts SET state='unknown',updated_at=?
+               WHERE state='sending' AND julianday(updated_at)<julianday(?)""",
+            (now.isoformat(), (now - timedelta(seconds=120)).isoformat()),
+        ).rowcount
+        seen = {r[0] for r in conn.execute("SELECT slot FROM alert_checks WHERE day=?", (day,))}
+        missed = [slot for slot in MINUTES if slot < current and slot not in seen]
+        conn.executemany(
+            "INSERT INTO alert_checks(day,slot,checked_at,status) VALUES(?,?,?,'missed')",
+            [(day, slot, now.isoformat()) for slot in missed],
+        )
+    if expired:
+        audit.record(store, day, "delivery_unknown", count=expired, reason="stale_sending")
     for slot in missed:
-        audit.log("minute_missed", day=day, slot=slot, status="missed_restart")
-        audit.text("minute_missed", day=day, slot=slot, status="missed_restart")
+        audit.log("minute_missed", day=day, slot=slot, status="missed")
     return missed
 
 
-def tick(store):
-    """Return False to poll again while a stage, fresh bar or delivery is pending."""
-    now = now_cn()
-    day = now.date().isoformat()
-    slot = slot_for(now)
-    if not slot or os.getenv(SWITCH) != "1" or not trading_day(now.date()):
-        return True
-    started = monotonic()
-    if slot.isdigit():
-        _record_check(store, day, slot, now.isoformat())
+def _deliver(store, day, slot, event, started):
     with store.connect() as conn:
-        if not valid(conn, day, slot):
-            return False
         row = conn.execute("SELECT * FROM paper_alerts WHERE day=? AND slot=?", (day, slot)).fetchone()
-        if row and (row["state"] != "failed" or row["attempts"] >= 3):
+    if row:
+        if row["state"] != "failed" or row["attempts"] >= 3:
             return True
-        event = json.loads(row["payload"]) if row else observe(conn, day, slot, now)
-    if event is None:
-        return False
-    if not event:
-        if slot.isdigit():
-            audit.log(
-                "minute_checked",
-                day=day,
-                slot=slot,
-                status="idle",
-                elapsed_ms=audit.elapsed(started),
-            )
-        return True
+        event = json.loads(row["payload"])
     text = render(day, slot, event)
     attempt = row["attempts"] + 1 if row else 1
     event_id = f"{day}/{slot}"
     with store.tx() as conn:
         current = now_cn()
         if (
-            current.date() != now.date()
-            or slot_for(current) != slot
+            current.date().isoformat() != day
+            or (not slot.startswith("review:") and slot_for(current) != slot)
             or not valid(conn, day, slot)
             or (current - datetime.fromisoformat(event["trigger"])).total_seconds() > 120
         ):
@@ -326,6 +304,8 @@ def tick(store):
     state, error = "accepted", None
     try:
         feishu_notify.send_text(text)
+    except (feishu_notify.DeliveryUnknown, OSError) as exc:
+        state, error = "unknown", exception_text(exc)
     except Exception as exc:
         state, error = "failed", exception_text(exc)
     done = now_cn()
@@ -361,7 +341,70 @@ def tick(store):
         latency_ms=delivery["latency_ms"],
         error=error,
     )
-    return state == "accepted" or attempt >= 3
+    return state != "failed" or attempt >= 3
+
+
+def _review_settlements(store, day, now):
+    with store.connect() as conn:
+        reviews = list(_reviews(conn, day))
+    done = True
+    for phase, notes in reviews:
+        if notes:
+            event = dict(orders=[], fills=[], notes=notes, trigger=now.isoformat())
+            if not _deliver(store, day, "review:" + phase, event, monotonic()):
+                done = False
+                continue
+        low, high = RECEIPT_SLOTS[phase]
+        with store.tx() as conn:
+            conn.execute(
+                """UPDATE alert_checks SET recovered_at=? WHERE day=? AND slot BETWEEN ? AND ?
+                   AND status IN ('missed','waiting','failed') AND recovered_at IS NULL""",
+                (now.isoformat(), day, low, high),
+            )
+    return done
+
+
+def _observe_live(store, day, slot, now):
+    started = monotonic()
+    with store.connect() as conn:
+        if not valid(conn, day, slot):
+            return "waiting"
+        row = conn.execute("SELECT state,payload FROM paper_alerts WHERE day=? AND slot=?", (day, slot)).fetchone()
+        event = json.loads(row["payload"]) if row else observe(conn, day, slot, now, include_reviews=False)
+    if event is None:
+        return "waiting"
+    if event and not _deliver(store, day, slot, event, started):
+        return "failed"
+    if slot.isdigit():
+        audit.log("minute_checked", day=day, slot=slot, status="event" if event else "idle",
+                  elapsed_ms=audit.elapsed(started))
+    return "checked"
+
+
+def tick(store):
+    """Poll the live slot and reconcile earlier settlements with independent claims."""
+    now = now_cn()
+    day = now.date().isoformat()
+    if os.getenv(SWITCH) != "1" or not trading_day(now.date()):
+        return True
+    slot = slot_for(now)
+    recover_missed_minutes(store, now)
+    reviews_done = _review_settlements(store, day, now)
+    if not slot or slot == "close":
+        if slot == "close":
+            with store.connect() as conn:
+                if not conn.execute("SELECT 1 FROM paper_windows WHERE day=? AND phase='close'", (day,)).fetchone():
+                    return False
+        return reviews_done
+    try:
+        result = _observe_live(store, day, slot, now)
+    except Exception:
+        if slot.isdigit():
+            _record_check(store, day, slot, now.isoformat(), "failed")
+        raise
+    if slot.isdigit():
+        _record_check(store, day, slot, now.isoformat(), result)
+    return result == "checked" and reviews_done
 
 
 def main():
@@ -377,7 +420,6 @@ def main():
         raise RuntimeError(reason)
     store = Store()
     store.initialize()
-    recover_missed_minutes(store, now_cn())
     audit.log("alert_watch_start", channel="feishu")
     last = None
     last_error = None
@@ -385,8 +427,10 @@ def main():
         while True:
             now = now_cn()
             slot = slot_for(now)
-            key = (now.date(), slot)
-            if slot and key != last:
+            # Outside live slots, a restart or a late settlement may still require a review.
+            # Keep the first seconds of a minute distinct from the live observation at :03.
+            key = (now.date(), slot or now.strftime("idle-%H%M"))
+            if key != last:
                 started = monotonic()
                 try:
                     if tick(store):

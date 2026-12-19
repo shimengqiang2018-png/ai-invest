@@ -35,7 +35,11 @@ def minute_tapes(day, symbols, stamp):
             feeds.require_minutes(tape, stamp)
         except ValueError as error:
             raise ValueError(f"{s} {error}") from error
-        tapes[s] = {k: v for k, v in tape.items() if k in required}
+        # Keep 09:30 for the zero-volume continuity check above, but
+        # never use it as a second auction mark in the account path.
+        tapes[s] = feeds.MinuteTape(
+            {k: v for k, v in tape.items() if k in required}, source=getattr(tape, "source", None)
+        )
     return tapes
 
 
@@ -43,7 +47,10 @@ def closing(day):
     series = feeds.parallel({s: (feeds.tencent, s, "", (day,)) for s in POOL})
     if any(day not in v or v[day][2] <= 0 for v in series.values()):
         raise ValueError("缺少当日收盘行情")
-    return {s: v[day][0] for s, v in series.items()}
+    return feeds.MarketRows(
+        {s: v[day][0] for s, v in series.items()},
+        source={s: getattr(v, "source", None) for s, v in series.items()},
+    )
 
 
 def opening_prints(day, symbols):

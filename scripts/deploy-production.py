@@ -113,80 +113,29 @@ def rotate_database_backups(code_root):
                           '-c', code, str(code_root), str(RUNTIME), capture_output=True).stdout)
 
 
-def backup_dbp(log_dir, stamp):
-    """Take and verify an independent SQLite-consistent backup of DBP."""
-    database = Path('/var/lib/ai-invest-dbp/dbp.sqlite3')
-    state = Path('/var/lib/ai-invest-dbp/signal_state_v2.gz')
-    info = {'database': None, 'state': None, 'state_missing': not state.exists()}
-    if database.exists():
-        destination = RUNTIME / 'backups' / f'dbp-{stamp}.sqlite3'
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        code = (
-            'import sqlite3,sys; '
-            'src=sqlite3.connect(f"file:{sys.argv[1]}?mode=ro",uri=True); '
-            'dst=sqlite3.connect(sys.argv[2]); '
-            'src.backup(dst); dst.close(); src.close()'
-        )
-        run('runuser', '-u', 'ai-invest-monitor', '--', sys.executable, '-c', code,
-            str(database), str(destination))
-        info['database'] = str(destination)
-        info['database_sha256'] = hashlib.sha256(destination.read_bytes()).hexdigest()
-    if state.exists():
-        destination = RUNTIME / 'backups' / f'dbp-signal_state-{stamp}.gz'
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(state.read_bytes())
-        os.chmod(destination, 0o640)
-        try:
-            os.chown(destination, -1, pwd.getpwnam('ai-invest-monitor').pw_gid)
-        except (KeyError, OSError):
-            pass
-        info['state'] = str(destination)
-        info['state_sha256'] = hashlib.sha256(destination.read_bytes()).hexdigest()
-    if info.get('database') or info.get('state'):
-        drill = (
-            'import gzip,json,sqlite3,sys; '
-            'db=sqlite3.connect(f"file:{sys.argv[1]}?mode=ro",uri=True); '
-            'assert db.execute("PRAGMA quick_check").fetchone()[0]=="ok"; '
-            'sessions=db.execute("SELECT COUNT(*) FROM paper_sessions").fetchone()[0]; '
-            'fills=db.execute("SELECT COUNT(*) FROM paper_fills").fetchone()[0]; '
-            'state=json.load(gzip.open(sys.argv[2],"rt")) if sys.argv[2] != "-" else {}; '
-            'print(json.dumps({"sessions":sessions,"fills":fills,"state_day":state.get("state",{}).get("day")}))'
-        )
-        if info.get('database'):
-            state_arg = info.get('state') or '-'
-            verified = run(
-                'runuser', '-u', 'ai-invest-monitor', '--', sys.executable, '-c', drill,
-                str(info['database']), state_arg, capture_output=True,
-            )
-            info['restore_drill'] = json.loads(verified.stdout)
-        else:
-            info['restore_drill'] = {'state_only': True}
-    manifest = Path(log_dir) / 'dbp-backup.json'
-    manifest.write_text(json.dumps(info, indent=2))
-    if info.get('database'):
-        (Path(log_dir) / 'dbp-backup.sha256').write_text(
-            f"{info['database_sha256']}  {Path(info['database']).name}\n"
-            + (f"{info['state_sha256']}  {Path(info['state']).name}\n" if info.get('state') else '')
-        )
+DBP_RUNTIME = Path('/var/lib/ai-invest-dbp')
+
+
+def dbp_command(release, action, *args):
+    """Use the candidate's loader against an explicit runtime, without alert credentials."""
+    result = run('runuser', '-u', 'ai-invest-monitor', '--', 'env', '-i',
+                 'PATH=/usr/bin:/bin', 'ETF_DBP_LIVE_DISABLED=1', sys.executable, '-B',
+                 '-m', 'modules.etf_workspace.dbp.backup', action,
+                 '--runtime', str(DBP_RUNTIME), *args, cwd=release, capture_output=True)
+    return json.loads(result.stdout)
+
+
+def backup_dbp(log_dir, stamp, release):
+    if not (DBP_RUNTIME / 'dbp.sqlite3').is_file():
+        raise RuntimeError('Missing DBP production ledger')
+    info = dbp_command(release, 'archive', '--stamp', stamp)
+    (Path(log_dir) / 'dbp-backup.json').write_text(json.dumps(info, indent=2))
     return info
 
 
-def rotate_dbp_backups(keep=7):
-    backup_dir = RUNTIME / 'backups'
-    if not backup_dir.is_dir():
-        return {'deleted': [], 'kept': []}
-    groups = sorted(backup_dir.glob('dbp-*.sqlite3'), key=lambda p: p.stat().st_mtime, reverse=True)
-    kept = groups[:keep]
-    kept_names = {p.name for p in kept}
-    deleted = []
-    for sqlite_file in groups[keep:]:
-        stamp = sqlite_file.stem.removeprefix('dbp-')
-        state_file = backup_dir / f'dbp-signal_state-{stamp}.gz'
-        for path in (sqlite_file, state_file):
-            if path.exists():
-                path.unlink()
-                deleted.append(str(path))
-    return {'deleted': deleted, 'kept': sorted(kept_names)}
+def check_dbp_ledger(release, info):
+    if dbp_command(release, 'snapshot') != info['ledger']:
+        raise RuntimeError('DBP business records changed during deployment')
 
 
 def health(release, dbp_active):
@@ -227,6 +176,9 @@ def dbp_unit_text(unit, original, template):
     if template.suffix == '.service':
         updated = original.replace('/opt/ai-invest-dbp/current', '/opt/ai-invest-intraday/current').replace(
             'modules.etf_dbp.', 'modules.etf_workspace.dbp.')
+        if (unit.name == 'ai-invest-dbp-close.service'
+                and 'Environment=ETF_DBP_DAILY_BACKUP=1' not in updated.splitlines()):
+            updated = updated.replace('[Service]\n', '[Service]\nEnvironment=ETF_DBP_DAILY_BACKUP=1\n', 1)
         timeout = re.search(r'(?m)^TimeoutStartSec=.*$', template.read_text())
         if timeout:
             if re.search(r'(?m)^TimeoutStartSec=.*$', updated):
@@ -351,8 +303,8 @@ def link_release(target):
 
 def require_maintenance_window(now=None, allow_during_market=False):
     now = now or datetime.now(ZoneInfo('Asia/Shanghai'))
-    if not allow_during_market and now.weekday() < 5 and '08:50' <= now.strftime('%H:%M') < '16:10':
-        raise RuntimeError('Deploy before 08:50 or after 16:10; scheduled jobs must also be idle')
+    if not allow_during_market and now.weekday() < 5 and '08:15' <= now.strftime('%H:%M') < '16:10':
+        raise RuntimeError('Deploy before 08:15 or after 16:10; scheduled jobs must also be idle')
 
 
 def main():
@@ -473,7 +425,14 @@ def main():
         release_backup = RUNTIME / 'backups' / (
             'release-' + now.strftime('%Y%m%dT%H%M%S') + '-' + args.commit[:12] + '.sqlite3')
         backup_database(release_backup, code_root=release)
-        dbp_backup = backup_dbp(log_dir, now.strftime('%Y%m%dT%H%M%S'))
+        dbp_backup = None
+        if dbp_templates or DBP_RUNTIME.exists():
+            dbp_backup = backup_dbp(log_dir, now.strftime('%Y%m%dT%H%M%S'), release)
+            migration = dbp_command(release, 'migrate')
+            if migration['ledger'] != dbp_backup['ledger']:
+                raise RuntimeError('DBP migration failed to preserve business records')
+            check_dbp_ledger(release, dbp_backup)
+            (log_dir / 'dbp-migration.json').write_text(json.dumps(migration, indent=2))
         (log_dir / 'database-backup.json').write_text(json.dumps({'path': str(release_backup)}))
         (log_dir / 'before.json').write_text(json.dumps(before, indent=2))
         for path, (_, content) in file_changes.items():
@@ -482,6 +441,8 @@ def main():
             Path(path).write_text(content)
         run('systemctl', 'daemon-reload')
         check_dbp_units(dbp_templates)
+        require_maintenance_window(allow_during_market=args.allow_during_market)
+        require_idle_jobs()
         link_release(release)
         if business_snapshot() != before:
             raise RuntimeError('Protected business records changed during code switch')
@@ -493,6 +454,8 @@ def main():
         after = business_snapshot()
         if after != before:
             raise RuntimeError('Business data changed unexpectedly during deployment')
+        if dbp_backup:
+            check_dbp_ledger(release, dbp_backup)
         run('systemctl', 'start', *[u for u in TIMERS if enabled_before[u]])
         result = {'commit': args.commit, 'release': str(release), 'previous': str(previous),
                   'business_unchanged': True, 'unit_paths_updated': list(unit_changes),
@@ -510,10 +473,6 @@ def main():
             # Housekeeping cannot invalidate a healthy code deployment or erase
             # the freshly verified backup; leave extra copies and report it.
             result['backup_rotation'] = {'status': 'failed', 'error': str(error)}
-        try:
-            result['dbp_backup_rotation'] = rotate_dbp_backups()
-        except OSError as error:
-            result['dbp_backup_rotation'] = {'status': 'failed', 'error': str(error)}
         (log_dir / 'deployment.json').write_text(json.dumps(result, indent=2))
         print(json.dumps(result))
     except BaseException as failure:

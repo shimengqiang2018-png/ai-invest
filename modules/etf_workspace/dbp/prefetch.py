@@ -1,48 +1,69 @@
-"""Pre-fetch overseas inputs (QQQ/SPY, VIX/VXN, FX) before the 08:45 preopen."""
+"""Warm and verify the same overseas inputs used by the next paper plan."""
+
 from __future__ import annotations
 
 import argparse
+from datetime import date
+import hashlib
 import json
-import os
-import sys
-from pathlib import Path
+from time import monotonic
 
-if __package__ in (None, ""):
-    sys.path[:0] = [str(Path(__file__).resolve().parents[3])]
+from tools.service_logging import exception_text
+from tools.trading_calendar import trading_day
+from . import audit
+from .strategy import feeds, live
+from .store import Store, now_cn
 
-from . import audit  # noqa: E402
-from .strategy import feeds, live  # noqa: E402
-from .store import Store, now_cn, now_iso  # noqa: E402
-from tools.trading_calendar import trading_day  # noqa: E402
+
+def fetch(store, day):
+    anchors = live._anchors(live.seed(store.runtime, ledger_only=True))
+    values, sources = feeds.overseas(day, anchors=anchors)
+    fx = feeds.fx_provenance(day, values, sources)
+    coverage = {
+        name: {"latest": max(rows), "count": len(rows), "source": sources[name]}
+        for name, rows in values.items()
+    }
+    for name, proof in fx.items():
+        coverage[name] = {k: v for k, v in proof.items() if k != "rows"}
+    path = feeds._overseas_cache_path(day)
+    if path is None:
+        raise ValueError("缺少预取缓存目录")
+    raw = path.read_bytes()
+    cache = json.loads(raw)
+    if cache.get("day") != day or cache.get("values") != values or cache.get("sources") != sources:
+        raise ValueError("预取缓存与校验数据不一致")
+    return dict(sources=sources, latest=coverage, fetched_at=cache.get("fetched_at"),
+                cache_sha256=hashlib.sha256(raw).hexdigest())
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Prefetch DBP overseas market inputs")
-    parser.add_argument("--date", default=None)
+    parser.add_argument("--date", type=date.fromisoformat)
     args = parser.parse_args(argv)
-    day = args.date or now_cn().date().isoformat()
+    now = now_cn()
+    target = args.date or now.date()
+    day = target.isoformat()
     audit.setup("prefetch")
-    if not trading_day(now_cn().date()) and args.date is None:
-        print(json.dumps({"status": "holiday", "day": day}))
-        return 0
+    started = monotonic()
+    store = None
     try:
-        runtime = os.environ.get("ETF_DBP_RUNTIME") or None
-        doc = live.seed(runtime)
-        values, sources = feeds.overseas(day, anchors=live._anchors(doc))
+        if not trading_day(target):
+            print(json.dumps({"status": "holiday", "day": day}))
+            return 0
+        if args.date is None and not "0815" <= now.strftime("%H%M") < "0845":
+            audit.log("prefetch_skipped", day=day, reason="outside_window")
+            print(json.dumps({"status": "skipped", "day": day}))
+            return 0
+        store = Store()
+        store.initialize()
+        details = fetch(store, day)
     except Exception as exc:
-        reason = str(exc)[:240]
-        audit.log("prefetch_failure", day=day, reason=reason)
-        try:
-            store = Store(os.environ.get("ETF_DBP_RUNTIME") or None)
-            store.initialize()
-            audit.record(store, day, "prefetch_failure", reason=reason)
-        except Exception:
-            pass
+        reason = exception_text(exc, 240)
+        audit.record(store, day, "prefetch_failure", reason=reason, elapsed_ms=audit.elapsed(started))
         print(json.dumps({"status": "failed", "day": day, "error": reason}, ensure_ascii=False))
         return 1
-    details = {k: (max(v) if v else None, sources.get(k)) for k, v in sorted(values.items())}
-    audit.log("prefetch_ok", day=day, sources=sources, latest=details)
-    print(json.dumps({"status": "ok", "day": day, "sources": sources, "latest": details}, ensure_ascii=False))
+    audit.record(store, day, "prefetch_ok", **details, elapsed_ms=audit.elapsed(started))
+    print(json.dumps({"status": "ok", "day": day, **details}, ensure_ascii=False))
     return 0
 
 

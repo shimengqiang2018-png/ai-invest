@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS account_snapshots (
 CREATE TABLE IF NOT EXISTS risk_state (
   id INTEGER PRIMARY KEY CHECK(id=1),
   paused INTEGER NOT NULL DEFAULT 0,
+  manual_paused INTEGER NOT NULL DEFAULT 0,
   peak_nav TEXT NOT NULL DEFAULT '60000',
   last_drawdown TEXT NOT NULL DEFAULT '0',
   breaker_active INTEGER NOT NULL DEFAULT 0,
@@ -116,5 +117,19 @@ CREATE TABLE IF NOT EXISTS alert_checks (
   day TEXT NOT NULL,
   slot TEXT NOT NULL,
   checked_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'legacy',
+  recovered_at TEXT,
   PRIMARY KEY(day,slot)
+);
+CREATE TABLE IF NOT EXISTS signal_checkpoints (
+  day TEXT PRIMARY KEY REFERENCES daily_plans(plan_date),
+  document BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS paper_obligations (
+  day TEXT PRIMARY KEY,
+  reason TEXT NOT NULL,
+  phase TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  resolved_at TEXT,
+  resolution TEXT
 );

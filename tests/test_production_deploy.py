@@ -70,6 +70,13 @@ class DbpDeploymentTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'working directory'):
                 deploy.check_dbp_units({template.name: template})
 
+    def test_close_enables_verified_archive_once(self):
+        template = self.templates / 'ai-invest-dbp-close.service'
+        old = template.read_text().replace('Environment=ETF_DBP_DAILY_BACKUP=1\n', '')
+        upgraded = deploy.dbp_unit_text(template, old, template)
+        self.assertEqual(upgraded.count('Environment=ETF_DBP_DAILY_BACKUP=1'), 1)
+        self.assertEqual(deploy.dbp_unit_text(template, upgraded, template), upgraded)
+
     def test_dbp_health_requires_active_paper_release_identity(self):
         dbp = dict(ok=True, service='etf-dbp', version='dbp-paper-v2', mode='paper')
         with (patch.object(deploy.urllib.request, 'build_opener') as opener,
@@ -110,9 +117,9 @@ class DeploymentGuardsTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[:4], ('runuser', '-u', 'ai-invest-monitor', '--'))
 
     def test_maintenance_window_leaves_preopen_analysis_buffer(self):
-        deploy.require_maintenance_window(datetime(2026, 12, 11, 8, 49))
+        deploy.require_maintenance_window(datetime(2026, 12, 11, 8, 14))
         with self.assertRaises(RuntimeError):
-            deploy.require_maintenance_window(datetime(2026, 12, 11, 8, 50))
+            deploy.require_maintenance_window(datetime(2026, 12, 11, 8, 15))
         deploy.require_maintenance_window(datetime(2026, 12, 11, 16, 10))
 
     def test_market_hours_override_requires_explicit_option(self):

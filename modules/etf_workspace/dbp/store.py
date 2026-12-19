@@ -41,7 +41,16 @@ class Store:
         schema = (MODULE_ROOT / "schema.sql").read_text()
         with self.connect() as conn:
             conn.executescript(schema)
+            conn.execute("BEGIN IMMEDIATE")
             columns = {row[1] for row in conn.execute("PRAGMA table_info(risk_state)")}
+            if "manual_paused" not in columns:
+                conn.execute("ALTER TABLE risk_state ADD COLUMN manual_paused INTEGER NOT NULL DEFAULT 0")
+                conn.execute("UPDATE risk_state SET manual_paused=paused")
+            checks = {row[1] for row in conn.execute("PRAGMA table_info(alert_checks)")}
+            if "status" not in checks:
+                conn.execute("ALTER TABLE alert_checks ADD COLUMN status TEXT NOT NULL DEFAULT 'legacy'")
+            if "recovered_at" not in checks:
+                conn.execute("ALTER TABLE alert_checks ADD COLUMN recovered_at TEXT")
             for name, ddl in (
                 ("breaker_active", "INTEGER NOT NULL DEFAULT 0"),
                 ("pending_reconcile", "INTEGER NOT NULL DEFAULT 0"),
@@ -66,6 +75,12 @@ class Store:
                 "INSERT OR IGNORE INTO risk_state(id, paused, peak_nav, last_drawdown, updated_at) "
                 "VALUES (1, 0, '60000', '0', ?)",
                 (now_iso(),),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO paper_obligations(day,reason,phase,created_at)
+                   SELECT pending_reconcile_day,coalesce(pending_reconcile_reason,'旧版待补账'),
+                          coalesce(pending_reconcile_window,'legacy'),updated_at
+                   FROM risk_state WHERE pending_reconcile=1 AND pending_reconcile_day IS NOT NULL"""
             )
             conn.commit()
 
@@ -101,6 +116,9 @@ class Store:
             "pending_reconcile_window", "breaker_day", "breaker_phase",
             "breaker_reason", "breaker_peak", "breaker_nav", "breaker_worst",
         }
+        if "paused" in fields:
+            fields["manual_paused"] = int(bool(fields["paused"]))
+            allowed.add("manual_paused")
         sets = []
         args = []
         for key, value in fields.items():
@@ -124,34 +142,17 @@ class Store:
                     "UPDATE daily_plans SET status='cancelled' WHERE status IN ('paper','published')"
                 )
                 conn.execute("UPDATE orders SET status='expired' WHERE status='suggested'")
-                exposed = []
-                for plan_day in plans:
-                    if conn.execute(
-                        "SELECT 1 FROM paper_sessions WHERE day=?", (plan_day,)
-                    ).fetchone():
-                        continue
-                    if conn.execute(
-                        "SELECT 1 FROM paper_fills WHERE trade_date=? LIMIT 1", (plan_day,)
-                    ).fetchone():
-                        exposed.append(plan_day)
-                        continue
-                    preopen = conn.execute(
-                        "SELECT payload FROM paper_windows WHERE day=? AND phase='preopen'",
-                        (plan_day,),
-                    ).fetchone()
-                    if preopen:
-                        try:
-                            opening = json.loads(preopen[0]).get("plan", {}).get("opening", {})
-                        except (ValueError, TypeError):
-                            opening = {}
-                        if opening:
-                            exposed.append(plan_day)
-                if exposed:
-                    conn.execute(
-                        """UPDATE risk_state SET pending_reconcile=1,pending_reconcile_day=?,
-                           pending_reconcile_reason=?,pending_reconcile_window=? WHERE id=1""",
-                        (exposed[-1], "人工暂停取消存在暴露的计划", "manual_pause"),
+                if plans:
+                    from . import settlement
+
+                    now = now_iso()
+                    conn.executemany(
+                        """INSERT INTO events(created_at,event_type,plan_date,detail_json)
+                           VALUES(?,'plan_cancelled',?,?)""",
+                        [(now, day, '{"reason":"manual_pause"}') for day in plans],
                     )
+                    debts = settlement.unsettled(conn, max(plans), include_today=True)
+                    settlement.remember(conn, debts, "manual_pause", now)
             conn.execute(f"UPDATE risk_state SET {', '.join(sets)} WHERE id=1", args)
 
     def snapshot_get(self, key):
