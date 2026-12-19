@@ -373,6 +373,22 @@ class CorporateActionTests(unittest.TestCase):
                 ).fetchone()
             self.assertEqual(row["share_factor"], "3")
 
+    def test_fractional_split_fails_closed(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = _store(d)
+            _buy(store, "manual", d="2026-12-01", n=100, px="4", fee="0")
+            account.register_corporate_action(
+                store,
+                "manual",
+                ex_date="2026-12-05",
+                symbol="510300",
+                share_factor="1.3333",
+                cash_per_share="0",
+                pay_date="2026-12-05",
+            )
+            with self.assertRaisesRegex(ValueError, "零碎份额"):
+                account.portfolio(store, "manual", {"510300": "3"}, as_of="2026-12-05")
+
 
 if __name__ == "__main__":
     unittest.main()

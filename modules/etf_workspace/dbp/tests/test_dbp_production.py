@@ -97,6 +97,19 @@ class RollingStateTests(unittest.TestCase):
         live.merge(base, updates, "2026-12-17")
         self.assertEqual(base["DEXUSEU"]["2026-12-11"], 1.05)
 
+    def test_live_merge_does_not_readd_pruned_old_history(self):
+        base = {
+            "VIX": {"2026-12-15": 1.0},
+            "VIX_OPTIONS": {"2026-12-14": 1.0},
+        }
+        updates = {
+            "VIX": {"2020-01-01": 0.5, "2026-12-15": 1.0, "2026-12-16": 1.1},
+        }
+        live.merge(base, updates, "2026-12-17")
+        self.assertNotIn("2020-01-01", base["VIX"])
+        self.assertEqual(base["VIX"]["2026-12-16"], 1.1)
+        self.assertEqual(base["VIX_OPTIONS"]["2026-12-16"], 1.1)
+
     def test_seed_uses_runtime_state_and_never_rolls_back(self):
         with TemporaryDirectory() as tmp:
             base = live.seed()

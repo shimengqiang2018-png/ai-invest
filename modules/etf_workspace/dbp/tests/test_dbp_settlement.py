@@ -278,3 +278,63 @@ class SettlementTests(TestCase):
         self.recover(D2, "fail_closed")
         self.assertIsNone(self.row(D2, "close"))
         self.assertTrue(self.store.get_risk()["pending_reconcile"])
+
+    def test_revised_close_preserves_pending_stop_exit(self):
+        self.buy()
+        self.start(D2, None)
+        self.finish()
+        self.start(D3, None)
+        self.market.return_value["prices"][S] = 1.88
+        self.market.return_value["leader"] = B
+        self.bars[S] = {t: (2.0, 10000) for t in feeds.SESSION_MINUTES}
+        for i in range(4):
+            self.stage(i)
+        follow = self.row(D3, "followup")
+        self.assertTrue(follow["fills"])
+        self.assertLess(sum(f["shares"] for f in follow["fills"]), 18000)
+        self.bars[S] = {"0934": (2.0, 0)}
+        self.stage(4)
+        close = self.row(D3, "close")
+        self.assertTrue(close["revised"])
+        with self.store.connect() as conn:
+            raw = conn.execute(
+                "SELECT payload FROM paper_windows WHERE day=? AND phase='close'", (D3,)
+            ).fetchone()[0]
+        scheduler.acknowledge_revision(
+            self.store,
+            D3,
+            dict(day=D3, reviewer="offline", reason="validated", close_sha256=hashlib.sha256(raw.encode()).hexdigest()),
+        )
+        self.start(D4, None)
+        self.stage(0)
+        plan = self.row(D4, "preopen")["plan"]
+        self.assertEqual(plan["kind"], "stop")
+        self.assertIn(S, plan["exiting"])
+        self.assertEqual(plan["wanted"][S], 0)
+
+    def test_reconcile_falls_back_to_closing_when_history_minutes_unavailable(self):
+        self.buy()
+        self.start(D3)
+        self.stage(0, "fail_closed")
+        self.assertEqual(self.store.get_risk()["pending_reconcile_day"], D2)
+        with patch.object(feeds, "minutes", side_effect=RuntimeError("历史分时不可用")):
+            self.recover(D2)
+        close = self.row(D2, "close")
+        self.assertTrue(close["valuation_only"])
+        self.assertEqual(close["positions"], {S: 18000})
+        self.assertFalse(close["complete"])
+
+    def test_reconcile_fallback_keeps_prior_revision_obligation(self):
+        self.buy()
+        self.start(D2)
+        self.finish(2)
+        self.bars[S] = {"0932": (2.0, 0)}
+        self.stage(3)
+        self.assertTrue(self.row(D2, "followup")["revised"])
+        with patch.object(feeds, "minutes", side_effect=RuntimeError("历史分时不可用")):
+            self.stage(4, "fail_closed")
+            self.recover(D2)
+        close = self.row(D2, "close")
+        self.assertTrue(close["revised"])
+        self.assertTrue(close["valuation_only"])
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])

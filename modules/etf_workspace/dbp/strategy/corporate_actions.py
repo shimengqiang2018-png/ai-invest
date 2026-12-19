@@ -124,11 +124,20 @@ def adjustment_explained(actions, symbol, day, raw_close, adjusted_close):
         return True
     if diff < 0:
         return False  # forward-adjusted price cannot exceed unadjusted close
-    future = [event for event in actions.get(symbol, ()) if event["ex_date"] > day]
-    if any(D(event["share_factor"]) != 1 for event in future):
+    future = sorted(
+        (event for event in actions.get(symbol, ()) if event["ex_date"] > day),
+        key=lambda event: event["ex_date"],
+    )
+    if not future:
         return False
-    expected = sum((D(event["cash_per_share"]) for event in future), D(0))
-    return expected > 0 and abs(diff - expected) <= ACTION_TOLERANCE
+    expected = raw
+    for event in future:
+        factor = D(str(event["share_factor"]))
+        cash = D(str(event["cash_per_share"]))
+        if factor <= 0 or cash < 0:
+            return False
+        expected = (expected - cash) / factor
+    return abs(expected - adjusted) <= ACTION_TOLERANCE
 
 
 def format_rows(rows):

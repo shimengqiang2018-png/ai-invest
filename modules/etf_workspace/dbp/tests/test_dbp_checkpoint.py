@@ -182,6 +182,58 @@ class DecisionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "冲突"):
                 live._verified_actions(DAY)
 
+    def test_verified_split_explains_adjustment_and_scales_carried_targets(self):
+        actions = {
+            "159915": [
+                {
+                    "symbol": "159915",
+                    "ex_date": "2026-12-03",
+                    "share_factor": "2",
+                    "cash_per_share": "0",
+                    "pay_date": "2026-12-03",
+                    "account_kind": "paper",
+                }
+            ]
+        }
+        self.assertTrue(live._adjustment_explained(actions, "159915", "2026-12-02", 4.0, 2.0))
+        self.assertFalse(live._adjustment_explained(actions, "159915", "2026-12-02", 4.0, 1.9))
+        view = dict(
+            signal_source=live.SOURCE,
+            signal=None,
+            prices={"159915": 2.0},
+            auction={"159915": 0},
+            adjusted={"159915": 2.0},
+            leader="510300",
+            index=5,
+            actions=[
+                {
+                    "symbol": "159915",
+                    "ex_date": "2026-12-17",
+                    "share_factor": "2",
+                    "cash_per_share": "0",
+                    "pay_date": "2026-12-17",
+                    "account_kind": "paper",
+                }
+            ],
+        )
+        previous = {
+            "wanted": {"159915": 1000},
+            "asof": "2026-12-15",
+            "kind": "hold",
+            "index": 4,
+            "memory": {},
+            "exiting": [],
+        }
+        portfolio = {
+            "positions": {"159915": 2000},
+            "cash": "0",
+            "nav": "4000",
+            "receivable": "0",
+        }
+        plan = paper.prepare(view, previous, portfolio)
+        self.assertEqual(plan["wanted"]["159915"], 2000)
+        self.assertEqual(plan["exiting"], [])
+
     def test_orphan_action_and_changed_amount_cannot_enter_plan(self):
         account.register_corporate_action(self.store, "paper", DAY, "159915", "1", "0.03", DAY)
         with self.store.tx() as conn:
@@ -219,3 +271,33 @@ class DecisionTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 backup.archive(self.store, "release-20261219T130000")
         self.assertEqual(backup.verify(folder)["decision_day"], DAY)
+
+    def test_migrate_accepts_legacy_plan_without_analysis_diagnostics(self):
+        doc = live.seed()
+        plan = live.extend(doc, DAY, self.bars, self.values, self.sources)
+        plan = paper.prepare(plan, {}, dict(positions={}, cash="60000", nav="60000"))
+        plan.pop("analysis", None)
+        live._save_state(doc, self.store.runtime)
+        with self.store.tx() as conn:
+            conn.execute(
+                "INSERT INTO daily_plans VALUES(?,?,'closed',?,?,?,?,?)",
+                (DAY, live.VERSION, "{}", plan["bond"], json.dumps(plan), plan["asof"], DAY),
+            )
+            conn.execute(
+                "INSERT INTO paper_windows VALUES(?,?,?,?)",
+                (DAY, "preopen", json.dumps({"plan": plan}), DAY),
+            )
+            frozen = live.migrate_checkpoint(conn, self.store.runtime)
+        self.assertEqual(frozen["decision_day"], DAY)
+        self.assertEqual(frozen["decision_state"]["last_target"], plan["signal"])
+
+    def test_restore_drill_uses_archived_config_not_running_release(self):
+        from modules.etf_workspace.dbp.strategy import corporate_actions
+
+        folder = Path(backup.archive(self.store, "release-20261219T150000")["path"])
+        with TemporaryDirectory() as empty:
+            empty_path = Path(empty)
+            with patch.object(live, "CONFIG", empty_path), patch.object(
+                corporate_actions, "CONFIG_ACTIONS", empty_path / "missing.json"
+            ):
+                self.assertIsNone(backup.verify(folder)["decision_day"])

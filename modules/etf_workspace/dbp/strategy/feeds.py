@@ -674,6 +674,20 @@ def validate_overseas(day, values, anchors=None):
     return expected
 
 
+SERIES_KEEP = 400
+CACHE_FILES = 14
+
+
+def _trim_values(values, keep=SERIES_KEEP):
+    trimmed = {}
+    for name, seq in values.items():
+        if isinstance(seq, dict) and len(seq) > keep:
+            keys = sorted(seq)[-keep:]
+            seq = {key: seq[key] for key in keys}
+        trimmed[name] = seq
+    return trimmed
+
+
 def _overseas_cache_path(day):
     runtime = os.environ.get("ETF_DBP_RUNTIME", "").strip()
     if not runtime:
@@ -727,6 +741,12 @@ def _write_overseas_cache(day, values, sources):
     except OSError:
         if tmp is not None:
             tmp.unlink(missing_ok=True)
+    try:
+        for old in sorted(path.parent.glob("overseas-*.json"))[:-CACHE_FILES]:
+            if old != path:
+                old.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def overseas(day, *, anchors=None):
@@ -742,6 +762,7 @@ def overseas(day, *, anchors=None):
     sources = OverseasSources({s: y for s, (_, y) in results.items()})
     validate_overseas(day, values, anchors)
     fx_provenance(day, values, sources)
+    values = _trim_values(values)
     _write_overseas_cache(day, values, sources)
     return values, sources
 

@@ -1,12 +1,42 @@
 """Paper-only execution. An order expires before the next window can use its funds."""
 
 from decimal import Decimal as D
+from datetime import date, timedelta
+from tools.trading_calendar import trading_day
 from . import risk
 from .strategy import engine, orders
 from .strategy.factors import BONDS, NASDAQ
 from .strategy.live import SOURCE
 
 SLOTS = {"auction": ("0930", "0930"), "continuous": ("0934", "1032"), "followup": ("1034", "1130")}
+
+
+def _next_trading_day(day):
+    current = date.fromisoformat(day) + timedelta(days=1)
+    while not trading_day(current):
+        current += timedelta(days=1)
+    return current.isoformat()
+
+
+def _scale_wanted(wanted, view, previous):
+    """Carry share targets across splits that occurred after the previous plan."""
+    actions = view.get("actions") or []
+    previous_asof = previous.get("asof")
+    if not actions or not previous_asof or not wanted:
+        return wanted
+    previous_plan_day = _next_trading_day(previous_asof)
+    factors = {}
+    for event in actions:
+        symbol = event.get("symbol")
+        if symbol in wanted and event.get("ex_date", "") > previous_plan_day:
+            factor = D(str(event.get("share_factor", "1")))
+            if factor <= 0:
+                raise ValueError("公司行动拆股比例非法")
+            factors[symbol] = factors.get(symbol, D(1)) * factor
+    for symbol, factor in factors.items():
+        if factor != 1:
+            wanted[symbol] = int(D(str(wanted[symbol])) * factor) // 100 * 100
+    return wanted
 
 
 def prepare(view, previous, portfolio):
@@ -33,14 +63,21 @@ def prepare(view, previous, portfolio):
         else:
             target = {}
             kind = "stop" if exiting else "hold"
-    opening = {s: int(n) for s, n in held.items() if n}
+    opening = {}
+    for s, n in held.items():
+        if not n:
+            continue
+        quantity = D(str(n))
+        if quantity != quantity.to_integral_value():
+            raise ValueError(f"未核验的零碎份额 {s}")
+        opening[s] = int(quantity)
     if kind == "rebalance":
         wanted = {
             s: orders.target_shares(v, D(portfolio["nav"]), D(str(view["prices"][s])))
             for s, v in target.items()
         }
     else:
-        wanted = previous.get("wanted", {}).copy()
+        wanted = _scale_wanted(previous.get("wanted", {}).copy(), view, previous)
         for s in exiting:
             wanted[s] = 0
     return {

@@ -104,6 +104,7 @@ def merge(base, updates, day=None):
     for s, values in updates.items():
         existing = base[s]
         last = max(existing)
+        oldest = min(existing)
         if last not in values:
             raise ValueError("海外历史无法衔接 " + s)
         scale = existing[last] / values[last] if s in ("QQQ", "SPY") else 1.0
@@ -114,12 +115,16 @@ def merge(base, updates, day=None):
             unconsumed_after = (
                 date.fromisoformat(day) - timedelta(days=EUR_LAG_DAYS)
             ).isoformat()
-        for d, v in values.items():
-            if d > last or d not in existing:
-                existing[d] = v * scale
-            elif unconsumed_after is not None and d >= unconsumed_after:
+        for d in sorted(values)[-feeds.SERIES_KEEP:]:
+            v = values[d]
+            if unconsumed_after is not None and d >= unconsumed_after:
                 existing[d] = v
-    base["VIX_OPTIONS"].update({d: v for d, v in updates["VIX"].items() if d > max(base["VIX_OPTIONS"])})
+            elif d > last or (d not in existing and d >= oldest):
+                existing[d] = v * scale
+    if "VIX_OPTIONS" in base and "VIX" in updates:
+        cut = max(base["VIX_OPTIONS"]) if base["VIX_OPTIONS"] else ""
+        recent = sorted(updates["VIX"])[-feeds.SERIES_KEEP:]
+        base["VIX_OPTIONS"].update({d: updates["VIX"][d] for d in recent if d > cut})
 
 
 def _anchors(doc):

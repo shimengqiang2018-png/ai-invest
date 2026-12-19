@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 import ssl
 import sys
 import types
@@ -738,6 +739,38 @@ class OverseasHolidayTests(unittest.TestCase):
         self.assertEqual(context["sources"]["SPY"], "2026-11-25")
         self.assertEqual(context["sources"]["term"], "2026-11-25")
         self.assertEqual(context["sources"]["ratio"], "2026-11-25")
+
+    def test_overseas_trims_history_and_prunes_old_cache_files(self):
+        from datetime import date, timedelta
+        from tempfile import TemporaryDirectory
+
+        day = "2026-12-16"
+        end = date.fromisoformat(feeds.prior_us_session(day))
+        days = []
+        d = end - timedelta(days=700)
+        while d <= end:
+            if d.weekday() < 5:
+                days.append(d.isoformat())
+            d += timedelta(days=1)
+        values = {}
+        for name in feeds.OVERSEAS_EQUITY_VOL:
+            values[name] = {s: (20.0 if name == "VXN" else 1.0) for s in days}
+        values["CNY=X"] = {s: 7.0 for s in days}
+        values["DEXUSEU"] = {s: 1.1 for s in days}
+        results = {name: (values[name], "fixture") for name in values}
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"ETF_DBP_RUNTIME": tmp}):
+            cache = os.path.join(tmp, "cache")
+            os.makedirs(cache)
+            for i in range(20):
+                Path(cache, f"overseas-2026-01-{i + 1:02d}.json").write_text("{}")
+            with patch.object(feeds, "parallel", return_value=results):
+                got, _ = feeds.overseas(day)
+            self.assertEqual(len(got["QQQ"]), 400)
+            self.assertIn("2026-12-15", got["QQQ"])
+            files = sorted(os.listdir(cache))
+            self.assertLessEqual(len(files), 14)
+            self.assertIn(f"overseas-{day}.json", files)
+            self.assertNotIn("overseas-2026-01-01.json", files)
 
 
 if __name__ == "__main__":

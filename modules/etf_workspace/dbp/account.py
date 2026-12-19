@@ -167,7 +167,10 @@ def _replay(fills, actions, as_of=None, strict=False):
                     {"pay_date": a["pay_date"], "symbol": sym, "amount": amount, "paid": False}
                 )
             if a["share_factor"] != D(1):
-                pos[sym] = pre_qty * a["share_factor"]
+                converted = pre_qty * a["share_factor"]
+                if converted != converted.to_integral_value():
+                    raise ValueError(f"未核验的零碎份额 {sym}")
+                pos[sym] = converted
 
         # Cash dividends only become available cash on their pay date.
         for p in pending:

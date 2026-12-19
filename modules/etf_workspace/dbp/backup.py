@@ -15,7 +15,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .store import Store, default_runtime, now_iso
-from .strategy import live
+from .strategy import corporate_actions, live
 
 LEDGER = (
     "daily_plans", "paper_fills", "paper_sessions", "paper_windows", "account_snapshots",
@@ -93,10 +93,20 @@ def _drill(folder, expected):
                 row = conn.execute("SELECT day,document FROM signal_checkpoints ORDER BY day DESC LIMIT 1").fetchone()
                 if row and (not latest or row[0] != latest[0] or json.loads(gzip.decompress(row[1])) != document):
                     raise ValueError("DBP 数据库检查点与状态文件不一致")
-        migrate(store)
-        if ledger(store.path) != expected:
-            raise ValueError("DBP 恢复演练改变了业务记录")
-        restored = live.seed(store.runtime)
+        saved_live_config = live.CONFIG
+        saved_actions = corporate_actions.CONFIG_ACTIONS
+        try:
+            # Restore must validate the archived evidence pair, not whatever
+            # configuration happens to ship in the currently running release.
+            live.CONFIG = folder
+            corporate_actions.CONFIG_ACTIONS = folder / "corporate_actions_v1.json"
+            migrate(store)
+            if ledger(store.path) != expected:
+                raise ValueError("DBP 恢复演练改变了业务记录")
+            restored = live.seed(store.runtime)
+        finally:
+            live.CONFIG = saved_live_config
+            corporate_actions.CONFIG_ACTIONS = saved_actions
         if latest:
             plan = json.loads(latest[1])
             frozen = restored.get("decision_state") or {}

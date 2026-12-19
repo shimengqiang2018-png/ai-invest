@@ -20,7 +20,7 @@ from . import account, audit, data, paper, risk, settlement
 from .settlement import window as _record
 from .store import Store, now_cn, now_iso
 from tools import feishu_notify
-from .strategy import live, execution
+from .strategy import feeds, live, execution
 from .strategy.factors import POOL
 
 PHASES = ("preopen", "open", "followup", "close")
@@ -205,7 +205,22 @@ def _start(store, day, context=None):
         or not prior_close or prior_close.get("valuation_only") or prior_close.get("revised")
     ):
         # Preserve exit memory, never turn an abandoned target into a new order.
-        previous.update(kind="hold", wanted=dict(pf["positions"]), weights={}, exiting=[])
+        # An explicit manual cancellation abandons the target entirely; a revised
+        # or valuation-only close still carries protective exits and pending sells.
+        wanted = dict(pf["positions"])
+        exiting = []
+        if row["status"] != "cancelled":
+            exiting = [s for s in previous.get("exiting", []) if pf["positions"].get(s)]
+            for s, target in previous.get("wanted", {}).items():
+                held = pf["positions"].get(s, 0)
+                if held and isinstance(target, (int, float)) and 0 <= target < held:
+                    wanted[s] = int(target)
+            for s in exiting:
+                wanted[s] = 0
+            exiting = sorted(set(exiting))
+        previous.update(
+            kind="stop" if exiting else "hold", wanted=wanted, weights={}, exiting=exiting
+        )
     plan = paper.prepare(view, previous, pf)
     risk_state = store.get_risk()
     peak = max(D(60000), D(str(risk_state.get("peak_nav") or 60000)))
@@ -311,14 +326,38 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
     else:
         symbols.update(plan["wanted"])
     cutoff = {"open": "0932", "followup": "1032", "close": "1500"}[phase]
-    tapes = data.minute_tapes(day, symbols, cutoff)
+    minute_fallback = None
+    closing_prices = None
+    try:
+        tapes = data.minute_tapes(day, symbols, cutoff)
+    except (RuntimeError, ValueError, OSError) as exc:
+        if not valuation_only:
+            raise
+        # Historical minute feeds are limited (TDX keeps ~3 sessions; Tencent/Sina
+        # only current day). Valuation-only reconciliation needs no matching, so
+        # fall back to verified daily closing prices for NAV and risk marks.
+        minute_fallback = exception_text(exc, 180)
+        closing_prices = data.closing(day)
+        tapes = {
+            s: feeds.MinuteTape(
+                {cutoff: (float(closing_prices[s]), 0)}, source="closing_fallback"
+            )
+            for s in symbols
+        }
     evidence = {
         s: dict(source=getattr(rows, "source", None), bars=dict(rows)) for s, rows in tapes.items()
     }
     for record in evidence.values():
         raw = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
         record.update(sha256=hashlib.sha256(raw.encode()).hexdigest(), fetched_at=now_iso())
-    revisions = minute_revisions(prior, tapes)
+    if minute_fallback:
+        revisions = [
+            {"phase": name, "reason": "minute_fallback_prior_revision"}
+            for name, record in prior.items()
+            if record and (record.get("revised") or "minute_revision" in (record.get("blocked") or []))
+        ]
+    else:
+        revisions = minute_revisions(prior, tapes)
     positions = plan["opening"].copy()
     cash, _ = paper.apply(positions, D(plan["opening_cash"]), old)
     result = dict(
@@ -327,6 +366,8 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         plan=meta, valuation_only=valuation_only, evidence=evidence,
         revised=bool(revisions), revision_details=revisions,
     )
+    if minute_fallback:
+        result["minute_fallback"] = minute_fallback
     blocked = list(previous.get("blocked") or [])
     if state["breaker_active"] and risk.BREAKER not in blocked:
         blocked.append(risk.BREAKER)
@@ -368,7 +409,7 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         if not ok:
             result["blocked"] = list(dict.fromkeys([*blocked, *reasons]))
         return result
-    prices = data.closing(day)
+    prices = closing_prices if closing_prices is not None else data.closing(day)
     result["closing_sources"] = getattr(prices, "source", {})
     if any(abs(prices[s] - rows["1500"][0]) > 0.00101 for s, rows in tapes.items()):
         raise ValueError("收盘和分钟价格不一致")

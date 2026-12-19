@@ -65,7 +65,10 @@ def freeze_legacy(doc, day, plan):
         "leader": post["leader"], "bond": post["bond"], "reference_day": post["target_day"],
         "nas": post["nas"],
     }
-    mismatches = [k for k, v in expected.items() if k not in plan or plan[k] != v]
+    mismatches = [
+        k for k, v in expected.items()
+        if (k != "analysis" or "analysis" in plan) and (k not in plan or plan[k] != v)
+    ]
     if mismatches:
         raise ValueError(f"{day} 原始决策复核不一致 {','.join(mismatches)}")
     if "decision_state" in frozen:
