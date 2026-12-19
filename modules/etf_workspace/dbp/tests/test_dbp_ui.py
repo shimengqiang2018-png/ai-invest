@@ -61,6 +61,39 @@ class DbpUiRenderTests(TestCase):
         return json.loads(proc.stdout)
 
     @skipUnless(NODE, "node not installed")
+    def test_login_error_is_localized(self):
+        runner = r"""
+const fs = require('fs');
+const vm = require('vm');
+const app = fs.readFileSync(process.env.DBP_APP_JS, 'utf8');
+const els = {};
+function el() {
+  return {
+    textContent: '', innerHTML: '', value: '', hidden: false,
+    dataset: {}, style: {},
+    classList: { toggle() {} },
+    addEventListener() {}, replaceChildren() {},
+  };
+}
+const ctx = {
+  console,
+  setInterval: () => 0,
+  fetch: async () => ({ status: 401, ok: false, json: async () => ({ error: 'invalid_credentials' }) }),
+  document: { getElementById(id) { return els[id] || (els[id] = el()); } },
+};
+vm.createContext(ctx);
+vm.runInContext(app, ctx);
+ctx.login({ preventDefault() {} }).then(() => {
+  process.stdout.write(JSON.stringify({ error: els['login-error'].textContent }));
+});
+"""
+        env = dict(os.environ, DBP_APP_JS=str(APP))
+        proc = subprocess.run(
+            [NODE, "-e", runner], text=True, capture_output=True, env=env, check=True
+        )
+        self.assertEqual(json.loads(proc.stdout)["error"], "登录失败: 用户名或密码错误")
+
+    @skipUnless(NODE, "node not installed")
     def test_hold_none_signal_keeps_positions(self):
         out = self.render([
             status({

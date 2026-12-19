@@ -211,6 +211,8 @@ class ServerTests(unittest.TestCase):
             try:
                 for path, marker in (
                     ("/dbp/", "DBP策略台"),
+                    ("/dbp/", "favicon.svg"),
+                    ("/dbp/favicon.svg", "<svg"),
                     ("/dbp/theme.js", "ai-invest-theme"),
                     ("/dbp/app.js", "renderPool"),
                     ("/dbp/styles.css", "--accent"),

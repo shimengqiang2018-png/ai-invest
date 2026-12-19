@@ -30,7 +30,11 @@ async function login(ev) {
     $('login-pass').value = '';
     $('login-error').textContent = '';
     csrf = r.csrf; showApp(r.username);
-  } catch (e) { $('login-error').textContent = '登录失败: ' + e.message; }
+  } catch (e) {
+    const message = e.message === 'unauthorized' || e.message === 'invalid_credentials'
+      ? '用户名或密码错误' : (e.message || '请稍后重试');
+    $('login-error').textContent = '登录失败: ' + message;
+  }
 }
 async function logout() {
   try {
