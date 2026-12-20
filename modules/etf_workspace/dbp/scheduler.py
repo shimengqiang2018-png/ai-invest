@@ -322,9 +322,13 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         prior_prints = opening.get("prints", {})
         missing = [s for s in symbols if s not in prior_prints]
         prints = dict(prior_prints)
+        timestamps = dict(opening.get("timestamps", {}))
         if missing:
-            prints.update(data.opening_prints(day, missing))
+            observed = data.opening_prints(day, missing)
+            prints.update(observed)
+            timestamps.update(getattr(observed, "timestamps", {}))
         return dict(
+            timestamps=timestamps,
             prints=prints, source="tencent", orders=[], fills=[], asof=now.isoformat(), prices={}, plan=meta,
             attempts=int(opening.get("attempts", 0)) + 1,
         )
@@ -338,27 +342,15 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
     minute_fallback = None
     closing_prices = None
     try:
-        tapes = data.minute_tapes(day, symbols, cutoff)
+        tapes = data.minute_tapes(day, symbols, cutoff, prior=prior)
     except (RuntimeError, ValueError, OSError) as exc:
         if not valuation_only:
             raise
-        # Historical minute feeds are limited (TDX keeps ~3 sessions; Tencent/Sina
-        # only current day). Valuation-only reconciliation needs no matching, so
-        # fall back to verified daily closing prices for NAV and risk marks.
+        # Daily marks are evidence at the close only. Never backfill a trade
+        # timestamp with a later price or drop a confirmed intraday peak.
         minute_fallback = exception_text(exc, 180)
         closing_prices = data.closing(day)
-        fallback_stamps = {cutoff}
-        for fill in old:
-            fallback_stamps.add(str(fill["trade_time"])[:5].replace(":", ""))
-        if opening.get("prints"):
-            fallback_stamps.add("0925")
-        tapes = {
-            s: feeds.MinuteTape(
-                {stamp: (float(closing_prices[s]), 0) for stamp in fallback_stamps},
-                source="closing_fallback",
-            )
-            for s in symbols
-        }
+        tapes = {}
     evidence = {
         s: dict(source=getattr(rows, "source", None), bars=dict(rows)) for s, rows in tapes.items()
     }
@@ -410,7 +402,19 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
     for symbol, observation in opening.get("prints", {}).items():
         if symbol in tapes:
             tapes[symbol]["0925"] = observation
-    path, peak, dd = paper.trace(plan, tapes, old + receipts, high)
+    if minute_fallback:
+        prefix = next((r for r in reversed(prior.values()) if r and r.get("path")), None)
+        if prefix:
+            path, peak, dd = list(prefix["path"]), D(prefix["peak"]), D(prefix["worst"])
+        else:
+            path, peak, dd = [], high, D(0)
+            prints = opening.get("prints", {})
+            if plan["opening"] and set(plan["opening"]) <= prints.keys():
+                path, peak, dd = paper.trace(
+                    plan, {s: {"0925": prints[s]} for s in plan["opening"]}, [], high
+                )
+    else:
+        path, peak, dd = paper.trace(plan, tapes, old + receipts, high)
     result["version_worst"] = str(dd)
     # Preserve each confirmed breach, never combine a peak with a different version's low.
     for record in prior.values():
@@ -429,6 +433,9 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
     if any(abs(prices[s] - rows["1500"][0]) > 0.00101 for s, rows in tapes.items()):
         raise ValueError("收盘和分钟价格不一致")
     nav = cash + D(plan["receivable"]) + sum(n * D(str(prices[s])) for s, n in positions.items())
+    if minute_fallback:
+        path.append(("1500", float(nav)))
+        result["review_required"] = bool(positions or old or plan["opening"])
     peak = max(high, peak, nav)
     dd = max(dd, risk.drawdown(peak, nav))
     final_dd = risk.drawdown(peak, nav)
@@ -542,9 +549,12 @@ def _commit(store, day, phase, result, reconcile=False):
             )
             result["paused"] = conn.execute("SELECT paused FROM risk_state WHERE id=1").fetchone()[0]
             settlement.finish(conn, day, now_iso(), revised=result["revised"],
+                              incomplete_path=result.get("review_required", False),
                               resolution="valuation" if valuation else "settled")
         elif result.get("revised"):
             settlement.remember(conn, {day: settlement.REVISION}, "review", now_iso())
+        elif phase in ("auction", "open", "followup") and not result.get("blocked"):
+            settlement.retry_succeeded(conn, day, phase, now_iso())
         if D(str(result.get("worst", "0"))) >= risk.DRAWDOWN_LIMIT:
             conn.execute(
                 """UPDATE risk_state SET breaker_active=1,breaker_day=?,breaker_phase=?,
@@ -571,6 +581,7 @@ def _commit(store, day, phase, result, reconcile=False):
                 "INSERT INTO paper_windows VALUES(?,?,?,?)",
                 (day, phase, json.dumps(result, allow_nan=False), now_iso()),
             )
+        settlement.verify_window(conn, day, phase)
     return dict(
         status="ok",
         mode="paper",
@@ -791,7 +802,10 @@ def main(argv=None):
             from .backup import daily_backup
 
             job = "daily_backup"
-            daily_backup(Store(args.runtime), args.date or now_cn().date().isoformat())
+            store = Store(args.runtime)
+            day = args.date or now_cn().date().isoformat()
+            daily_backup(store, day)
+            audit.store_event(store, day, "daily_backup_ok", job=job)
     except Exception as exc:
         reason = exception_text(exc, 300)
         audit.log("task_failure", job=job, date=args.date, reason=reason)

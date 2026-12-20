@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -21,22 +22,55 @@ def window(conn, day, phase):
     return json.loads(row[0]) if row else None
 
 
-def opening_balance(conn, day):
-    """Reconstruct settled cash, positions and due before today's first receipt."""
+def receipt_key(fill):
+    return (fill["trade_time"], fill["symbol"], fill["side"], fill["shares"],
+            Decimal(fill["price"]), Decimal(fill["fee"]))
+
+
+def _verified_fills(conn, day):
+    """Compare receipts as a multiset, including identical partial fills."""
     fills = account._rows(conn, "paper_fills")
+    actual = Counter((f["trade_date"], receipt_key(f)) for f in fills if f["trade_date"] <= day)
+    expected = Counter(
+        (stamp, receipt_key(json.loads(raw)))
+        for stamp, raw in conn.execute(
+            """SELECT w.day,f.value FROM paper_windows w, json_each(w.payload,'$.fills') f
+               WHERE w.day<=?""", (day,)
+        )
+    )
+    if actual != expected:
+        mismatch = min(stamp for stamp, _ in (actual - expected) + (expected - actual))
+        raise ValueError("窗口与成交账本不一致，需核验 " + mismatch)
+    return fills
+
+
+def _verify_close(close, state, cash, holdings, nav):
+    positions = {s: n for s, n in state["positions"].items() if n}
+    if (not close or positions != holdings or positions != close["positions"]
+            or state["cash"] != Decimal(cash) or state["cash"] != Decimal(close["cash"])
+            or state["receivable"] != Decimal(close.get("receivable", "0"))):
+        raise ValueError("收盘余额与已确认成交或应收不符")
+    value = state["cash"] + state["receivable"] + sum(
+        qty * Decimal(str(close["prices"][s])) for s, qty in positions.items()
+    )
+    if value != Decimal(nav) or value != Decimal(close["nav"]):
+        raise ValueError("收盘净值与账本不符")
+
+
+def opening_balance(conn, day, *, fills=None):
+    """Reconstruct settled cash, positions and due before today's first receipt."""
+    if fills is None:
+        fills = _verified_fills(conn, day)
     prior = conn.execute(
-        """SELECT snapshot_date,cash,holdings_json FROM account_snapshots
+        """SELECT snapshot_date,cash,holdings_json,nav FROM account_snapshots
            WHERE account_kind='paper' AND snapshot_date<? ORDER BY snapshot_date DESC LIMIT 1""",
         (day,),
     ).fetchone()
     if prior:
-        stamp, cash, holdings = prior
+        stamp, cash, holdings, nav = prior
         closed = account._replay(fills, account._load_actions(conn, "paper", as_of=stamp),
                                  as_of=stamp, strict=True)
-        if Decimal(cash) != closed["cash"] or json.loads(holdings) != {
-            s: n for s, n in closed["positions"].items() if n
-        }:
-            raise ValueError("上一收盘余额与已确认成交不符，禁止补账")
+        _verify_close(window(conn, stamp, "close"), closed, cash, json.loads(holdings), nav)
     state = account._replay(
         fills,
         account._load_actions(conn, "paper", as_of=day),
@@ -50,6 +84,32 @@ def opening_balance(conn, day):
         if quantity:
             positions[symbol] = int(quantity)
     return dict(opening=positions, opening_cash=str(state["cash"]), receivable=str(state["receivable"]))
+
+
+def verify_window(conn, day, phase):
+    """Run inside the write transaction, including the just-inserted receipts."""
+    fills = _verified_fills(conn, day)
+    balance = opening_balance(conn, day, fills=fills)
+    start = window(conn, day, "preopen")
+    actions = account._load_actions(conn, "paper", as_of=day)
+    if start:
+        plan = start["plan"]
+        saved = conn.execute("SELECT diagnostics_json FROM daily_plans WHERE plan_date=?", (day,)).fetchone()
+        if not saved or json.loads(saved[0]) != plan:
+            raise ValueError("盘前窗口与计划不一致")
+        if "actions" in plan and plan["actions"] != actions:
+            raise ValueError("盘前后公司行动变更，需复核")
+        if plan["opening"] != balance["opening"] or any(
+            Decimal(plan[k]) != Decimal(balance[k]) for k in ("opening_cash", "receivable")
+        ):
+            raise ValueError("盘前余额与账本回放不一致")
+    if phase == "close":
+        state = account._replay(fills, actions, as_of=day, strict=True)
+        cash, holdings, nav = conn.execute(
+            "SELECT cash,holdings_json,nav FROM account_snapshots WHERE account_kind='paper' AND snapshot_date=?",
+            (day,),
+        ).fetchone()
+        _verify_close(window(conn, day, "close"), state, cash, json.loads(holdings), nav)
 
 
 def exposure_reason(conn, day):
@@ -136,21 +196,31 @@ def remember(conn, items, phase, now):
     if not items:
         return
     conn.executemany(
-        """INSERT OR IGNORE INTO paper_obligations(day,reason,phase,created_at)
-           VALUES(?,?,?,?)""",
+        """INSERT INTO paper_obligations(day,reason,phase,created_at)
+           VALUES(?,?,?,?) ON CONFLICT(day) DO UPDATE SET reason=excluded.reason,
+           phase=excluded.phase,created_at=excluded.created_at,resolved_at=NULL,resolution=NULL
+           WHERE resolved_at IS NOT NULL""",
         [(day, reason, phase, now) for day, reason in items.items()],
     )
     _sync(conn, now)
 
 
-def finish(conn, day, now, *, revised=False, resolution="settled"):
+def retry_succeeded(conn, day, phase, now):
+    if conn.execute(
+        """UPDATE paper_obligations SET resolved_at=?,resolution='retry'
+           WHERE day=? AND phase=? AND resolved_at IS NULL""", (now, day, phase)
+    ).rowcount:
+        _sync(conn, now)
+
+
+def finish(conn, day, now, *, revised=False, incomplete_path=False, resolution="settled"):
     """An observation conflict survives a successful accounting close."""
-    if revised:
+    if revised or incomplete_path:
         conn.execute(
             """INSERT INTO paper_obligations(day,reason,phase,created_at)
                VALUES(?,?,'review',?) ON CONFLICT(day) DO UPDATE SET
-               reason=excluded.reason,phase='review' WHERE resolved_at IS NULL""",
-            (day, REVISION, now),
+               reason=excluded.reason,phase='review',resolved_at=NULL,resolution=NULL""",
+            (day, REVISION if revised else "缺少分钟路径，仅核算已知回撤，需复核", now),
         )
     else:
         conn.execute(

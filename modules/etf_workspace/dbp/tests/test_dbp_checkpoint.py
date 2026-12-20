@@ -157,6 +157,8 @@ class DecisionTests(unittest.TestCase):
         account.register_fill(self.store, "paper", trade_date="2026-12-01", trade_time="10:00",
                               symbol=s, price=px, shares=100, side="buy", fee=0)
         account.register_corporate_action(self.store, "paper", DAY, s, "1", "0.03", "2026-12-03")
+        adjusted = float(px - Decimal("0.03"))
+        self.bars[s, "qfq"][live.BASE_ANCHOR] = (adjusted, adjusted, 100000)
         with patch.object(feeds, "overseas", return_value=(self.values, self.sources)):
             view = live.market(DAY, self.store.runtime, staged={})
         self.assertEqual(Decimal(str(view["prices"][s])), px - Decimal("0.03"))
@@ -301,3 +303,57 @@ class DecisionTests(unittest.TestCase):
                 corporate_actions, "CONFIG_ACTIONS", empty_path / "missing.json"
             ):
                 self.assertIsNone(backup.verify(folder)["decision_day"])
+
+    def test_reverse_split_requires_adjusted_history(self):
+        s = "159915"
+        account.register_corporate_action(self.store, "paper", DAY, s, "0.5", "0", DAY)
+        raw = self.bars[s, ""][live.BASE_ANCHOR][0]
+        with self.assertRaisesRegex(ValueError, "分红或拆分"):
+            self.start()
+        self.bars[s, "qfq"][live.BASE_ANCHOR] = (2 * raw, 2 * raw, 100000)
+        self.assertEqual(self.start()["plan"]["prices"][s], 2 * raw)
+
+    def test_legacy_archive_rehearses_the_same_checkpoint_as_migration(self):
+        doc = live.seed()
+        view = live.extend(doc, DAY, self.bars, self.values, self.sources)
+        plan = paper.prepare(view, {}, dict(positions={}, cash="60000", nav="60000"))
+        live._save_state(doc, self.store.runtime)
+        with self.store.tx() as c:
+            c.execute("INSERT INTO daily_plans VALUES(?,?,'paper',?,?,?,?,?)",
+                      (DAY, live.VERSION, "{}", plan["bond"], json.dumps(plan), plan["asof"], DAY))
+            c.execute("INSERT INTO paper_windows VALUES(?,?,?,?)",
+                      (DAY, "preopen", json.dumps({"plan": plan}), DAY))
+            c.execute("DROP TABLE signal_checkpoints")
+            c.execute("DROP TABLE paper_obligations")
+        info = backup.archive(self.store, "release-20261220T094500")
+        self.assertIsNone(info["ledger"]["signal_checkpoints"])
+        path = Path(info["path"]) / backup.MANIFEST
+        manifest = json.loads(path.read_text())
+        manifest.pop("format")
+        manifest["ledger"] = {k: info["ledger"][k] for k in backup.LEGACY_LEDGER}
+        path.write_text(json.dumps(manifest))
+        self.assertEqual(backup.verify(path.parent), info["restore_drill"])
+        backup.migrate(self.store)
+        self.assertEqual(backup.ledger(self.store.path), info["restore_drill"]["ledger"])
+
+    def test_repeat_archive_detects_control_and_checkpoint_changes(self):
+        self.commit(self.start())
+        live.refresh_cache(self.store.runtime)
+        name = "release-20261220T091500"
+        folder = Path(backup.archive(self.store, name)["path"])
+        with self.store.tx() as c:
+            c.execute("UPDATE risk_state SET breaker_active=1")
+        with self.assertRaisesRegex(ValueError, "冲突"):
+            backup.archive(self.store, name)
+        with self.store.tx() as c:
+            c.execute("UPDATE risk_state SET breaker_active=0")
+            c.execute("INSERT INTO paper_obligations(day,reason,phase,created_at) VALUES(?,?,?,?)",
+                      (DAY, "test", "review", DAY))
+        with self.assertRaisesRegex(ValueError, "冲突"):
+            backup.archive(self.store, name)
+        with self.store.tx() as c:
+            c.execute("DELETE FROM paper_obligations")
+            c.execute("DELETE FROM signal_checkpoints")
+        with self.assertRaisesRegex(ValueError, "冲突"):
+            backup.archive(self.store, name)
+        self.assertEqual(backup.verify(folder)["decision_day"], DAY)

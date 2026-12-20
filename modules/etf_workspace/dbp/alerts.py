@@ -15,6 +15,7 @@ from tools.trading_calendar import trading_day
 from . import audit, data, paper
 from .store import Store, now_cn
 from .scheduler import TIMES, minute_revisions
+from .settlement import receipt_key
 from .strategy import execution, live
 
 SWITCH = "ETF_DBP_PAPER_ALERTS"
@@ -84,8 +85,8 @@ def minute_events(day, stamp, windows):
         return [], []
     positions = plan["opening"].copy()
     cash, _ = paper.apply(positions, Decimal(plan["opening_cash"]), fills)
-    tape = data.minute_tapes(day, set(plan["wanted"]) | set(plan["opening"]), stamp)
     prior = {phase: windows[phase] for phase in ("open", "followup") if phase in windows}
+    tape = data.minute_tapes(day, set(plan["wanted"]) | set(plan["opening"]), stamp, prior=prior)
     if minute_revisions(prior, tape):
         raise ValueError("分钟行情与已结算窗口不一致，暂停本次交易提醒")
     attempts, receipts = execution.simulated_window(
@@ -101,10 +102,7 @@ def reconciliation(conn, day, phase, settled):
     """Report missed or revised receipts, never send historical limits as new tickets."""
     low, high = RECEIPT_SLOTS[phase]
 
-    def key(f):
-        return f["trade_time"], f["symbol"], f["side"], f["shares"], f["price"], f["fee"]
-
-    actual = Counter(map(key, settled.get("fills", [])))
+    actual = Counter(map(receipt_key, settled.get("fills", [])))
     sent = Counter()
     uncertain = Counter()
     for state, raw in conn.execute(
@@ -112,7 +110,7 @@ def reconciliation(conn, day, phase, settled):
            AND state IN ('accepted','sending','unknown')""",
         (day, low, high),
     ):
-        (sent if state == "accepted" else uncertain).update(map(key, json.loads(raw)["fills"]))
+        (sent if state == "accepted" else uncertain).update(map(receipt_key, json.loads(raw)["fills"]))
     # An unacknowledged send remains visible for manual review. It is never resent.
     missing = actual - sent - uncertain
     extra = sent - actual
@@ -124,6 +122,18 @@ def reconciliation(conn, day, phase, settled):
             f"漏报或变更 {missing.total()} 笔，撤销或修正 {extra.total()} 笔。以策略台账本为准。",
             "原成交时间及标的 · " + "、".join(times),
         ])
+    if settled.get("revised"):
+        for change in settled.get("revision_details", []):
+            if "symbol" in change:
+                stamps = change["minutes"]
+                notes.append(
+                    f"{change['symbol']} {change['phase']} 分钟证据冲突 "
+                    f"{change['old_source']} → {change['source']}，"
+                    f"差异 {len(stamps)} 分钟" + (f"，首处 {min(stamps)}" if stamps else "")
+                )
+        notes.append(f"{day} 行情变更，需复核收盘证据。")
+    if settled.get("review_required"):
+        notes.append(f"{day} 缺少完整分钟行情，仅核算已知回撤，需复核收盘证据。")
     if settled.get("blocked"):
         notes.append("风控拦截，后续模拟申报暂停。")
     return notes

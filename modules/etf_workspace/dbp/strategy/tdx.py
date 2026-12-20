@@ -50,8 +50,13 @@ TIMEOUT_ENV = "ETF_DBP_TDX_TIMEOUT"
 COOLDOWN_ENV = "ETF_DBP_TDX_COOLDOWN"
 
 DEFAULT_PORT = 7709
-DEFAULT_HOSTS = tuple((ip, port) for _, ip, port in main_hosts)
+# Interleave regional station groups. A cluster outage must not consume
+# the entire request budget before trying the first station elsewhere.
+DEFAULT_HOSTS = tuple(
+    (ip, port) for _, ip, port in sorted(main_hosts, key=lambda h: int(re.search(r"\d*$", h[0])[0] or 0))
+)
 TIMEOUT = 4.0
+CONNECT_TIMEOUT = 1.5
 STATION_BUDGET = 12.0
 HOST_COOLDOWN = 30.0
 DAILY_COUNT = 200
@@ -206,7 +211,8 @@ class _Host:
             _close_client(self.client)
             self.client = _make_client()
             self.client._port = self.port
-            if not self.client.connect(ip=self.ip, time_out=feeds.remaining(timeout)) or not self.client.connected:
+            connect_timeout = timeout if os.getenv(TIMEOUT_ENV) or os.getenv(HOSTS_ENV) else CONNECT_TIMEOUT
+            if not self.client.connect(ip=self.ip, time_out=feeds.remaining(connect_timeout)) or not self.client.connected:
                 raise RuntimeError("连接失败")
             if not self.client.login():
                 raise RuntimeError("登录失败")
@@ -285,8 +291,14 @@ def _execute(label, operation, validate=None):
 
     try:
         with feeds.time_budget(STATION_BUDGET):
-            for host in healthy:
+            while healthy:
                 feeds.remaining()
+                # Another worker may have established a usable connection while
+                # this one was connecting. Keep explicit station rotation intact.
+                host = healthy[0]
+                if not os.getenv(HOSTS_ENV):
+                    host = next((h for h in healthy if h.client is not None and not h.lock.locked()), host)
+                healthy.remove(host)
                 try:
                     return host.run(checked, timeout, cooldown)
                 except Exception as error:

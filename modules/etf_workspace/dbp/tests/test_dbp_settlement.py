@@ -1,13 +1,14 @@
 """Cross-day accounting and time-ordered risk using real windows and an isolated ledger."""
 
 import hashlib
+import json
 from datetime import datetime
 from decimal import Decimal as D
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from modules.etf_workspace.dbp import account, data, scheduler, settlement
+from modules.etf_workspace.dbp import account, alerts, data, scheduler, settlement
 from modules.etf_workspace.dbp.store import CN, Store
 from modules.etf_workspace.dbp.strategy import feeds, live
 from modules.etf_workspace.dbp.tests.test_dbp_paper import sample
@@ -228,6 +229,10 @@ class SettlementTests(TestCase):
         self.assertEqual(close["revision_details"][0]["minutes"], ["0934"])
         self.assertFalse(close["complete"])
         self.assertEqual(close["positions"], {S: 18000})
+        with self.store.connect() as c:
+            notice = " ".join(alerts.reconciliation(c, D1, "close", close))
+        for evidence in (S, "0934", D1, "复核"):
+            self.assertIn(evidence, notice)
 
     def test_same_tape_replayed_from_day_start_and_true_breach_kept(self):
         self.buy()
@@ -358,10 +363,8 @@ class SettlementTests(TestCase):
         account.register_corporate_action(self.store, "paper", D3, S, "2", "0", D3)
         self.start(D3, None)
         self.market.return_value["prices"][S] = 1.0
-        self.market.return_value["actions"] = [
-            dict(account_kind="paper", symbol=S, ex_date=D3, share_factor="2",
-                 cash_per_share="0", pay_date=D3)
-        ]
+        with self.store.connect() as conn:
+            self.market.return_value["actions"] = account._load_actions(conn, "paper", as_of=D3)
         self.stage(0)
         plan = self.row(D3, "preopen")["plan"]
         self.assertEqual(plan["opening"][S], 36000)
@@ -377,10 +380,8 @@ class SettlementTests(TestCase):
         account.register_corporate_action(self.store, "paper", D3, S, "2", "0", D3)
         self.start(D3, None)
         self.market.return_value["prices"][S] = 1.0
-        self.market.return_value["actions"] = [
-            dict(account_kind="paper", symbol=S, ex_date=D3, share_factor="2",
-                 cash_per_share="0", pay_date=D3)
-        ]
+        with self.store.connect() as conn:
+            self.market.return_value["actions"] = account._load_actions(conn, "paper", as_of=D3)
         self.stage(0)
         plan = self.row(D3, "preopen")["plan"]
         self.assertEqual(plan["opening"][S], 36000)
@@ -425,3 +426,109 @@ class SettlementTests(TestCase):
         plan = self.row(D3, "preopen")["plan"]
         self.assertGreater(plan["opening"].get(S, 0), 0)
         self.assertEqual(plan["wanted"].get(S, 0), 0)
+
+    def test_exact_eight_percent_blocks_even_after_recovery_and_review(self):
+        # The trade leaves 23980.1991 cash. At 1.880 the NAV is exactly
+        # 57820.1991 = 92% of the previous high. At 09:32 price recovers.
+        self.store.update_risk(peak_nav="62848.0425")
+        self.buy()
+        self.start(D2, {})
+        self.bars[S] = {"0931": (1.88, 10000000)}
+        self.finish(2)
+        self.assertEqual(D(self.row(D2, "open")["worst"]), D("0.08"))
+        self.assertTrue(self.store.get_risk()["breaker_active"])
+        self.assertFalse(self.stage(3)["fills"])
+        with patch.object(data, "minute_tapes", side_effect=RuntimeError("历史分钟不可用")):
+            self.recover(D2)
+        self.assertEqual(D(self.row(D2, "close")["worst"]), D("0.08"))
+        with self.store.connect() as c:
+            raw = c.execute("SELECT payload FROM paper_windows WHERE day=? AND phase='close'", (D2,)).fetchone()[0]
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])
+        scheduler.acknowledge_revision(self.store, D2, dict(
+            day=D2, reviewer="offline", reason="verified prefix", close_sha256=hashlib.sha256(raw.encode()).hexdigest(),
+        ))
+        self.store.update_risk(paused=0)
+        self.assertFalse(self.store.get_risk()["pending_reconcile"])
+        self.assertTrue(self.store.get_risk()["breaker_active"])
+        self.start(D3)
+        self.stage(0, "fail_closed")
+
+    def test_missing_minutes_keep_observed_peak_and_lock_next_plan(self):
+        self.buy()
+        self.start(D2)
+        self.bars[S] = {"0932": (2.2, 10000000)}
+        self.finish(2)
+        opening = self.row(D2, "open")
+        self.closing.return_value[S] = 1.9
+        with patch.object(data, "minute_tapes", side_effect=RuntimeError("历史分钟不可用")):
+            self.recover(D2)
+        close = self.row(D2, "close")
+        peak = D(opening["peak"])
+        self.assertEqual(D(close["peak"]), peak)
+        self.assertEqual(D(close["worst"]), (peak - D(close["nav"])) / peak)
+        self.assertTrue(self.store.get_risk()["breaker_active"])
+        self.assertFalse(close["complete"])
+        with self.store.connect() as c:
+            path = json.loads(c.execute("SELECT minute_nav FROM paper_sessions WHERE day=?", (D2,)).fetchone()[0])
+        self.assertEqual(path, opening["path"] + [["1500", float(close["nav"])]])
+        self.store.update_risk(paused=0)
+        self.start(D3)
+        self.market.return_value["prices"][S] = 1.9
+        self.stage(0, "fail_closed")
+
+    def test_missing_sale_cannot_reappear_at_reconciliation(self):
+        self.buy()
+        self.start(D2, {})
+        self.finish(3)
+        with self.store.tx() as c:
+            self.assertEqual(c.execute("DELETE FROM paper_fills WHERE trade_date=?", (D2,)).rowcount, 1)
+        self.recover(D2, "fail_closed")
+        self.assertIsNone(self.row(D2, "close"))
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])
+
+    def test_normal_preopen_refuses_lost_or_inconsistent_receipts(self):
+        self.buy()
+        self.start(D2)
+        with self.store.tx() as c:
+            c.execute("UPDATE paper_fills SET trade_time='09:35:00'")
+        self.stage(0, "fail_closed")
+        with self.store.tx() as c:
+            c.execute("DELETE FROM paper_fills")
+        self.stage(0, "fail_closed")
+        self.assertIsNone(self.row(D2, "preopen"))
+
+    def test_late_dividend_between_valuation_and_commit_rolls_back(self):
+        self.buy()
+        self.start(D2)
+        self.finish(3)
+        advance = scheduler._advance
+
+        def register(*args, **kwargs):
+            result = advance(*args, **kwargs)
+            account.register_corporate_action(self.store, "paper", D2, S, "1", "0.03", D2)
+            return result
+
+        with patch.object(scheduler, "_advance", side_effect=register):
+            self.stage(4, "fail_closed")
+        self.assertIsNone(self.row(D2, "close"))
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])
+        self.recover(D2, "fail_closed")
+
+    def test_retry_restores_live_receipts_without_clearing_review(self):
+        self.buy()
+        self.start(D2, {B: .4})
+        self.finish(1)
+        with patch.object(data, "minute_tapes", side_effect=RuntimeError("timeout")):
+            self.stage(2, "fail_closed")
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])
+        self.stage(2)
+        now = datetime.fromisoformat(D2 + "T09:34:05").replace(tzinfo=CN)
+        with self.store.connect() as c:
+            self.assertTrue(alerts.valid(c, D2, "0934"))
+            event = alerts.observe(c, D2, "0934", now, include_reviews=False)
+        self.stage(3)
+        self.assertEqual(len(event["fills"]), 2)
+        self.assertEqual(event["fills"], self.row(D2, "followup")["fills"])
+        self.source = "tencent"
+        self.stage(4)
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])

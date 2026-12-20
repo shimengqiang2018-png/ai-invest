@@ -315,6 +315,14 @@ class DailyMappingTests(TdxTestBase):
 
 
 class HostHealthTests(TdxTestBase):
+    def test_default_pool_reuses_reachable_host_before_another_cold_timeout(self):
+        specs = {"h1": {"kline": daily_bars(21)}, "h2": {"connect_error": TimeoutError()}}
+        script = self.install("", specs)
+        with patch.object(tdx, "DEFAULT_HOSTS", (("h1", 7709), ("h2", 7709))):
+            for symbol in ("159915", "511260"):
+                tdx.daily(symbol)
+        self.assertEqual([r[1] for r in script.records if r[0] == "connect"], ["h1"])
+
     def test_total_timeout_limits_station_attempts_and_last_connection_timeout(self):
         now = [1000.0]
 

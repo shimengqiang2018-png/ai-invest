@@ -195,7 +195,7 @@ function riskDisplay(s) {
   if (Number(risk.breaker_active)) warnings.push('回撤熔断');
   if (Number(risk.pending_reconcile) || r.historical_unsettled?.length) warnings.push('待补账');
   if (paused) warnings.push('人工暂停');
-  if (s.error) warnings.push('任务失败');
+  if (s.error) warnings.push(s.error.job === 'daily_backup' ? '日备份失败' : '任务失败');
   const stages = {holiday:'休市', waiting:'待执行', running:'纸面运行', settled:'已结算',
     cancelled:'已取消', overdue:'已逾期', unverified:'待核验'};
   const stage = stages[r.stage] || '仅纸面运行';
@@ -220,7 +220,8 @@ function renderStatus(s, positions) {
   let html = '';
   if (s.error) {
     const at = s.error.at ? fmtTime(s.error.at) : '';
-    html += `<div class="notice warning" role="status"><span>已拦截${at ? ' · ' + esc(at) : ''}</span><span>${esc(s.error.reason)}</span></div>`;
+    const title = s.error.job === 'daily_backup' ? '日备份失败' : '已拦截';
+    html += `<div class="notice warning" role="status"><span>${title}${at ? ' · ' + esc(at) : ''}</span><span>${esc(s.error.reason)}</span></div>`;
   }
   if (p) {
     $('plan-tag').textContent = state + (d?.kind ? ' · ' + kind : '');

@@ -15,12 +15,19 @@ START = {"preopen": "0845", "auction": "0926", "open": "0933", "followup": "1033
 
 def _events(conn, day, phases):
     prefetch = error = None
+    backup_seen = False
     for kind, raw, created in conn.execute(
         """SELECT event_type,detail_json,created_at FROM events WHERE plan_date=? AND event_type IN
-           ('prefetch_failure','prefetch_ok','task_failure','paper_fail_closed') ORDER BY id DESC""",
+           ('prefetch_failure','prefetch_ok','task_failure','paper_fail_closed','daily_backup_ok')
+           ORDER BY id DESC""",
         (day,),
     ):
         details = dict(json.loads(raw or "{}"), at=created)
+        if kind == "daily_backup_ok" or details.get("job") == "daily_backup":
+            if not backup_seen and kind == "task_failure":
+                error = details
+            backup_seen = True
+            continue
         if kind.startswith("prefetch_"):
             if prefetch is not None:
                 continue

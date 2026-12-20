@@ -165,3 +165,18 @@ class ObserverTests(TestCase):
                     feishu_notify._send(cfg, "text", "fixture")
             with self.assertRaisesRegex(RuntimeError, "未受理"):
                 feishu_notify._send(cfg, "text", "fixture")
+
+    def test_backup_failure_visible_after_close_until_successful_retry(self):
+        for job, clock in (("preopen", "08:45"), ("preopen", "09:26"), ("open", "09:33"),
+                           ("followup", "10:33"), ("close", "15:10")):
+            self.phase(job, clock)
+        with patch.dict(os.environ, ETF_DBP_DAILY_BACKUP="1"), patch.object(audit, "setup"), \
+             patch.object(scheduler, "now_cn", return_value=time_at("15:25")), redirect_stdout(io.StringIO()), \
+             patch("modules.etf_workspace.dbp.backup.daily_backup", side_effect=[OSError("disk full"), {}]):
+            with self.assertRaises(SystemExit):
+                scheduler.main(["--job", "close", "--no-notify"])
+            status = self.status("15:26")
+            self.assertFalse(status["readiness"]["ready"])
+            self.assertIn("disk full", status["error"]["reason"])
+            scheduler.main(["--job", "close", "--no-notify"])
+            self.assertTrue(self.status("15:27")["readiness"]["ready"])

@@ -91,11 +91,11 @@ def _source_error(error, limit=300):
     return f"{type(error).__name__}" + (f": {text}" if text else "")
 
 
-def _with_fallback(calls, label, validate):
+def _with_fallback(calls, label, validate, *, order=None):
     """A provider succeeds only if its data cover the requested window."""
     errors = []
     last = None
-    for name in source_order():
+    for name in order or source_order():
         remaining()
         call = calls.get(name)
         if call is None:
@@ -872,8 +872,17 @@ def _tencent_minutes(symbol, day):
     return read_first(urls, parse)
 
 
-def minutes(symbol, day, cutoff=None):
+def minutes(symbol, day, cutoff=None, *, preferred=None):
     """Intraday source entry point using the configured fallback/load-balancing chain."""
+    order = list(source_order())
+    # Sina can lack 14:58/14:59. For a TDX outage prefer a full-session
+    # fallback before committing the first evidence for this symbol.
+    if cutoff and order[0] == "tdx" and "sina" in order:
+        order.remove("sina")
+        order.append("sina")
+    if preferred in order:
+        order.remove(preferred)
+        order.insert(0, preferred)
     return _with_fallback(
         {
             "tencent": lambda: _tencent_minutes(symbol, day),
@@ -882,4 +891,5 @@ def minutes(symbol, day, cutoff=None):
         },
         f"{symbol} {day} 分时",
         lambda source, rows: _valid_minutes(source, rows, cutoff),
+        order=order,
     )

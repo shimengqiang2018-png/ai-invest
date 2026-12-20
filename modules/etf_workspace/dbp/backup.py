@@ -17,10 +17,11 @@ from pathlib import Path
 from .store import Store, default_runtime, now_iso
 from .strategy import corporate_actions, live
 
-LEDGER = (
+LEGACY_LEDGER = (
     "daily_plans", "paper_fills", "paper_sessions", "paper_windows", "account_snapshots",
     "paper_alerts", "data_snapshots", "corporate_actions", "orders", "fills",
 )
+LEDGER = LEGACY_LEDGER + ("risk_state", "paper_obligations", "signal_checkpoints")
 DB = "dbp.sqlite3"
 STATE = live.STATE_FILE
 MANIFEST = "manifest.json"
@@ -44,13 +45,20 @@ def ledger(path):
         if conn.execute("PRAGMA foreign_key_check").fetchone():
             raise ValueError("DBP 外键检查失败")
         result = {}
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         for name in LEDGER:
+            if name not in tables and name in ("paper_obligations", "signal_checkpoints"):
+                # Checkpoints and obligations were introduced after the original ledger.
+                result[name] = None
+                continue
             h = hashlib.sha256()
             h.update(b"[")
             count = 0
             for row in conn.execute(f"SELECT * FROM {name} ORDER BY rowid"):
                 if count:
                     h.update(b",")
+                if name == "signal_checkpoints":
+                    row = (row[0], hashlib.sha256(row[1]).hexdigest())
                 h.update(json.dumps(row, separators=(",", ":")).encode())
                 count += 1
             h.update(b"]")
@@ -66,6 +74,21 @@ def migrate(store):
     if checkpoint:
         live.refresh_cache(store.runtime)
     return checkpoint
+
+
+def _checked_migration(store, before):
+    # A newly created legacy checkpoint is allowed. Existing risk controls
+    # and verified decisions must not drift during an ordinary restore.
+    protected = set(LEGACY_LEDGER)
+    if before.get("paper_obligations") is not None:
+        protected.update(("risk_state", "paper_obligations"))
+    if before.get("signal_checkpoints") and before["signal_checkpoints"][0]:
+        protected.add("signal_checkpoints")
+    checkpoint = migrate(store)
+    after = ledger(store.path)
+    if any(after[k] != before[k] for k in protected):
+        raise ValueError("迁移后账本不一致")
+    return checkpoint, after
 
 
 def _drill(folder, expected):
@@ -100,9 +123,7 @@ def _drill(folder, expected):
             # configuration happens to ship in the currently running release.
             live.CONFIG = folder
             corporate_actions.CONFIG_ACTIONS = folder / "corporate_actions_v1.json"
-            migrate(store)
-            if ledger(store.path) != expected:
-                raise ValueError("DBP 恢复演练改变了业务记录")
+            _, restored_ledger = _checked_migration(store, expected)
             restored = live.seed(store.runtime)
         finally:
             live.CONFIG = saved_live_config
@@ -115,6 +136,7 @@ def _drill(folder, expected):
                     or frozen.get("last_target") != plan["target"]):
                 raise ValueError("DBP 备份无法接续最后决策")
         return {
+            "ledger": restored_ledger,
             "sessions": expected["paper_sessions"][0], "fills": expected["paper_fills"][0],
             "decision_day": restored.get("decision_day"), "state_day": restored["state"]["day"],
         }
@@ -132,9 +154,14 @@ def verify(folder):
         if (Path(name).name != name or path.is_symlink() or not path.is_file()
                 or digest(path) != check):
             raise ValueError("DBP 备份缺件或摘要不一致")
-    if ledger(folder / DB) != manifest["ledger"]:
+    snapshot = ledger(folder / DB)
+    expected = manifest["ledger"]
+    if set(manifest["ledger"]) == set(LEGACY_LEDGER) and "format" not in manifest:
+        # Old archives are still restorable. The full database hash was verified above.
+        expected = {**snapshot, **expected}
+    if snapshot != expected:
         raise ValueError("DBP 备份业务表摘要不一致")
-    return _drill(folder, manifest["ledger"])
+    return _drill(folder, snapshot)
 
 
 def _archive(store, name, day=None):
@@ -146,7 +173,7 @@ def _archive(store, name, day=None):
         manifest = json.loads((target / MANIFEST).read_text())
         # A later notification receipt must not invalidate a completed close backup.
         current = ledger(store.path)
-        if any(manifest["ledger"][k] != current[k] for k in LEDGER if not (day and k == "paper_alerts")):
+        if any(manifest["ledger"].get(k) != current[k] for k in LEDGER if not (day and k == "paper_alerts")):
             raise ValueError("DBP 同名备份与当前账本内容冲突")
         return dict(path=str(target), restore_drill=drill, ledger=manifest["ledger"])
     with tempfile.TemporaryDirectory(dir=root, prefix=".building-") as tmp:
@@ -166,7 +193,7 @@ def _archive(store, name, day=None):
             shutil.copyfile(live.CONFIG / file, folder / file)
         snapshot = ledger(folder / DB)
         manifest = dict(
-            created_at=now_iso(), release=Path(__file__).resolve().parents[3].name,
+            format=2, created_at=now_iso(), release=Path(__file__).resolve().parents[3].name,
             strategy=live.VERSION, session=day, ledger=snapshot,
             files={f.name: digest(f) for f in folder.iterdir()},
         )
@@ -235,10 +262,8 @@ def main():
             result = archive(store, "release-" + (args.stamp or ""))
         elif args.command == "migrate":
             before = ledger(store.path)
-            checkpoint = migrate(store)
-            if ledger(store.path) != before:
-                raise RuntimeError("迁移后账本不一致")
-            result = {"day": checkpoint and checkpoint.get("decision_day"), "ledger": before}
+            checkpoint, after = _checked_migration(store, before)
+            result = {"day": checkpoint and checkpoint.get("decision_day"), "before": before, "ledger": after}
         else:
             result = ledger(store.path)
     print(json.dumps(result))

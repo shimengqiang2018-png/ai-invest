@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from modules.etf_workspace.dbp import data
+from modules.etf_workspace.dbp import data, scheduler
 from modules.etf_workspace.dbp.strategy import feeds
 
 TDX_MODULE = "modules.etf_workspace.dbp.strategy.tdx"
@@ -308,6 +308,39 @@ class DomesticWindowTests(unittest.TestCase):
 
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {feeds.SOURCE_ORDER_ENV: "tencent,sina,tdx"}))
+
+    def test_auction_needs_valid_exchange_timestamp_and_records_it(self):
+        fields = [""] * 31
+        fields[2], fields[3], fields[5], fields[6] = self.symbol, "1.9", "1.9", "500"
+        for time in ("092599", "092A00", "093000", "092459", "092503"):
+            fields[30] = "20261216" + time
+            raw = 'v_sh510300="' + "~".join(fields) + '";'
+            with self.subTest(time=time), patch("urllib.request.urlopen", return_value=FakeResponse(raw)):
+                prints = data.opening_prints(self.day, [self.symbol])
+                if time == "092503":
+                    self.assertEqual(prints[self.symbol], (1.9, 50000))
+                    self.assertEqual(prints.timestamps[self.symbol], fields[30])
+                else:
+                    self.assertFalse(prints)
+
+    def test_tdx_timeout_keeps_full_day_fallback_across_windows(self):
+        full = {t: (4, 100) for t in feeds.SESSION_MINUTES}
+        with (
+            patch.dict(os.environ, {feeds.SOURCE_ORDER_ENV: "tdx,sina,tencent"}),
+            patch.object(feeds, "_tdx_minutes", side_effect=[TimeoutError(), full]) as tdx,
+            patch.object(feeds, "_tencent_minutes", return_value=full) as tencent,
+            patch.object(feeds, "_sina_minutes_source", return_value={k: v for k, v in full.items() if k != "1458"}),
+        ):
+            opening = data.minute_tapes(self.day, {self.symbol}, "0932")[self.symbol]
+            self.assertEqual(opening.source, "tencent")
+            prior = {"open": {"evidence": {self.symbol: {"source": opening.source, "bars": opening}}}}
+            close = data.minute_tapes(self.day, {self.symbol}, "1500", prior=prior)[self.symbol]
+            self.assertEqual(close.source, opening.source)
+            self.assertEqual(len(close), 240)
+            tdx.assert_called_once()
+            tencent.side_effect = TimeoutError()
+            changed = data.minute_tapes(self.day, {self.symbol}, "1500", prior=prior)
+            self.assertEqual(scheduler.minute_revisions(prior, changed)[0]["source"], "tdx")
 
     def test_keyword_only_cutoff_reaches_adapter_and_cash_never_fetches(self):
         def adapter(symbol, day, *, cutoff):

@@ -1,6 +1,7 @@
 """Store prices by session and phase, never use an old mark as a new quote."""
 
 import json
+from datetime import datetime
 from .strategy import feeds
 from .strategy.factors import POOL
 from .strategy.reference import reference_prices
@@ -18,17 +19,25 @@ def prices_for(day, store=None):
     raise RuntimeError("该日暂无已核验的纸面价格")
 
 
-def _minutes(symbol, day, stamp):
+def _minutes(symbol, day, stamp, preferred):
+    options = {}
     if feeds.accepts_keyword(feeds.minutes, "cutoff"):
-        return feeds.minutes(symbol, day, cutoff=stamp)
-    return feeds.minutes(symbol, day)
+        options["cutoff"] = stamp
+    if preferred and feeds.accepts_keyword(feeds.minutes, "preferred"):
+        options["preferred"] = preferred
+    return feeds.minutes(symbol, day, **options)
 
 
-def minute_tapes(day, symbols, stamp):
+def minute_tapes(day, symbols, stamp, *, prior=None):
     if not symbols:
         return {}
+    sources = {}
+    for phase in ("open", "followup"):
+        window = (prior or {}).get(phase) or {}
+        for symbol, original in window.get("evidence", {}).items():
+            sources.setdefault(symbol, original.get("source"))
     with feeds.time_budget(45):
-        tapes = feeds.parallel({s: (_minutes, s, day, stamp) for s in symbols})
+        tapes = feeds.parallel({s: (_minutes, s, day, stamp, sources.get(s)) for s in sorted(symbols)})
     required = {k for k in feeds.SESSION_MINUTES if k <= stamp}
     for s, tape in tapes.items():
         try:
@@ -53,6 +62,12 @@ def closing(day):
     )
 
 
+class AuctionPrints(dict):
+    def __init__(self):
+        super().__init__()
+        self.timestamps = {}
+
+
 def opening_prints(day, symbols):
     """Only use a time-stamped positive auction print recorded before continuous trading."""
     if not symbols:
@@ -64,7 +79,7 @@ def opening_prints(day, symbols):
         urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=feeds.remaining(6)
     ) as response:
         payload = response.read().decode("gbk", "replace")
-    result = {}
+    result = AuctionPrints()
     for line in payload.split(";"):
         if '"' not in line:
             continue
@@ -72,9 +87,18 @@ def opening_prints(day, symbols):
         if len(fields) < 31 or fields[2] not in symbols:
             continue
         at = fields[30]
-        if len(at) != 14 or at[:8] != day.replace("-", "") or not "0925" <= at[8:12] < "0930":
+        if len(at) != 14 or not at.isascii() or not at.isdigit():
             continue
-        price = float(fields[3] or 0)
-        if price > 0 and price == float(fields[5] or 0) and int(fields[6] or 0) > 0:
-            result[fields[2]] = (price, int(fields[6]) * 100)
+        try:
+            stamp = datetime.strptime(at, "%Y%m%d%H%M%S")
+            price = feeds.positive(fields[3])
+            volume = int(fields[6])
+            opening = feeds.positive(fields[5])
+        except ValueError:
+            continue
+        if stamp.date().isoformat() != day or not "0925" <= at[8:12] < "0930":
+            continue
+        if price == opening and volume > 0:
+            result[fields[2]] = (price, volume * 100)
+            result.timestamps[fields[2]] = at
     return result

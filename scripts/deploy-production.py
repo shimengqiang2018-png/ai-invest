@@ -429,9 +429,10 @@ def main():
         if dbp_templates or DBP_RUNTIME.exists():
             dbp_backup = backup_dbp(log_dir, now.strftime('%Y%m%dT%H%M%S'), release)
             migration = dbp_command(release, 'migrate')
-            if migration['ledger'] != dbp_backup['ledger']:
+            if (migration['before'] != dbp_backup['ledger']
+                    or migration['ledger'] != dbp_backup['restore_drill']['ledger']):
                 raise RuntimeError('DBP migration failed to preserve business records')
-            check_dbp_ledger(release, dbp_backup)
+            check_dbp_ledger(release, migration)
             (log_dir / 'dbp-migration.json').write_text(json.dumps(migration, indent=2))
         (log_dir / 'database-backup.json').write_text(json.dumps({'path': str(release_backup)}))
         (log_dir / 'before.json').write_text(json.dumps(before, indent=2))
@@ -455,7 +456,7 @@ def main():
         if after != before:
             raise RuntimeError('Business data changed unexpectedly during deployment')
         if dbp_backup:
-            check_dbp_ledger(release, dbp_backup)
+            check_dbp_ledger(release, migration)
         run('systemctl', 'start', *[u for u in TIMERS if enabled_before[u]])
         result = {'commit': args.commit, 'release': str(release), 'previous': str(previous),
                   'business_unchanged': True, 'unit_paths_updated': list(unit_changes),

@@ -119,17 +119,10 @@ def event_on(actions, symbol, day):
 def adjustment_explained(actions, symbol, day, raw_close, adjusted_close):
     raw = D(str(raw_close))
     adjusted = D(str(adjusted_close))
-    diff = raw - adjusted  # positive when qfq is lower than raw
-    if abs(diff) <= ACTION_TOLERANCE:
-        return True
-    if diff < 0:
-        return False  # forward-adjusted price cannot exceed unadjusted close
     future = sorted(
         (event for event in actions.get(symbol, ()) if event["ex_date"] > day),
         key=lambda event: event["ex_date"],
     )
-    if not future:
-        return False
     expected = raw
     for event in future:
         factor = D(str(event["share_factor"]))
