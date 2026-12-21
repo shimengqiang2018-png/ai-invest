@@ -69,7 +69,7 @@ def generate(store, target, now, preview, active):
                       budgets=generator.nav_and_budget(account,{s:d['bars'][-1]['close'] for s,d in inputs['daily'].items()}),
                       summary=f'{policy.NAME}；风险标的{selected["selected"] or "无"}，国债条件'+('满足' if selected['bond_eligible'] else '不满足')+'；先卖后买，成交后登记',
                       model={'model':'overnight_us_fixed60','provider':'local_rules','usage':{}},
-                      limitations=['海外参考价格为Yahoo单一独立来源，不能视作双源验证',
+                      limitations=['海外复权历史以Yahoo快照为基准，国内收盘续接与局部核对不代表全历史双源验证',
                                    '同类产品按前21日成交额代理择一，未证明历史市值最大',
                                    '追踪止损从本策略确认持仓状态起记录，不虚构历史实盘持有峰值',
                                    '买入只使用确认现金，卖出成交登记后不足部分由下次计划继续核对',

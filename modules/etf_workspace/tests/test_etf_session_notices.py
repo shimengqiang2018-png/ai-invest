@@ -56,6 +56,31 @@ class SessionNoticesTests(unittest.TestCase):
         result=notices.fetch_session_notice('sh513310',self.target,self.now,fail)
         self.assertEqual(result['status'],'unavailable');self.assertIsNone(result['evidence'])
 
+    def test_disconnect_uses_fund_text_but_never_bypasses_mismatched_code(self):
+        urls = []
+        def fetch(url):
+            urls.append(url)
+            if 'JJGG' in url:
+                return self.listing
+            if 'cnotice-stock' in url:
+                raise ConnectionResetError()
+            return self.payload
+        result = notices.fetch_session_notice('sh513310', self.target, self.now, fetch)
+        self.assertEqual(result['status'], 'verified')
+        self.assertEqual(result['attempts'][0]['primary_error'], 'ConnectionResetError')
+        self.assertIn('np-cnotice-fund.', result['evidence']['text_source_url'])
+        self.assertEqual(len(urls), 3)
+        self.payload['data']['security'][0]['stock'] = '159941'
+        self.assertIsNone(notices.fetch_session_notice('sh513310', self.target, self.now, fetch)['evidence'])
+        def mismatch(url):
+            if 'JJGG' in url:
+                return self.listing
+            if 'cnotice-fund' in url:
+                raise AssertionError('must not override conflicting metadata')
+            return self.payload
+        self.assertEqual(notices.fetch_session_notice('sh513310', self.target, self.now, mismatch)['status'],
+                         'no_matching_evidence')
+
     def test_future_collection_and_timezone_contract(self):
         with self.assertRaises(ValueError):notices.fetch_session_notice('sh513310','2026-11-07',self.now)
         with self.assertRaises(ValueError):notices.fetch_session_notice('sh513310',self.target,self.now.replace(tzinfo=None))

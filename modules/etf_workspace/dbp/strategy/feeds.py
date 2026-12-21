@@ -573,11 +573,11 @@ def currency(s, day=None):
     raise RuntimeError(f"行情缺失 {s} ({'; '.join(errors)})")
 
 
-def vix_close(rows, expected):
+def vix_close(rows, expected, *, read=None):
     """Bridge only one missing Cboe close, with a timestamp and a verified prior close."""
     if not rows or max(rows) != prior_us_session(expected):
         raise ValueError("VIX 缺少可校验的前收")
-    html = fetch("https://www.cnbc.com/quotes/.VIX")
+    html = (read or fetch)("https://www.cnbc.com/quotes/.VIX")
     _, sep, data = html.partition('"quote":{"data":[')
     if not sep:
         raise ValueError("缺少 VIX 收盘记录")
@@ -599,22 +599,29 @@ def vix_close(rows, expected):
     return positive(q["last"])
 
 
-def cboe(s, expected):
+def cboe_history(s, expected, *, read=None):
     url = f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{s}_History.csv"
+    raw = (read or fetch)(url)
+    rows = {}
+    for r in csv.DictReader(io.StringIO(raw)):
+        if not r["CLOSE"]:
+            continue
+        stamp = datetime.strptime(r["DATE"], "%m/%d/%Y").date()
+        if stamp.isoformat() <= expected and us_trading_day(stamp):
+            if stamp.isoformat() in rows:
+                raise ValueError(f"{s} 日期重复")
+            rows[stamp.isoformat()] = positive(r["CLOSE"])
+    if expected in rows:
+        return rows, "CBOE"
+    if s != "VIX":
+        raise ValueError(f"{s} 缺少收盘记录 {expected}")
+    rows[expected] = vix_close(rows, expected, read=read)
+    return rows, "CBOE + CNBC"
+
+
+def cboe(s, expected):
     try:
-        raw = fetch(url)
-        rows = {}
-        for r in csv.DictReader(io.StringIO(raw)):
-            if not r["CLOSE"]:
-                continue
-            stamp = datetime.strptime(r["DATE"], "%m/%d/%Y").date()
-            if us_trading_day(stamp):
-                rows[stamp.isoformat()] = positive(r["CLOSE"])
-        if expected in rows:
-            return rows, "CBOE"
-        if s == "VIX":
-            rows[expected] = vix_close(rows, expected)
-            return rows, "CBOE + CNBC"
+        return cboe_history(s, expected)
     except (ValueError, KeyError, OSError, TypeError, RuntimeError):
         pass
     return _us_sessions(yahoo("^" + s)), "Yahoo"
@@ -794,7 +801,7 @@ def _read_overseas_cache(day, anchors=None, *, path=None):
 
 
 def cached_cboe_term(day, now):
-    """Read only the official same-session index closes from the prefetch."""
+    """Reuse only official closes or DBP's verified single-session VIX bridge."""
     from ..store import default_runtime
 
     path = default_runtime() / "cache" / f"overseas-{day}.json"
@@ -808,9 +815,11 @@ def cached_cboe_term(day, now):
     if not close < fetched <= now or fetched.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat() != day:
         return None
     codes = ("VIX", "VIX3M")
-    if any(sources.get(s) != "CBOE" for s in codes):
+    if sources.get("VIX3M") != "CBOE" or sources.get("VIX") not in ("CBOE", "CBOE + CNBC"):
         return None
-    return {s: positive(values[s][expected]) for s in codes}
+    if sources["VIX"] == "CBOE + CNBC" and prior_us_session(expected) not in values["VIX"]:
+        return None
+    return {s: positive(values[s][expected]) for s in codes}, sources["VIX"]
 
 
 def _write_overseas_cache(day, values, sources):

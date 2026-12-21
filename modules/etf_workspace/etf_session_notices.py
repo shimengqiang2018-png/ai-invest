@@ -23,6 +23,7 @@ SYMBOLS.update({'sz159915','sh513030','sh513520','sz159985','sh518880','sh513100
 VERSION='explicit-session-notices-v1'
 LIST_URL='https://api.fund.eastmoney.com/f10/JJGG?fundcode={code}&pageIndex=1&pageSize=10&type=0'
 TEXT_URL='https://np-cnotice-stock.eastmoney.com/api/content/ann?art_code={identifier}&client_source=web&page_index=1'
+FUND_TEXT_URL=TEXT_URL.replace('np-cnotice-stock.', 'np-cnotice-fund.')
 DAY=r'(\d{4})年(\d{1,2})月(\d{1,2})日'
 ASSERTION=re.compile(
     rf'本基金将于{DAY}开市起(?:至当日10[:：]30停牌|'
@@ -101,6 +102,24 @@ def verified_opening_resume(config, day, as_of):
         return None
 
 
+def _notice_content(fetch, identifier, attempt, *, fund_only):
+    # Both endpoints publish Eastmoney's text. A mismatch or a cancellation
+    # is conclusive evidence, never a reason to try a second interpretation.
+    templates = (FUND_TEXT_URL,) if fund_only else (TEXT_URL, FUND_TEXT_URL)
+    for template in templates:
+        url = template.format(identifier=identifier)
+        attempt['text_source_url'] = url
+        try:
+            payload = fetch(url)
+            if not isinstance(payload, dict) or not isinstance(payload.get('data'), dict):
+                raise ValueError('invalid_notice_response')
+            return payload
+        except Exception as exc:
+            if template == FUND_TEXT_URL:
+                raise
+            attempt['primary_error'] = type(exc).__name__
+
+
 def fetch_session_notice(symbol,target,now,fetch_json=None):
     if symbol not in SYMBOLS:raise ValueError('unsupported_fund_symbol')
     target=date.fromisoformat(target) if isinstance(target,str) else target
@@ -120,7 +139,7 @@ def fetch_session_notice(symbol,target,now,fetch_json=None):
     url=LIST_URL.format(code=symbol[2:])
     result={'version':VERSION,'symbol':symbol,'target_date':str(target),'collected_at':now.isoformat(),
             'status':'unavailable','evidence':None,'attempts':[],'list_url':url,
-            'coverage':'Only latest ten fund notices, at most ten halt-text requests; absence is not official regular-session confirmation.'}
+            'coverage':'Latest ten fund notices, at most two requests per candidate. Absence is not regular-session confirmation.'}
     try:
         listing=fetch(url)
         rows=listing.get('Data')
@@ -129,6 +148,7 @@ def fetch_session_notice(symbol,target,now,fetch_json=None):
     except Exception as error:
         result['error']=type(error).__name__;return finish(result)
     proofs=[];conflicts=[]
+    fund_only = False
     for row in rows[:10]:
         if row.get('FUNDCODE')!=symbol[2:]:continue
         if '停牌' not in str(row.get('TITLE','')) and '停复牌' not in str(row.get('TITLE','')):continue
@@ -136,15 +156,22 @@ def fetch_session_notice(symbol,target,now,fetch_json=None):
         if not re.fullmatch(r'AN\d{10,30}',identifier):continue
         attempt={'announcement_id':identifier}
         try:
-            payload=fetch(TEXT_URL.format(identifier=identifier))
+            payload=_notice_content(fetch,identifier,attempt,fund_only=fund_only)
+            # Avoid repeating a failed stock request for every older notice.
+            fund_only = fund_only or 'primary_error' in attempt
             attempt['payload_sha256']=content_hash(payload)
             proof,reason=extract_evidence(symbol,target,now,payload,identifier)
             attempt['status']='verified' if proof else 'rejected'
             if reason:attempt['reason']=reason
             if reason=='session_notice_cancelled_or_corrected':conflicts.append(identifier)
-            if proof:proofs.append(proof)
-        except Exception as error:attempt.update(status='unavailable',error=type(error).__name__)
+            if proof:
+                proof['text_source_url']=attempt['text_source_url']
+                proofs.append(proof)
+        except Exception as error:
+            attempt.update(status='unavailable',error=type(error).__name__)
         result['attempts'].append(attempt)
+        if attempt['status'] == 'unavailable' and ('primary_error' in attempt or fund_only):
+            break
     if conflicts:
         result.update(status='conflicting_evidence',conflicting_announcement_ids=conflicts)
     elif proofs:

@@ -161,7 +161,9 @@ class Fixed60Tests(unittest.TestCase):
                 if 'getDailyK' in url:return 'var x=('+json.dumps(raw)+');'
                 return 'var x='+json.dumps({'data':factors})+';'
             now = datetime(2026,12,16,8,tzinfo=monitor.CN)
-            with patch.object(policy,'REFERENCE_SEED',path),patch.object(data,'read_url',side_effect=read):
+            quote = {'close': str(rows[-1]['raw_close']), 'previous': str(rows[-2]['raw_close']), 'dividend':'0'}
+            with patch.object(policy,'REFERENCE_SEED',path),patch.object(data,'read_url',side_effect=read), \
+                 patch.object(policy, 'tencent_session', return_value=quote):
                 result = policy.foreign_from_seed('QQQ',self.day,now)
                 self.assertEqual(result['bars'][-1]['close'],rows[-1]['close'])
                 self.assertEqual(len(result['bars']),len(rows))
@@ -234,12 +236,70 @@ class Fixed60Tests(unittest.TestCase):
             feeds._write_overseas_cache(str(self.day), values, labels)
             self.assertEqual(policy.macro(self.day, now)['via'], 'dbp_prefetch')
             remote.assert_not_called()
+            labels['VIX'] = 'CBOE + CNBC'
+            values['VIX'][policy.prior_us_session(self.cutoff)] = 14.
+            feeds._write_overseas_cache(str(self.day), values, labels)
+            self.assertEqual(policy.macro(self.day, now)['source'], 'CBOE + CNBC')
+            remote.assert_not_called()
             labels['VIX3M'] = 'Yahoo'
             feeds._write_overseas_cache(str(self.day), values, labels)
             remote.return_value = 'DATE,CLOSE\n12/14/2026,12\n'
             with self.assertRaisesRegex(ValueError, '过期'):
                 policy.macro(self.day, now)
             remote.assert_called()
+
+    def test_domestic_cash_update_requires_both_closes_adjusted_previous_and_event(self):
+        now = datetime(2026, 12, 22, 8, tzinfo=monitor.CN)
+        prior = {'bars': [{'date': '2026-12-17', 'close': 98., 'raw_close': 98.},
+                          {'date': '2026-12-18', 'close': 100., 'raw_close': 100.}]}
+        current = {'date': '2026-12-21', 'close': '102', 'previous': '99', 'dividend': '1'}
+        confirm = dict(current)
+        with patch.object(policy, 'tencent_session', return_value=current), \
+             patch.object(refresh, '_sina_close', return_value=confirm):
+            result = refresh._domestic_update('QQQ', prior, current['date'], now)
+            self.assertEqual([r['close'] for r in result['bars']], [97.02, 99., 102.])
+            self.assertEqual(prior['bars'][-1]['close'], 100.)
+            policy._check_known_actions(result, result, current['date'])
+            result['bars'][-2]['close'] = 100.
+            with self.assertRaisesRegex(policy.ReferenceConflict, '分红'):
+                policy._check_known_actions(result, result, current['date'])
+            for field, value in [('previous','99.002'), ('close','102.01')]:
+                with patch.dict(confirm, {field: value}), self.assertRaisesRegex(ValueError, '不符'):
+                    refresh._domestic_update('QQQ', prior, current['date'], now)
+            with patch.dict(current, {'dividend':'0'}), self.assertRaisesRegex(ValueError, '不符'):
+                refresh._domestic_update('QQQ', prior, current['date'], now)
+
+    def test_tencent_cash_session_rejects_after_hours_and_split(self):
+        row = ['']*36
+        row[2:5] = ['QQQ.OQ','102','99']
+        row[30], row[35] = '2026-12-21 16:00:01', 'USD'
+        event = {'FHcontent':'每股分配1美元', 'cqr':'2026-12-21', 'hgcgContent':''}
+        bar = [event['cqr'], '100', '102', '103', '99', '125', event]
+        node = {'qt': {'usQQQ.OQ': row}, 'qfqday': [bar], 'pandata': {'last': '108'}}
+        with patch.object(data, 'read_json', return_value={'data': {'usQQQ.OQ': node}}):
+            result = policy.tencent_session('QQQ', '2026-12-21')
+            self.assertEqual((result['close'], result['dividend']), ('102', '1'))
+            with patch.dict(event, {'hgcgContent':'1拆2'}), self.assertRaises(policy.ReferenceConflict):
+                policy.tencent_session('QQQ', '2026-12-21')
+            row[30] = '2026-12-21 18:01:00'
+            with self.assertRaises(ValueError):
+                policy.tencent_session('QQQ', '2026-12-21')
+
+    def test_late_sina_daily_file_needs_a_complete_cash_session(self):
+        now = datetime(2026, 12, 22, 8, tzinfo=monitor.CN)
+        days = [str(date(2026,12,18)-timedelta(days=i)) for i in reversed(range(502))]
+        archive = {'source': 'history', 'bars': [{'date': d,'close':100.,'raw_close':100.} for d in days]}
+        def read(url):
+            if 'getDailyK' in url:
+                return 'var x=('+json.dumps([{'d': d, 'c': 100} for d in days])+');'
+            return 'var x={"data":[{"d":"2020-01-01","f":"1","c":"0"}]};'
+        quote = {'date':'2026-12-21','close':'101','previous':'100','dividend':'0'}
+        with patch.object(data, 'read_url', side_effect=read), patch.object(policy, 'tencent_session', return_value=quote):
+            result = policy.foreign_from_seed('SPY', now.date(), now, archive=archive)
+            self.assertEqual(result['bars'][-1], {'date':'2026-12-21','close':101.,'raw_close':101.})
+            quote.update(previous='99', dividend='1')
+            with self.assertRaisesRegex(policy.ReferenceConflict, '分红或拆股'):
+                policy.foreign_from_seed('SPY', now.date(), now, archive=archive)
 
     def test_refresh_blocks_missing_session_and_unrelated_price_revision(self):
         prior = {'bars': [dict(date='2026-12-16', raw_close=100., close=100.)]}

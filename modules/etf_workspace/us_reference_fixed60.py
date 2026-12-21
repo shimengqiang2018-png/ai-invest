@@ -18,17 +18,16 @@ from pathlib import Path
 from http.client import HTTPException
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
-import csv
 import gzip
-import io
 import json
 import math
+import re
 import statistics
 from urllib.parse import quote, urlencode
 
 from modules.etf_workspace import daily_plan_data as data
 from modules.etf_workspace import intraday_t_monitor as monitor
-from modules.etf_workspace.dbp.strategy.feeds import cached_cboe_term, prior_us_session
+from modules.etf_workspace.dbp.strategy.feeds import cached_cboe_term, cboe_history, prior_us_session
 
 from modules.etf_workspace.strategy_presentation import FIXED60 as VERSION, FIXED60_NAME as NAME
 
@@ -134,12 +133,36 @@ class ReferenceConflict(ValueError):
     """Do not bypass a known price or corporate-action conflict by switching feeds."""
 
 
-def foreign_from_seed(symbol, target, now, *, archive=None):
-    """Continue Yahoo levels with raw prices only across verified action-free days.
+def tencent_session(symbol, expected):
+    """Read a completed US cash session, never the separate after-hours field."""
+    ticker = {'QQQ': 'usQQQ.OQ', 'SPY': 'usSPY.AM'}[symbol]
+    url = f'https://web.ifzq.gtimg.cn/appstock/app/usfqkline/get?param={ticker},day,,,200,qfq'
+    node = data.read_json(url)['data'][ticker]
+    quote_row = node['qt'][ticker]
+    bar = node['qfqday'][-1]
+    if (bar[0] != expected or quote_row[2] != ticker[2:] or quote_row[35] != 'USD'
+            or not re.fullmatch(re.escape(expected) + r' 16:00:[0-5]\d', quote_row[30])):
+        raise ValueError('腾讯美股收盘标的或日期不符 '+symbol)
+    price, previous = Decimal(quote_row[3]), Decimal(quote_row[4])
+    if (not price.is_finite() or not previous.is_finite() or min(price, previous) <= 0
+            or price != Decimal(bar[2]) or not Decimal(bar[4]) <= price <= Decimal(bar[3])
+            or Decimal(bar[5]) <= 0):
+        raise ReferenceConflict('腾讯美股收盘价格异常 '+symbol)
+    cash = Decimal(0)
+    if len(bar) > 6:
+        event = bar[6]
+        if len(bar) != 7 or not isinstance(event, dict) or event.get('cqr') != expected or event.get('hgcgContent'):
+            raise ReferenceConflict('腾讯公司行动未核实 '+symbol)
+        match = re.fullmatch(r'每股分配(\d+(?:\.\d+)?)美元', str(event.get('FHcontent')))
+        if not match or Decimal(match[1]) <= 0:
+            raise ReferenceConflict('不支持的美股公司行动 '+symbol)
+        cash = Decimal(match[1])
+    return {'date': expected, 'close': str(price), 'previous': str(previous),
+            'dividend': str(cash), 'source': url, 'timestamp': quote_row[30]}
 
-    This is deliberately not Sina's additive forward adjustment. A new dividend
-    or split requires a refreshed Yahoo archive before recommendations resume.
-    """
+
+def foreign_from_seed(symbol, target, now, *, archive=None):
+    """Use raw closes only across action-free days after a verified snapshot."""
     if archive is None:
         with gzip.open(REFERENCE_SEED, 'rt') as f:
             archive = json.load(f)[symbol]
@@ -161,14 +184,40 @@ def foreign_from_seed(symbol, target, now, *, archive=None):
             if day in raw:
                 raise ValueError('海外原始价日期重复 '+symbol)
             raw[day] = float(row['c'])
-    if anchor not in raw or max(raw) < anchor or (target-date.fromisoformat(max(raw))).days > 7:
+    expected = prior_us_session(str(target))
+    updates = [u for u in archive.get('domestic_updates', []) if u['tencent']['date'] <= anchor]
+    if any(datetime.fromisoformat(u['retrieved_at']) > opening for u in updates):
+        raise ReferenceConflict('国内快照采集晚于盘前截止时间 '+symbol)
+    session = None
+    # The daily file can lag the quote by one session. For a maintained
+    # update the second closing quote is already stored in the snapshot.
+    last = max(raw, default=None)
+    lagging = last == prior_us_session(expected)
+    maintained = bool(updates and updates[-1]['tencent']['date'] == expected)
+    extend = anchor < expected and (lagging or last == expected)
+    if expected == prior_us_session(str(now.date())) and usable(expected) and ((lagging and maintained) or extend):
+        session = tencent_session(symbol, expected)
+        if anchor == expected:
+            proof = updates[-1]
+            if (any(Decimal(proof['tencent'][k]) != Decimal(session[k])
+                    for k in ('close', 'previous', 'dividend')) or proof['sina']['date'] != expected
+                    or Decimal(proof['sina']['close']) != Decimal(session['close'])
+                    or float(session['close']) != rows[-1]['raw_close']):
+                raise ReferenceConflict('国内收盘快照复核失败 '+symbol)
+        elif (Decimal(session['dividend']) or prior_us_session(expected) not in raw or
+              abs(float(session['previous']) - raw[prior_us_session(expected)]) > .0051):
+            raise ReferenceConflict('海外分红或拆股已发生，须更新复权快照 '+symbol)
+        if expected in raw and abs(raw[expected] - float(session['close'])) > .0051:
+            raise ReferenceConflict('新浪与腾讯美股收盘不一致 '+symbol)
+        raw[expected] = float(session['close'])
+    if anchor not in raw or (target-date.fromisoformat(max(raw))).days > 7:
         raise ValueError('海外续接日线缺失或过期 '+symbol)
     overlap = rows[-21:]
     if any(r['date'] not in raw for r in overlap):
         raise ValueError('海外历史核对区间缺失 '+symbol)
     if any(not math.isfinite(raw[r['date']]) or abs(raw[r['date']]/r['raw_close']-1) > .002
            for r in overlap):
-        raise ReferenceConflict('海外原始价与Yahoo历史不一致 '+symbol)
+        raise ReferenceConflict('海外原始价与归档历史不一致 '+symbol)
     factor_url = f'https://finance.sina.com.cn/us_stock/company/reinstatement/{symbol}_qfq.js'
     text = data.read_url(factor_url)
     factors, _ = json.JSONDecoder().raw_decode(text[text.index('{'):])
@@ -182,24 +231,31 @@ def foreign_from_seed(symbol, target, now, *, archive=None):
         return f,c
     # A refresh must actually incorporate a dividend, not just append its raw bar.
     # Only compare event dates, never substitute Sina's additive adjustment.
+    actions = {u['tencent']['date']: float(u['tencent']['dividend']) for u in updates}
     for left, right in zip(overlap, overlap[1:]):
         f0, c0 = event(left['date'])
         f1, c1 = event(right['date'])
         if f0 == f1 and c0 != c1 and math.isclose(
             left['close']/left['raw_close'], right['close']/right['raw_close'], rel_tol=1e-6
         ):
-            raise ReferenceConflict('Yahoo复权历史未反映分红 '+symbol+' '+right['date'])
+            raise ReferenceConflict('复权历史未反映分红 '+symbol+' '+right['date'])
+        if right['date'] in actions and (f0, c0) != (f1, c1):
+            if f0 != f1 or abs(c1-c0-actions[right['date']]) > .00051:
+                raise ReferenceConflict('新浪公司行动与国内收盘快照不符 '+symbol)
+    _check_known_actions(archive, archive, anchor)
     original = event(anchor)
     scale = rows[-1]['close']/raw[anchor]
     for day,value in sorted(raw.items()):
         if day <= anchor:continue
         if event(day) != original:
-            raise ReferenceConflict('海外分红或拆股已发生，须刷新Yahoo复权历史 '+symbol)
+            raise ReferenceConflict('海外分红或拆股已发生，须更新复权快照 '+symbol)
         if not math.isfinite(value) or value <= 0:raise ValueError('海外原始价无效')
         rows.append({'date':day,'close':value*scale,'raw_close':value})
-    return {'bars':rows,'source':url,'archive_source':archive['source'],
-            'factor_source':factor_url,'provider':'yahoo_archive_sina_action_free_continuation',
-            'live_provider':'sina','archive_cutoff':anchor,'cross_check_overlap':len(overlap),'independent_price_check':'last_21_archive_raw_closes_only'}
+    return {'bars': rows, 'source': url, 'archive_source': archive['source'],
+            'factor_source': factor_url, 'provider': 'domestic_verified' if updates else 'yahoo_archive_sina_action_free_continuation',
+            'live_provider': 'sina+tencent' if session else 'sina', 'archive_cutoff': anchor,
+            'domestic_updates': updates, 'tencent_session': session, 'cross_check_overlap': len(overlap),
+            'independent_price_check': 'last_21_archive_raw_closes_only'}
 
 
 def yahoo_history(symbol, target, now):
@@ -259,10 +315,31 @@ def foreign(symbol, target, now):
     except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, HTTPException) as primary:
         try:
             result = checked(yahoo_history(symbol, target, now))
+            # A live provider may still be serving yesterday's adjustment
+            # coefficients even though its raw close is already current.
+            with gzip.open(REFERENCE_SEED, 'rt') as fp:
+                archive = json.load(fp)[symbol]
+            _check_known_actions(archive, result, expected)
             return {**result, 'provider': 'yahoo', 'fallback_from': 'sina',
                     'independent_price_check': False}
         except ValueError as exc:
             raise ValueError(f'海外参考数据不可用 {symbol} 新浪 {str(primary)[:120]} ({exc})') from None
+
+
+def _check_known_actions(archive, candidate, expected):
+    dividends = [u['tencent'] for u in archive.get('domestic_updates', [])
+                 if u['tencent']['date'] <= expected and Decimal(u['tencent']['dividend'])]
+    if not dividends:
+        return
+    bars = {r['date']: r for r in candidate['bars']}
+    for action in dividends:
+        day = action['date']
+        left, right = bars.get(prior_us_session(day)), bars.get(day)
+        if not left or not right:
+            raise ReferenceConflict('备用历史缺少已核实的除息日 '+day)
+        implied = left['raw_close'] - left['close'] * right['raw_close'] / right['close']
+        if abs(implied - float(action['dividend'])) > .00051:
+            raise ReferenceConflict('备用复权价未反映已核实的分红 '+day)
 
 
 def macro(target, now):
@@ -272,22 +349,16 @@ def macro(target, now):
         raise ValueError('VIX尚未收盘')
     cached = cached_cboe_term(str(target), now)
     if cached is not None:
-        return {'date': expected, **cached, 'term': cached['VIX'] <= cached['VIX3M'],
-                'source': 'CBOE', 'via': 'dbp_prefetch'}
-    values = {}
-    stamp = available.strftime('%m/%d/%Y')
-    for code in ('VIX','VIX3M'):
-        url = f'https://cdn.cboe.com/api/global/us_indices/daily_prices/{code}_History.csv'
-        for r in csv.DictReader(io.StringIO(data.read_url(url))):
-            if r['DATE'] == stamp:
-                if code in values:
-                    raise ValueError('VIX日期重复')
-                values[code] = float(r['CLOSE'])
-    if len(values) != 2:
-        raise ValueError('VIX期限结构缺失或过期')
-    if any(not math.isfinite(v) or v <= 0 for v in values.values()):
-        raise ValueError('VIX期限结构无效')
-    return {'date':expected, **values, 'term':values['VIX'] <= values['VIX3M'], 'source':'CBOE'}
+        values, source = cached
+    else:
+        try:
+            long, _ = cboe_history('VIX3M', expected, read=data.read_url)
+            short, source = cboe_history('VIX', expected, read=data.read_url)
+        except (OSError, ValueError, KeyError, TypeError, HTTPException) as exc:
+            raise ValueError('VIX期限结构缺失或过期') from exc
+        values = {'VIX': short[expected], 'VIX3M': long[expected]}
+    return {'date': expected, **values, 'term': values['VIX'] <= values['VIX3M'],
+            'source': source, 'via': 'dbp_prefetch' if cached else 'direct'}
 
 
 def collect(account, target, now):
