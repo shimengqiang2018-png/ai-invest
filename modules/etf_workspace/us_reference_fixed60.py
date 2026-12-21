@@ -15,6 +15,7 @@ from copy import deepcopy
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from http.client import HTTPException
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 import csv
@@ -128,13 +129,15 @@ def domestic(symbol, cutoff, seed):
     return latest
 
 
-def foreign_from_seed(symbol, target, now):
+def foreign_from_seed(symbol, target, now, *, archive=None):
     """Continue Yahoo levels with raw prices only across verified action-free days.
 
     This is deliberately not Sina's additive forward adjustment. A new dividend
     or split requires a refreshed Yahoo archive before recommendations resume.
     """
-    with gzip.open(REFERENCE_SEED,'rt') as f:archive = json.load(f)[symbol]
+    if archive is None:
+        with gzip.open(REFERENCE_SEED, 'rt') as f:
+            archive = json.load(f)[symbol]
     opening = min(now,datetime.combine(target,time(9),monitor.CN))
     def usable(day):
         d = date.fromisoformat(day)
@@ -150,7 +153,8 @@ def foreign_from_seed(symbol, target, now):
     if anchor not in raw or max(raw) < anchor or (target-date.fromisoformat(max(raw))).days > 7:
         raise ValueError('海外续接日线缺失或过期 '+symbol)
     overlap = rows[-21:]
-    if any(r['date'] not in raw or abs(raw[r['date']]/r['raw_close']-1) > .002 for r in overlap):
+    if any(r['date'] not in raw or not math.isfinite(raw[r['date']])
+           or abs(raw[r['date']]/r['raw_close']-1) > .002 for r in overlap):
         raise ValueError('海外原始价与Yahoo历史不一致 '+symbol)
     factor_url = f'https://finance.sina.com.cn/us_stock/company/reinstatement/{symbol}_qfq.js'
     text = data.read_url(factor_url)
@@ -163,6 +167,15 @@ def foreign_from_seed(symbol, target, now):
         f,c = float(r['f']),float(r['c'])
         if not math.isfinite(f) or f <= 0 or not math.isfinite(c):raise ValueError('海外公司行动因子无效')
         return f,c
+    # A refresh must actually incorporate a dividend, not just append its raw bar.
+    # Only compare event dates, never substitute Sina's additive adjustment.
+    for left, right in zip(overlap, overlap[1:]):
+        f0, c0 = event(left['date'])
+        f1, c1 = event(right['date'])
+        if f0 == f1 and c0 != c1 and math.isclose(
+            left['close']/left['raw_close'], right['close']/right['raw_close'], rel_tol=1e-6
+        ):
+            raise ValueError('Yahoo复权历史未反映分红 '+symbol+' '+right['date'])
     original = event(anchor)
     scale = rows[-1]['close']/raw[anchor]
     for day,value in sorted(raw.items()):
@@ -176,32 +189,47 @@ def foreign_from_seed(symbol, target, now):
             'archive_cutoff':anchor,'cross_check_overlap':len(overlap),'independent_price_check':'last_21_archive_raw_closes_only'}
 
 
-def foreign(symbol, target, now):
+def yahoo_history(symbol, target, now):
+    """Fetch matching raw and adjusted closes for live use and archive refresh."""
+    opening = min(now, datetime.combine(target, time(9), monitor.CN))
+    ny = ZoneInfo('America/New_York')
     errors = []
-    for host in ('query1','query2'):
-        url = f'https://{host}.finance.yahoo.com/v8/finance/chart/{quote(symbol,safe="")}?'+urlencode({
-            'period1':int(datetime(2012,1,1,tzinfo=timezone.utc).timestamp()),
-            'period2':int(now.timestamp()),'interval':'1d','events':'div,splits'})
+    for host in ('query1', 'query2'):
+        url = f'https://{host}.finance.yahoo.com/v8/finance/chart/{quote(symbol, safe="")}?'+urlencode({
+            'period1': int(datetime(2012, 1, 1, tzinfo=timezone.utc).timestamp()),
+            'period2': int(now.timestamp()), 'interval': '1d', 'events': 'div,splits'})
         try:
-            response = data.read_json(url)['chart']['result'][0]
-            if response['meta']['exchangeTimezoneName'] != 'America/New_York':
-                raise ValueError('海外市场时区不符')
-            closes = response['indicators']['adjclose'][0]['adjclose']
+            chart = data.read_json(url)['chart']['result'][0]
+            if chart['meta']['exchangeTimezoneName'] != ny.key or chart['meta']['symbol'] != symbol:
+                raise ValueError('海外市场或标的不符')
+            adjusted = chart['indicators']['adjclose'][0]['adjclose']
+            raw = chart['indicators']['quote'][0]['close']
             rows = []
-            for stamp, close in zip(response['timestamp'], closes):
-                day = datetime.fromtimestamp(stamp, ZoneInfo('America/New_York')).date()
-                available = datetime.combine(day,time(16,15),ZoneInfo('America/New_York'))
-                if day < target and available < min(now,datetime.combine(target,time(9),monitor.CN)) and close is not None:
-                    rows.append({'date':str(day),'close':float(close)})
+            for stamp, price, close in zip(chart['timestamp'], raw, adjusted, strict=True):
+                day = datetime.fromtimestamp(stamp, ny).date()
+                if day >= target or datetime.combine(day, time(16, 15), ny) >= opening:
+                    continue
+                if rows and str(day) <= rows[-1]['date']:
+                    raise ValueError('海外日线日期重复或倒序')
+                if not all(math.isfinite(v) and v > 0 for v in (price, close)):
+                    raise ValueError('海外原始价或复权价无效')
+                rows.append({'date': str(day), 'close': float(close), 'raw_close': float(price)})
             if len(rows) < 500 or (target-date.fromisoformat(rows[-1]['date'])).days > 7:
                 raise ValueError('海外参考历史不足或过期')
-            return {'bars':rows,'source':url,'independent_price_check':False}
-        except Exception as exc:
-            errors.append(type(exc).__name__)
+            return {'bars': rows, 'source': url, 'retrieved_at': now.isoformat()}
+        except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, HTTPException) as exc:
+            errors.append(f'{host} {type(exc).__name__}')
+    raise ValueError(f'Yahoo {symbol} 数据不可用 ({", ".join(errors)})')
+
+
+def foreign(symbol, target, now):
     try:
-        return foreign_from_seed(symbol,target,now)
-    except Exception as exc:
-        raise ValueError('海外参考数据不可用 '+symbol+' '+str(exc)[:150]) from None
+        return {**yahoo_history(symbol, target, now), 'independent_price_check': False}
+    except ValueError as primary:
+        try:
+            return foreign_from_seed(symbol, target, now)
+        except Exception as exc:
+            raise ValueError(f'海外参考数据不可用 {symbol} {str(exc)[:150]} ({primary})') from None
 
 
 def macro(target, now):

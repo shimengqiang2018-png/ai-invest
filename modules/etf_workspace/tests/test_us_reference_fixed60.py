@@ -16,6 +16,7 @@ from modules.etf_workspace import daily_plan_data as data
 from modules.etf_workspace import activate_us_reference as activation
 from modules.etf_workspace.trading_workspace import PlanStore
 from modules.etf_workspace import us_reference_signal_generator as production
+from modules.etf_workspace import refresh_us60_references as refresh
 
 
 class Fixed60Tests(unittest.TestCase):
@@ -167,6 +168,48 @@ class Fixed60Tests(unittest.TestCase):
                 factors.append({'d':'2026-12-12','f':'1','c':'.5'})
                 with self.assertRaisesRegex(ValueError,'分红或拆股'):
                     policy.foreign_from_seed('QQQ',self.day,now)
+
+    def test_refresh_refuses_unadjusted_dividend_then_restores_server_fallback(self):
+        target = date(2026, 12, 21)
+        now = datetime(2026, 12, 21, 8, 55, tzinfo=monitor.CN)
+        days = [str(date(2026, 12, 18)-timedelta(days=i)) for i in reversed(range(502))]
+        rows = [{'date': d, 'raw_close': 100., 'close': 100.} for d in days]
+        prior = {s: {'bars': rows[:-1], 'source': 'Yahoo'} for s in ('QQQ', 'SPY')}
+        candidates = {s: {'bars': deepcopy(rows), 'source': 'Yahoo'} for s in prior}
+
+        def read(url):
+            if 'getDailyK' in url:
+                return 'var x=('+json.dumps([{'d': d, 'c': 100} for d in days])+');'
+            events = [{'d': '2020-01-01', 'f': 1, 'c': -1}]
+            if 'SPY' in url:
+                events.append({'d': days[-1], 'f': 1, 'c': 0})
+            return 'var x='+json.dumps({'data': events})+';'
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(data, 'read_url', side_effect=read):
+            path = Path(tmp)/'references.json.gz'
+            original = gzip.compress(json.dumps(prior).encode())
+            path.write_bytes(original)
+            with patch.object(policy, 'yahoo_history', side_effect=lambda s, *_: candidates[s]):
+                with self.assertRaisesRegex(ValueError, '未反映分红'):
+                    refresh.refresh(target, now, path)
+                self.assertEqual(path.read_bytes(), original)
+                for r in candidates['SPY']['bars'][:-1]:
+                    r['close'] = 99.
+                refresh.refresh(target, now, path)
+            with patch.object(policy, 'REFERENCE_SEED', path), patch.object(data, 'read_json', side_effect=OSError):
+                live = policy.foreign('SPY', target, now)
+            self.assertEqual(live['archive_cutoff'], '2026-12-18')
+            self.assertEqual([r['close'] for r in live['bars'][-2:]], [99., 100.])
+            self.assertEqual(live['cross_check_overlap'], 21)
+
+    def test_refresh_blocks_missing_session_and_unrelated_price_revision(self):
+        prior = {'bars': [dict(date='2026-12-16', raw_close=100., close=100.)]}
+        candidate = {'bars': prior['bars'] + [dict(date='2026-12-18', raw_close=99., close=99.)]}
+        with self.assertRaisesRegex(ValueError, '增量日线缺失'):
+            refresh._verify_history('SPY', prior, candidate, '2026-12-18')
+        candidate['bars'][0] = dict(prior['bars'][0], raw_close=102.)
+        with self.assertRaisesRegex(ValueError, '被修订'):
+            refresh._verify_history('SPY', prior, candidate, '2026-12-18')
 
 
 if __name__ == '__main__':unittest.main()

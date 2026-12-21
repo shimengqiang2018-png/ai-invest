@@ -176,6 +176,25 @@ class DailyTests(unittest.TestCase):
         old=self.store.all()
         result=gen.generate(self.store,date(2026,11,12),preview=True)
         self.assertEqual(result['status'],'failed');self.assertEqual(self.store.all(),old)
+
+    def test_timer_restart_after_deadline_never_opens_store_or_sends(self):
+        with patch.object(sys, 'argv', ['daily_plan_generator.py']), patch.object(gen, 'datetime') as clock, \
+             patch.object(gen, 'PlanStore') as store, patch.object(m, 'notify') as notify, patch('builtins.print') as out:
+            clock.now.return_value=datetime(2026,12,21,19,58,tzinfo=m.CN)
+            gen._run_main()
+            self.assertEqual(json.loads(out.call_args.args[0])['reason'], 'past_deadline')
+            store.assert_not_called()
+            notify.assert_not_called()
+
+    def test_failed_preview_is_not_a_production_notification(self):
+        args=['daily_plan_generator.py','--runtime',str(self.store.runtime),'--preview','--notify','feishu']
+        with patch.object(sys, 'argv', args), patch.object(m, 'notify') as notify, \
+             patch.object(gen, 'generate', return_value={'status':'failed','plan_date':'2026-12-21'}), \
+             patch('builtins.print'), self.assertRaises(SystemExit) as error:
+            gen._run_main()
+        self.assertEqual(error.exception.code, 1)
+        notify.assert_not_called()
+        self.assertIsNone(self.store.db.read_document(self.store.runtime/'analysis/2026-12-21/notification.json'))
     def test_entry_disabled_does_not_disable_exit(self):
         now=datetime(2026,11,12,10,tzinfo=m.CN);feed=m.Feed([],3.64,now)
         cfg={**self.cfg,'entry_enabled':False};r=m.assess({'etf':feed},{'position':{'side':'long','quantity':500,'entry':3.67}},cfg,now)

@@ -629,8 +629,20 @@ def generate_portfolio(store,target,now,preview,policy):
 
 def _run_main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runtime',default=str(monitor.DEFAULT_RUNTIME));p.add_argument('--config',default=str(monitor.DEFAULT_CONFIG));p.add_argument('--date',type=date.fromisoformat);p.add_argument('--preview',action='store_true');p.add_argument('--refresh-explanations',action='store_true');p.add_argument('--upgrade-confidence-policy',action='store_true');p.add_argument('--seed-account',type=Path);p.add_argument('--notify',choices=['console','wecom','feishu','all'],default=monitor.default_notification_channel('console'));args=p.parse_args()
+    if not (args.preview or args.date or args.seed_account or args.refresh_explanations or args.upgrade_confidence_policy):
+        now = datetime.now(monitor.CN)
+        if now.time() >= time(9, 10):
+            # A timer can fire again when services are restored after maintenance.
+            # Never turn a late activation into a publication or a new failure notice.
+            print(json.dumps({'status': 'skipped', 'plan_date': str(now.date()), 'reason': 'past_deadline'}))
+            return
     store=PlanStore(args.runtime,args.config);store.seed_config=args.config
-    lock=(store.runtime/'analysis.lock').open('a+');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    with (store.runtime/'analysis.lock').open('a+') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _execute(store, args)
+
+
+def _execute(store, args):
     if args.upgrade_confidence_policy:
         print(json.dumps(upgrade_confidence_policy(store,args.date or datetime.now(monitor.CN).date(),dry_run=args.preview),ensure_ascii=False));return
     if args.refresh_explanations:
@@ -639,7 +651,7 @@ def _run_main():
         if account_view(store):raise ValueError('账户已经配置，拒绝覆盖')
         save_account(store,{'account':json.loads(args.seed_account.read_text())});print('Account initialized');return
     result=generate(store,args.date,preview=args.preview)
-    if result['status'] not in ('preview','non_trading_day'):
+    if not args.preview and result['status'] not in ('preview','non_trading_day'):
         day=result['plan_date'];sent=store.runtime/'analysis'/day/'notification.json'
         if (monitor.storage.read_document(sent) or {}).get('status')!=result['status']:
             try:

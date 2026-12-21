@@ -30,3 +30,18 @@
 部署须从服务器当前版本复制新release，仅覆盖策略接入文件；保留线上其他工作台功能。SQLite使用在线备份接口，策略变更通过数据库文档层原子保存，同时保留原配置及修订。回滚时同时恢复旧策略文档和旧release；不得用数据库整体回滚抹除部署后新登记的真实成交。
 
 启用命令：`python3 modules/etf_workspace/activate_us_reference.py --runtime /var/lib/ai-invest-intraday --config modules/etf_workspace/config/intraday_513310.json`。仅切换信号，不接入券商下单。未通过研究收益回撤比2门槛，不把上线视作通过该门槛。
+
+## 海外参考快照维护（2026-12-21）
+
+本次将 QQQ、SPY 的 Yahoo 原始和复权收盘历史更新至 2026-12-18，每只 3,763 行。当天 SPY 的公司行动已包含在快照内。线上 Yahoo 接口返回 403 时，使用快照并核对新浪原始收盘价、公司行动因子。新增日期遇到分红或拆股仍会中止，不能按旧比例跨事件续算。若快照内近 21 日出现现金分红但复权比例未变化，也会拒绝使用。
+
+再次遇到此类拦截时，在可访问 Yahoo 的维护机上从仓库根目录执行以下命令。先核对公司行动和价格来源，再将通过校验的快照随正常版本发布。此命令不改变账户、策略或交易计划。
+
+```sh
+python3 -m modules.etf_workspace.refresh_us60_references
+python3 -m unittest modules.etf_workspace.tests.test_us_reference_fixed60
+```
+
+该命令检查上一美国交易日、增量日期连续性、旧历史原始价格和复权收益、双标的日期对齐及新浪末 21 个原始收盘价。两份历史同时通过才原子替换。历史异常时保留原件并调查，不以新浪加法复权覆盖 Yahoo 口径。
+
+09:10 后定时器重新激活会记录 skipped / past_deadline，不生成正式计划。明确指定日期的发布仍受原截止时间约束。盘后可用与生产相同的 runtime 和 config 运行 daily_plan_generator.py --date YYYY-MM-DD --preview --notify console。预览失败也不发送正式通知，不改变正式报告或策略状态。下一次按时正式生成成功才将策略状态置为 ready。
