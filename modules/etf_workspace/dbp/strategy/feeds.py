@@ -421,16 +421,26 @@ def _us_continuous(values):
 
 
 def etf(s, expected=None):
-    try:
-        values = _us_sessions(yahoo(s))
-        if expected and expected not in values:
-            raise RuntimeError(f"Yahoo {s} 缺少 {expected}")
-        if not _us_continuous(values):
-            raise RuntimeError(f"Yahoo {s} 美股交易日序列断档")
-        return values, "Yahoo"
-    except (RuntimeError, ValueError, OSError, KeyError):
-        ticker = {"QQQ": "usQQQ.OQ", "SPY": "usSPY.AM"}[s]
-        return _us_sessions({d: r[0] for d, r in tencent(ticker).items()}), "Tencent"
+    ticker = {"QQQ": "usQQQ.OQ", "SPY": "usSPY.AM"}[s]
+    # The configurable A-share fallback chain cannot serve US tickers.
+    providers = (
+        ("Tencent", lambda: {d: r[0] for d, r in _tencent_daily(ticker, "qfq").items()}),
+        ("Yahoo", lambda: yahoo(s)),
+    )
+    errors = []
+    for name, load in providers:
+        try:
+            with time_budget(TIMEOUT):
+                values = {d: positive(v) for d, v in _us_sessions(load()).items()
+                          if not expected or d <= expected}
+                if expected and expected not in values:
+                    raise ValueError(f"缺少 {expected}")
+                if len(values) < 21 or not _us_continuous(values):
+                    raise ValueError("美股交易日序列不足或断档")
+            return values, name
+        except (*TRANSIENT_ERRORS, RuntimeError, ValueError, KeyError, TypeError, IndexError) as exc:
+            errors.append(f"{name}: {_source_error(exc, 90)}")
+    raise RuntimeError(f"行情缺失 {s} ({'; '.join(errors)})")
 
 
 def ecb(s):
@@ -511,13 +521,38 @@ def fx_provenance(day, values, sources):
     return result
 
 
+def _sina_fx(name, day):
+    symbol = {"DEXUSEU": "fx_seurusd", "CNY=X": "fx_susdcny"}[name]
+    text = _fetch_single("https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/"
+                         f"var%20_data=/NewForexService.getDayKLine?symbol={symbol}")
+    body, _ = json.JSONDecoder().raw_decode(text.split("=(", 1)[1])
+    if not isinstance(body, str):
+        raise ValueError("新浪汇率格式异常")
+    rows = {}
+    # Sina sends the entire history and sometimes today's unfinished candle.
+    for line in body.rstrip("|").split("|")[-SERIES_KEEP:]:
+        stamp, opening, low, high, close, *_ = line.split(",")
+        d = date.fromisoformat(stamp)
+        if stamp != d.isoformat():
+            raise ValueError("新浪汇率日期格式异常")
+        if (day and stamp >= day) or d.weekday() >= 5:
+            continue
+        o, lo, hi, c = map(positive, (opening, low, high, close))
+        if stamp in rows or not lo <= min(o, c) <= max(o, c) <= hi:
+            raise ValueError(f"新浪汇率日线异常 {stamp}")
+        rows[stamp] = c
+    return rows
+
+
 def currency(s, day=None):
     if s == "DEXUSEU":
-        providers = (("ECB", lambda: ecb("USD")), ("ECB XML", lambda: _ecb_reference_rates(s)),
+        providers = (("Sina EURUSD", lambda: _sina_fx(s, day)),
+                     ("ECB", lambda: ecb("USD")), ("ECB XML", lambda: _ecb_reference_rates(s)),
                      ("FRED", _fred_eur))
     elif s == "CNY=X":
-        providers = (("Yahoo", lambda: yahoo(s)), ("ECB cross", _ecb_cross),
-                     ("ECB XML cross", lambda: _ecb_reference_rates(s)))
+        providers = (("Sina USDCNY", lambda: _sina_fx(s, day)),
+                     ("ECB cross", _ecb_cross), ("ECB XML cross", lambda: _ecb_reference_rates(s)),
+                     ("Yahoo", lambda: yahoo(s)))
     else:
         raise ValueError(f"不支持的汇率 {s}")
     errors = []
@@ -736,8 +771,9 @@ class OverseasSources(dict):
         self.fetched_at = fetched_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _read_overseas_cache(day, anchors=None):
-    path = _overseas_cache_path(day)
+def _read_overseas_cache(day, anchors=None, *, path=None):
+    if path is None:
+        path = _overseas_cache_path(day)
     if path is None or not path.exists():
         return None
     try:
@@ -753,8 +789,28 @@ def _read_overseas_cache(day, anchors=None):
         if fetched.tzinfo is None or fetched > datetime.now(timezone.utc):
             return None
         return values, OverseasSources(sources, payload["fetched_at"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
         return None
+
+
+def cached_cboe_term(day, now):
+    """Read only the official same-session index closes from the prefetch."""
+    from ..store import default_runtime
+
+    path = default_runtime() / "cache" / f"overseas-{day}.json"
+    cached = _read_overseas_cache(day, path=path)
+    if cached is None:
+        return None
+    values, sources = cached
+    expected = prior_us_session(day)
+    fetched = datetime.fromisoformat(sources.fetched_at)
+    close = datetime.fromisoformat(expected + "T16:15").replace(tzinfo=ZoneInfo("America/New_York"))
+    if not close < fetched <= now or fetched.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat() != day:
+        return None
+    codes = ("VIX", "VIX3M")
+    if any(sources.get(s) != "CBOE" for s in codes):
+        return None
+    return {s: positive(values[s][expected]) for s in codes}
 
 
 def _write_overseas_cache(day, values, sources):

@@ -196,11 +196,50 @@ class Fixed60Tests(unittest.TestCase):
                 for r in candidates['SPY']['bars'][:-1]:
                     r['close'] = 99.
                 refresh.refresh(target, now, path)
-            with patch.object(policy, 'REFERENCE_SEED', path), patch.object(data, 'read_json', side_effect=OSError):
+            with patch.object(policy, 'REFERENCE_SEED', path), patch.object(policy, 'yahoo_history') as remote:
                 live = policy.foreign('SPY', target, now)
+                remote.assert_not_called()
             self.assertEqual(live['archive_cutoff'], '2026-12-18')
             self.assertEqual([r['close'] for r in live['bars'][-2:]], [99., 100.])
             self.assertEqual(live['cross_check_overlap'], 21)
+
+    def test_foreign_recovers_from_network_failure_but_not_price_conflict(self):
+        now = datetime(2026, 12, 16, 9, tzinfo=monitor.CN)
+        prior = self.cutoff
+        days = [prior]
+        for _ in range(26):
+            days.append(policy.prior_us_session(days[-1]))
+        bars = [{'date': d, 'close': 10.} for d in reversed(days)]
+        with patch.object(policy, 'foreign_from_seed', side_effect=TimeoutError) as cn, \
+             patch.object(policy, 'yahoo_history', return_value={'bars': bars}) as remote:
+            self.assertEqual(policy.foreign('QQQ', self.day, now)['fallback_from'], 'sina')
+            bars.pop()
+            with self.assertRaisesRegex(ValueError, '最近美股收盘'):
+                policy.foreign('QQQ', self.day, now)
+            cn.side_effect = policy.ReferenceConflict('分红冲突')
+            with self.assertRaisesRegex(ValueError, '分红冲突'):
+                policy.foreign('QQQ', self.day, now)
+            self.assertEqual(remote.call_count, 2)
+
+    def test_macro_reads_only_same_day_official_prefetch_and_rejects_stale_online(self):
+        from modules.etf_workspace.dbp.strategy import feeds
+        now = datetime(2026, 12, 16, 9, tzinfo=monitor.CN)
+        values = {s: {self.cutoff: 15.} for s in feeds.OVERSEAS_EQUITY_VOL}
+        for s in feeds.FX_LAGS:
+            values[s] = {str(self.day-timedelta(days=i)): 1. for i in range(1, 40)}
+        labels = feeds.OverseasSources({s: 'CBOE' for s in values}, now.isoformat())
+        with tempfile.TemporaryDirectory() as tmp, patch.dict('os.environ', {'ETF_DBP_RUNTIME': tmp}), \
+             patch.object(feeds, 'datetime', wraps=datetime) as clock, patch.object(data, 'read_url') as remote:
+            clock.now.return_value = now
+            feeds._write_overseas_cache(str(self.day), values, labels)
+            self.assertEqual(policy.macro(self.day, now)['via'], 'dbp_prefetch')
+            remote.assert_not_called()
+            labels['VIX3M'] = 'Yahoo'
+            feeds._write_overseas_cache(str(self.day), values, labels)
+            remote.return_value = 'DATE,CLOSE\n12/14/2026,12\n'
+            with self.assertRaisesRegex(ValueError, '过期'):
+                policy.macro(self.day, now)
+            remote.assert_called()
 
     def test_refresh_blocks_missing_session_and_unrelated_price_revision(self):
         prior = {'bars': [dict(date='2026-12-16', raw_close=100., close=100.)]}

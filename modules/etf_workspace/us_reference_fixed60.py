@@ -28,6 +28,7 @@ from urllib.parse import quote, urlencode
 
 from modules.etf_workspace import daily_plan_data as data
 from modules.etf_workspace import intraday_t_monitor as monitor
+from modules.etf_workspace.dbp.strategy.feeds import cached_cboe_term, prior_us_session
 
 from modules.etf_workspace.strategy_presentation import FIXED60 as VERSION, FIXED60_NAME as NAME
 
@@ -129,6 +130,10 @@ def domestic(symbol, cutoff, seed):
     return latest
 
 
+class ReferenceConflict(ValueError):
+    """Do not bypass a known price or corporate-action conflict by switching feeds."""
+
+
 def foreign_from_seed(symbol, target, now, *, archive=None):
     """Continue Yahoo levels with raw prices only across verified action-free days.
 
@@ -148,14 +153,22 @@ def foreign_from_seed(symbol, target, now, *, archive=None):
     anchor = rows[-1]['date']
     url = f'https://stock.finance.sina.com.cn/usstock/api/jsonp.php/var%20_data=/US_MinKService.getDailyK?symbol={symbol}'
     body = data.read_url(url)
-    raw, _ = json.JSONDecoder().raw_decode(body[body.index('([')+1:])
-    raw = {r['d']:float(r['c']) for r in raw if usable(r['d'])}
+    daily_rows, _ = json.JSONDecoder().raw_decode(body[body.index('([')+1:])
+    raw = {}
+    for row in daily_rows:
+        day = row['d']
+        if usable(day):
+            if day in raw:
+                raise ValueError('海外原始价日期重复 '+symbol)
+            raw[day] = float(row['c'])
     if anchor not in raw or max(raw) < anchor or (target-date.fromisoformat(max(raw))).days > 7:
         raise ValueError('海外续接日线缺失或过期 '+symbol)
     overlap = rows[-21:]
-    if any(r['date'] not in raw or not math.isfinite(raw[r['date']])
-           or abs(raw[r['date']]/r['raw_close']-1) > .002 for r in overlap):
-        raise ValueError('海外原始价与Yahoo历史不一致 '+symbol)
+    if any(r['date'] not in raw for r in overlap):
+        raise ValueError('海外历史核对区间缺失 '+symbol)
+    if any(not math.isfinite(raw[r['date']]) or abs(raw[r['date']]/r['raw_close']-1) > .002
+           for r in overlap):
+        raise ReferenceConflict('海外原始价与Yahoo历史不一致 '+symbol)
     factor_url = f'https://finance.sina.com.cn/us_stock/company/reinstatement/{symbol}_qfq.js'
     text = data.read_url(factor_url)
     factors, _ = json.JSONDecoder().raw_decode(text[text.index('{'):])
@@ -175,18 +188,18 @@ def foreign_from_seed(symbol, target, now, *, archive=None):
         if f0 == f1 and c0 != c1 and math.isclose(
             left['close']/left['raw_close'], right['close']/right['raw_close'], rel_tol=1e-6
         ):
-            raise ValueError('Yahoo复权历史未反映分红 '+symbol+' '+right['date'])
+            raise ReferenceConflict('Yahoo复权历史未反映分红 '+symbol+' '+right['date'])
     original = event(anchor)
     scale = rows[-1]['close']/raw[anchor]
     for day,value in sorted(raw.items()):
         if day <= anchor:continue
         if event(day) != original:
-            raise ValueError('海外分红或拆股已发生，须刷新Yahoo复权历史 '+symbol)
+            raise ReferenceConflict('海外分红或拆股已发生，须刷新Yahoo复权历史 '+symbol)
         if not math.isfinite(value) or value <= 0:raise ValueError('海外原始价无效')
         rows.append({'date':day,'close':value*scale,'raw_close':value})
     return {'bars':rows,'source':url,'archive_source':archive['source'],
             'factor_source':factor_url,'provider':'yahoo_archive_sina_action_free_continuation',
-            'archive_cutoff':anchor,'cross_check_overlap':len(overlap),'independent_price_check':'last_21_archive_raw_closes_only'}
+            'live_provider':'sina','archive_cutoff':anchor,'cross_check_overlap':len(overlap),'independent_price_check':'last_21_archive_raw_closes_only'}
 
 
 def yahoo_history(symbol, target, now):
@@ -223,34 +236,58 @@ def yahoo_history(symbol, target, now):
 
 
 def foreign(symbol, target, now):
+    expected = prior_us_session(str(target))
+
+    def checked(result):
+        bars = result['bars']
+        if bars[-1]['date'] != expected:
+            raise ValueError('缺少最近美股收盘 '+expected)
+        anchor = result.get('archive_cutoff') or bars[-26]['date']
+        cursor = expected
+        for row in reversed(bars):
+            if row['date'] != cursor:
+                raise ValueError('海外参考日线断档 '+cursor)
+            if cursor == anchor:
+                break
+            cursor = prior_us_session(cursor)
+        return result
+
     try:
-        return {**yahoo_history(symbol, target, now), 'independent_price_check': False}
-    except ValueError as primary:
+        return checked(foreign_from_seed(symbol, target, now))
+    except ReferenceConflict:
+        raise
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, HTTPException) as primary:
         try:
-            return foreign_from_seed(symbol, target, now)
-        except Exception as exc:
-            raise ValueError(f'海外参考数据不可用 {symbol} {str(exc)[:150]} ({primary})') from None
+            result = checked(yahoo_history(symbol, target, now))
+            return {**result, 'provider': 'yahoo', 'fallback_from': 'sina',
+                    'independent_price_check': False}
+        except ValueError as exc:
+            raise ValueError(f'海外参考数据不可用 {symbol} 新浪 {str(primary)[:120]} ({exc})') from None
 
 
 def macro(target, now):
-    series = {}
+    expected = prior_us_session(str(target))
+    available = datetime.combine(date.fromisoformat(expected), time(16,15), ZoneInfo('America/New_York'))
+    if available >= now:
+        raise ValueError('VIX尚未收盘')
+    cached = cached_cboe_term(str(target), now)
+    if cached is not None:
+        return {'date': expected, **cached, 'term': cached['VIX'] <= cached['VIX3M'],
+                'source': 'CBOE', 'via': 'dbp_prefetch'}
+    values = {}
+    stamp = available.strftime('%m/%d/%Y')
     for code in ('VIX','VIX3M'):
         url = f'https://cdn.cboe.com/api/global/us_indices/daily_prices/{code}_History.csv'
-        rows = {}
         for r in csv.DictReader(io.StringIO(data.read_url(url))):
-            day = datetime.strptime(r['DATE'],'%m/%d/%Y').date()
-            available = datetime.combine(day,time(16,15),ZoneInfo('America/New_York'))
-            if day < target and available < now:
-                rows[str(day)] = float(r['CLOSE'])
-        series[code] = rows
-    common = sorted(set(series['VIX']) & set(series['VIX3M']))
-    if not common or (target-date.fromisoformat(common[-1])).days > 7:
+            if r['DATE'] == stamp:
+                if code in values:
+                    raise ValueError('VIX日期重复')
+                values[code] = float(r['CLOSE'])
+    if len(values) != 2:
         raise ValueError('VIX期限结构缺失或过期')
-    day = common[-1]
-    values = {k:r[day] for k,r in series.items()}
     if any(not math.isfinite(v) or v <= 0 for v in values.values()):
         raise ValueError('VIX期限结构无效')
-    return {'date':day, **values, 'term':values['VIX'] <= values['VIX3M'], 'source':'CBOE'}
+    return {'date':expected, **values, 'term':values['VIX'] <= values['VIX3M'], 'source':'CBOE'}
 
 
 def collect(account, target, now):

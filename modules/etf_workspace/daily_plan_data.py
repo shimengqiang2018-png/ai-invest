@@ -8,6 +8,7 @@ if __package__ in (None, ""):
     _sys.path[:0] = [str(_module_repository), str(_module_repository / "tools")]
 
 from datetime import date, datetime, timedelta
+from http.client import HTTPException
 import html
 import json
 import math
@@ -130,36 +131,49 @@ def overnight(symbol, now):
             'closes':closes[-5:]}
 
 
+def _regional_overnight(symbol, now):
+    if symbol == 'NQ=F':
+        f=monitor.fetch_sina_futures(symbol,now)
+        if now-f.quote_at>timedelta(days=5):raise ValueError('期货采样过期')
+        return {'symbol':symbol,'price':f.price,'at':f.quote_at.isoformat(),'source':'https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_data=/GlobalFuturesService.getGlobalFuturesMinLine?symbol=NQ','provider':'sina','volume_note':'分钟价格采样，不提供可靠成交量，不作为成交量确认依据'}
+    if symbol == 'USDCNY=X':
+        url='https://qt.gtimg.cn/q=whUSDCNY'
+        with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=12) as r:raw=r.read().decode('gb18030')
+        parts=raw.split('"')[1].split('~');at=datetime.strptime(parts[5],'%Y%m%d%H%M%S').replace(tzinfo=monitor.CN)
+        if at>now+timedelta(minutes=2) or now-at>timedelta(days=5):raise ValueError('人民币行情过期')
+        return {'symbol':symbol,'price':monitor.valid_number(parts[3]),'at':at.isoformat(),'source':url,'provider':'tencent'}
+    if symbol in ('000660.KS','005930.KS'):
+        f=monitor.fetch_naver_korea(symbol,now)
+        if f.quote_at>now+timedelta(minutes=2) or now-f.quote_at>timedelta(days=5):raise ValueError('韩股行情过期')
+        return {'symbol':symbol,'price':f.price,'previous':f.previous,'at':f.quote_at.isoformat(),
+                'return_1d':f.price/f.previous-1 if f.previous else None,'source':f'https://api.stock.naver.com/chart/domestic/item/{symbol[:6]}?periodType=day','provider':'naver'}
+    if symbol in ('^IXIC','^SOX'):
+        code='usIXIC' if symbol=='^IXIC' else 'usSOXX'
+        url='https://qt.gtimg.cn/q='+code
+        req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'})
+        with urllib.request.urlopen(req,timeout=12) as r:raw=r.read().decode('gb18030')
+        parts=raw.split('"')[1].split('~')
+        from zoneinfo import ZoneInfo
+        at=datetime.strptime(parts[30],'%Y-%m-%d %H:%M:%S').replace(tzinfo=ZoneInfo('America/New_York')).astimezone(monitor.CN)
+        if at>now+timedelta(minutes=2) or now-at>timedelta(days=5):raise ValueError('美国行情过期')
+        price,previous=monitor.valid_number(parts[3]),monitor.valid_number(parts[4])
+        return {'symbol':symbol if symbol=='^IXIC' else 'SOXX','requested_symbol':symbol,'name':parts[1],
+                'price':price,'previous':previous,'return_1d':price/previous-1,'at':at.isoformat(),'source':url,'provider':'tencent',
+                'proxy_note':None if symbol=='^IXIC' else 'SOXX半导体ETF代理，仅反映相关行业走势，不是费城半导体指数本身'}
+    raise ValueError('不支持的参考代码 '+symbol)
+
+
 def overnight_resilient(symbol, now):
+    if symbol in ('NQ=F', 'USDCNY=X', '^IXIC'):
+        try:
+            return _regional_overnight(symbol, now)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, HTTPException):
+            return {**overnight(symbol, now), 'provider': 'yahoo',
+                    'fallback_from': 'sina' if symbol == 'NQ=F' else 'tencent'}
+    # SOXX is a proxy, so it cannot take precedence over an actual SOX quote.
     try:
-        return overnight(symbol,now)
-    except Exception:
-        if symbol == 'NQ=F':
-            f=monitor.fetch_sina_futures(symbol,now)
-            if now-f.quote_at>timedelta(days=5):raise ValueError('期货备用采样过期')
-            return {'symbol':symbol,'price':f.price,'at':f.quote_at.isoformat(),'source':'https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_data=/GlobalFuturesService.getGlobalFuturesMinLine?symbol=NQ','provider':'sina','volume_note':'分钟价格采样，不提供可靠成交量，不作为成交量确认依据','fallback_from':'yahoo'}
-        if symbol == 'USDCNY=X':
-            url='https://qt.gtimg.cn/q=whUSDCNY'
-            with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=12) as r:raw=r.read().decode('gb18030')
-            parts=raw.split('"')[1].split('~');at=datetime.strptime(parts[5],'%Y%m%d%H%M%S').replace(tzinfo=monitor.CN)
-            if at>now+timedelta(minutes=2) or now-at>timedelta(days=5):raise ValueError('人民币备用行情过期')
-            return {'symbol':symbol,'price':monitor.valid_number(parts[3]),'at':at.isoformat(),'source':url,'provider':'tencent','fallback_from':'yahoo'}
-        if symbol in ('000660.KS','005930.KS'):
-            f=monitor.fetch_naver_korea(symbol,now)
-            if f.quote_at>now+timedelta(minutes=2) or now-f.quote_at>timedelta(days=5):raise ValueError('韩股备用行情过期')
-            return {'symbol':symbol,'price':f.price,'previous':f.previous,'at':f.quote_at.isoformat(),
-                    'return_1d':f.price/f.previous-1 if f.previous else None,'source':f'https://api.stock.naver.com/chart/domestic/item/{symbol[:6]}?periodType=day','provider':'naver','fallback_from':'yahoo'}
-        if symbol in ('^IXIC','^SOX'):
-            code='usIXIC' if symbol=='^IXIC' else 'usSOXX'
-            url='https://qt.gtimg.cn/q='+code
-            req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'})
-            with urllib.request.urlopen(req,timeout=12) as r:raw=r.read().decode('gb18030')
-            parts=raw.split('"')[1].split('~')
-            from zoneinfo import ZoneInfo
-            at=datetime.strptime(parts[30],'%Y-%m-%d %H:%M:%S').replace(tzinfo=ZoneInfo('America/New_York')).astimezone(monitor.CN)
-            if at>now+timedelta(minutes=2) or now-at>timedelta(days=5):raise ValueError('美国备用行情过期')
-            price,previous=monitor.valid_number(parts[3]),monitor.valid_number(parts[4])
-            return {'symbol':symbol if symbol=='^IXIC' else 'SOXX','requested_symbol':symbol,'name':parts[1],
-                    'price':price,'previous':previous,'return_1d':price/previous-1,'at':at.isoformat(),'source':url,'provider':'tencent',
-                    'proxy_note':None if symbol=='^IXIC' else 'SOXX半导体ETF代理，仅反映相关行业走势，不是费城半导体指数本身','fallback_from':'yahoo'}
-        raise
+        return overnight(symbol, now)
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, HTTPException):
+        if symbol not in ('^SOX', '000660.KS', '005930.KS'):
+            raise
+        return {**_regional_overnight(symbol, now), 'fallback_from': 'yahoo'}

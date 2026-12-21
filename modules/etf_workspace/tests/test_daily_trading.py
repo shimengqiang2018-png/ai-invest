@@ -200,7 +200,24 @@ class DailyTests(unittest.TestCase):
         cfg={**self.cfg,'entry_enabled':False};r=m.assess({'etf':feed},{'position':{'side':'long','quantity':500,'entry':3.67}},cfg,now)
         self.assertIn('LONG_STOP',[x['kind'] for x in r['events']])
         r=m.assess({'etf':feed},{},cfg,now);self.assertEqual(r['status'],'analysis_observe')
-    def test_futures_fallback_uses_real_price_samples_without_inventing_volume(self):
+    def test_domestic_reference_priority_and_stale_futures_backup(self):
+        now = datetime(2026, 12, 21, 10, tzinfo=m.CN)
+        feed = m.Feed([], 110., now, source='sina-futures-price-samples')
+        with patch.object(m, 'fetch_sina_futures', return_value=feed), \
+             patch.object(m, 'fetch_yahoo_korea', return_value=m.Feed([], 111., now)) as backup, \
+             patch.object(data, 'overnight') as remote:
+            self.assertEqual(data.overnight_resilient('NQ=F', now)['provider'], 'sina')
+            remote.assert_not_called()
+            self.assertIs(m.fetch_nasdaq_futures('NQ=F', now), feed)
+            backup.assert_not_called()
+            feed.quote_at -= timedelta(minutes=3)
+            self.assertEqual(m.fetch_nasdaq_futures('NQ=F', now).price, 111.)
+            backup.assert_called_once()
+            with patch.object(data, '_regional_overnight', side_effect=TimeoutError):
+                remote.return_value = {'price': 7}
+                self.assertEqual(data.overnight_resilient('USDCNY=X', now)['fallback_from'], 'tencent')
+
+    def test_futures_uses_real_price_samples_without_inventing_volume(self):
         now=datetime(2026,11,12,10,0,20,tzinfo=m.CN);rows=[]
         for i in range(20):
             at=now.replace(hour=9,minute=41,second=0)+timedelta(minutes=i)

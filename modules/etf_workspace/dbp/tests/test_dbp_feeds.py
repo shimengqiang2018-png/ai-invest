@@ -740,9 +740,42 @@ class OverseasHolidayTests(unittest.TestCase):
             self.assertEqual(got_sources["QQQ"], "cache-test")
             self.assertEqual(got["QQQ"], values["QQQ"])
 
-    def test_dexuseu_prefers_ecb_without_waiting_for_fred(self):
+    def test_tencent_us_only_uses_yahoo_if_date_window_is_incomplete(self):
+        latest = "2026-12-18"
+        values = {latest: 700.}
+        for _ in range(25):
+            values[feeds.prior_us_session(min(values))] = 699.
+        quotes = {day: (price, price, 100) for day, price in values.items()}
+        with patch.object(feeds, "_tencent_daily", return_value=quotes) as cn, \
+             patch.object(feeds, "yahoo", return_value=values) as backup:
+            self.assertEqual(feeds.etf("SPY", latest), (values, "Tencent"))
+            cn.assert_called_once_with("usSPY.AM", "qfq")
+            backup.assert_not_called()
+            del quotes["2026-12-17"]
+            self.assertEqual(feeds.etf("SPY", latest), (values, "Yahoo"))
+            backup.side_effect = TimeoutError()
+            with self.assertRaisesRegex(RuntimeError, "Tencent.*Yahoo"):
+                feeds.etf("SPY", latest)
+
+    def test_sina_fx_uses_closed_days_only_and_original_lags(self):
+        from datetime import date, timedelta
+        day = "2026-12-21"
+        dates = [str(date.fromisoformat(day)-timedelta(days=i)) for i in reversed(range(55))]
+        body = "|".join(f"{d},1.2,1.1,1.4,1.25," for d in dates)
+        with patch.object(feeds, "_fetch_once", return_value='var _data=("' + body + '");') as fetch:
+            eur, e = feeds.currency("DEXUSEU", day)
+            cny, c = feeds.currency("CNY=X", day)
+        self.assertEqual((e, c), ("Sina EURUSD", "Sina USDCNY"))
+        self.assertEqual(fetch.call_count, 2)
+        self.assertTrue(fetch.call_args_list[0].args[0].endswith("symbol=fx_seurusd"))
+        self.assertTrue(fetch.call_args_list[1].args[0].endswith("symbol=fx_susdcny"))
+        self.assertNotIn(day, cny)
+        self.assertEqual(feeds._fx_window(day, "DEXUSEU", eur)[1][-1], ["2026-12-11", 1.25])
+        self.assertEqual(feeds._fx_window(day, "CNY=X", cny)[1][-1], ["2026-12-18", 1.25])
+
+    def test_dexuseu_uses_ecb_after_sina_outage(self):
         values = {f"2026-11-{i:02d}": 1.1 for i in range(1, 22)}
-        with patch.object(feeds, "ecb", return_value=values) as ecb, patch.object(
+        with patch.object(feeds, "_sina_fx", side_effect=TimeoutError), patch.object(feeds, "ecb", return_value=values) as ecb, patch.object(
             feeds, "fetch", side_effect=AssertionError("FRED should not be called")
         ):
             seq, source = feeds.currency("DEXUSEU")
@@ -769,7 +802,7 @@ class OverseasHolidayTests(unittest.TestCase):
         ) as fetch:
             eur, eur_source = feeds.currency("DEXUSEU", dates[0])
             cny, cny_source = feeds.currency("CNY=X", dates[0])
-        self.assertEqual(fetch.call_count, 4)
+        self.assertEqual(fetch.call_count, 6)
         self.assertEqual((eur_source, cny_source), ("ECB XML", "ECB XML cross"))
         proof = feeds.fx_provenance(dates[0], {"DEXUSEU": eur, "CNY=X": cny},
                                     {"DEXUSEU": eur_source, "CNY=X": cny_source})

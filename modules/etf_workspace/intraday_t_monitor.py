@@ -49,7 +49,7 @@ REFERENCE_CATALOG = {
     "shanghai": {"name": "上证指数", "source": "tencent", "symbol": "sh000001"},
     "hynix": {"name": "SK海力士", "source": "korea", "symbol": "000660.KS"},
     "samsung": {"name": "三星电子", "source": "korea", "symbol": "005930.KS"},
-    "nasdaq_futures": {"name": "纳指期货", "source": "yahoo", "symbol": "NQ=F"},
+    "nasdaq_futures": {"name": "纳指期货", "source": "sina", "symbol": "NQ=F"},
     "securities_index": {"name":"证券公司指数","source":"tencent","symbol":"sz399975"},
     "banking": {"name":"中证银行","source":"tencent","symbol":"sz399986"},
     "biomed": {"name":"A股生物医药ETF（情绪代理）","source":"tencent","symbol":"sh512290"},
@@ -296,8 +296,12 @@ def fetch_naver_korea(symbol, now):
 
 
 def fetch_korea(symbol, now):
+    return _fresh_with_yahoo_backup(fetch_naver_korea, symbol, now)
+
+
+def _fresh_with_yahoo_backup(load, symbol, now):
     try:
-        primary=fetch_naver_korea(symbol,now)
+        primary=load(symbol,now)
     except Exception:
         return fetch_yahoo_korea(symbol,now)
     if fresh_quote(primary,now,{'quote_max_age_seconds':120}):return primary
@@ -348,13 +352,7 @@ def fetch_sina_futures(symbol, now):
 
 
 def fetch_nasdaq_futures(symbol, now):
-    try:
-        feed = fetch_yahoo_korea(symbol, now)
-        if not fresh_quote(feed, now, {"quote_max_age_seconds":120}):
-            raise ValueError("期货主源延迟，尝试备用源")
-        return feed
-    except Exception:
-        return fetch_sina_futures(symbol, now)
+    return _fresh_with_yahoo_backup(fetch_sina_futures, symbol, now)
 
 
 def reference_specs(cfg):
