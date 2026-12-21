@@ -192,7 +192,8 @@ def apply(positions, cash, fills):
 
 def trace(plan, tapes, fills, high, *, previous=None):
     positions = plan["opening"].copy()
-    cash = D(plan["opening_cash"]) + D(plan["receivable"])
+    cash = D(plan["opening_cash"])
+    receivable = D(plan["receivable"])
     prices = {s: D(str(price)) for s, price in plan["prices"].items()}
     groups = {}
     for f in fills:
@@ -210,7 +211,7 @@ def trace(plan, tapes, fills, high, *, previous=None):
         for s in positions:
             if stamp in tapes[s]:
                 prices[s] = D(str(tapes[s][stamp][0]))
-        nav = cash + sum(prices[s] * n for s, n in positions.items())
+        nav = cash + receivable + sum(prices[s] * n for s, n in positions.items())
         peak = max(peak, nav)
         worst = max(worst, risk.drawdown(peak, nav))
         values.append((stamp, float(nav)))

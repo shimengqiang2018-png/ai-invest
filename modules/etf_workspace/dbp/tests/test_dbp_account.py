@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from decimal import Decimal as D
 
-from modules.etf_workspace.dbp import account
+from modules.etf_workspace.dbp import account, paper
 from modules.etf_workspace.dbp.store import Store
 
 
@@ -252,6 +252,35 @@ class CorporateActionTests(unittest.TestCase):
             paper = account.portfolio(store, "paper", {})
             self.assertEqual(paper["positions"], {})
             self.assertEqual(D(paper["cash"]), D("60000.00"))
+
+    def test_bond_etf_ex_date_preserves_nav_until_exchange_payment(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = _store(d)
+            _buy(store, "paper", sym="511260", d="2026-12-21", n=100, px="136.784")
+            def value(day, price):
+                return account.portfolio(store, "paper", {"511260": price}, as_of=day)
+
+            before = value("2026-12-21", "136.784")
+            for day in ("2026-12-22", "2026-12-23", "2026-12-24"):
+                ex = value(day, "134.7459")
+                self.assertEqual(D(ex["exact_due"]), D("203.81"))
+                self.assertEqual(D(ex["exact_cash"]), D(before["exact_cash"]))
+                self.assertEqual(D(ex["exact_nav"]), D(before["exact_nav"]))
+            paid = value("2026-12-25", "134.7459")
+            self.assertEqual(D(paid["exact_cash"]), D(before["exact_cash"]) + D("203.81"))
+            self.assertEqual(D(paid["exact_due"]), 0)
+            self.assertEqual(D(paid["exact_nav"]), D(before["exact_nav"]))
+
+    def test_minute_trace_counts_receivable_in_nav_but_cannot_spend_it(self):
+        plan = {"opening": {"511260": 100}, "prices": {"511260": "134.7459"},
+                "opening_cash": "100", "receivable": "203.81"}
+        tapes = {"511260": {"0931": ("134.7459", 1000)}}
+        path, _, worst = paper.trace(plan, tapes, [], "13778.40")
+        self.assertEqual(path, [("0931", 13778.40)])
+        self.assertEqual(worst, 0)
+        buy = dict(side="buy", symbol="510300", trade_time="09:31:00", price="2", shares=100, fee="0")
+        with self.assertRaisesRegex(ValueError, "超出资金"):
+            paper.trace(plan, tapes, [buy], "13778.40")
 
     def test_dividend_uses_prior_day_holding(self):
         with tempfile.TemporaryDirectory() as d:
