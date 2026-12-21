@@ -750,6 +750,41 @@ class OverseasHolidayTests(unittest.TestCase):
         self.assertEqual(seq, values)
         ecb.assert_called_once_with("USD")
 
+    def test_ecb_timeout_uses_complete_xml_fixings_with_original_lags(self):
+        from datetime import date, timedelta
+
+        dates = [(date(2026, 12, 21) - timedelta(days=n)).isoformat() for n in range(35)]
+        xml = '<Envelope xmlns="urn:ecb"><Cube>' + "".join(
+            f'<Cube time="{stamp}"><Cube currency="USD" rate="1.25"/>'
+            '<Cube currency="CNY" rate="8.75"/></Cube>' for stamp in dates
+        ) + "</Cube></Envelope>"
+
+        def load(url):
+            if "www.ecb.europa.eu" in url:
+                return xml
+            raise TimeoutError("upstream timeout")
+
+        with patch.object(feeds, "yahoo", side_effect=TimeoutError), patch.object(
+            feeds, "_fetch_once", side_effect=load
+        ) as fetch:
+            eur, eur_source = feeds.currency("DEXUSEU", dates[0])
+            cny, cny_source = feeds.currency("CNY=X", dates[0])
+        self.assertEqual(fetch.call_count, 4)
+        self.assertEqual((eur_source, cny_source), ("ECB XML", "ECB XML cross"))
+        proof = feeds.fx_provenance(dates[0], {"DEXUSEU": eur, "CNY=X": cny},
+                                    {"DEXUSEU": eur_source, "CNY=X": cny_source})
+        self.assertEqual(proof["DEXUSEU"]["rows"][-1], [dates[10], 1.25])
+        self.assertEqual(proof["CNY=X"]["rows"][-1], [dates[1], 7.0])
+
+    def test_broken_xml_never_joins_another_providers_usd_leg(self):
+        for bad in ('<Cube>', '<Cube time="2026-12-18"><Cube currency="CNY" rate="7"/></Cube>',
+                    '<Cube time="2026-12-18"><Cube currency="USD" rate="0"/></Cube>'):
+            with self.subTest(bad=bad), patch.object(feeds, "yahoo", side_effect=TimeoutError), \
+                 patch.object(feeds, "ecb", side_effect=[{"2026-12-18": 1.1}, TimeoutError()]), \
+                 patch.object(feeds, "_fetch_once", return_value=f"<root>{bad}</root>"):
+                with self.assertRaisesRegex(RuntimeError, "CNY=X.*ECB XML cross"):
+                    feeds.currency("CNY=X", "2026-12-21")
+
     def test_macro_strict_accepts_same_prior_us_session_after_holiday(self):
         from datetime import date, timedelta
         from modules.etf_workspace.dbp.strategy.macro import Overseas

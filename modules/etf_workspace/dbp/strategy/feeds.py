@@ -21,6 +21,7 @@ from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
+from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 
 from .factors import POOL
@@ -436,8 +437,42 @@ def ecb(s):
     url = f"https://data-api.ecb.europa.eu/service/data/EXR/D.{s}.EUR.SP00.A?format=csvdata&lastNObservations=180"
     return {
         r["TIME_PERIOD"]: positive(r["OBS_VALUE"])
-        for r in csv.DictReader(io.StringIO(fetch(url)))
+        for r in csv.DictReader(io.StringIO(_fetch_single(url)))
         if r["OBS_VALUE"]
+    }
+
+
+def _ecb_reference_rates(name):
+    """The ECB's separate publication host carries both legs in one daily fixing."""
+    raw = _fetch_single("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml")
+    root = ElementTree.fromstring(raw)
+    values = {}
+    for row in root.findall(".//{*}Cube[@time]"):
+        stamp = date.fromisoformat(row.attrib["time"]).isoformat()
+        rates = {}
+        for item in row.findall("{*}Cube"):
+            code = item.attrib["currency"]
+            if code in ("USD", "CNY"):
+                if code in rates:
+                    raise ValueError(f"ECB 汇率重复 {stamp} {code}")
+                rates[code] = positive(item.attrib["rate"])
+        if stamp in values:
+            raise ValueError(f"ECB 日期重复 {stamp}")
+        values[stamp] = rates["USD"] if name == "DEXUSEU" else rates["CNY"] / rates["USD"]
+    return values
+
+
+def _ecb_cross():
+    usd, cny = ecb("USD"), ecb("CNY")
+    return {d: cny[d] / usd[d] for d in cny.keys() & usd.keys()}
+
+
+def _fred_eur():
+    raw = _fetch_single("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DEXUSEU")
+    return {
+        r["observation_date"]: positive(r["DEXUSEU"])
+        for r in csv.DictReader(io.StringIO(raw))
+        if r["DEXUSEU"] not in ("", ".")
     }
 
 
@@ -477,32 +512,30 @@ def fx_provenance(day, values, sources):
 
 
 def currency(s, day=None):
-    def checked(rows, source):
-        if day is not None:
-            _fx_window(day, s, rows)
-        elif len(rows) < 21:
-            raise ValueError(f"{s} 汇率历史长度不足")
-        return rows, source
-
     if s == "DEXUSEU":
+        providers = (("ECB", lambda: ecb("USD")), ("ECB XML", lambda: _ecb_reference_rates(s)),
+                     ("FRED", _fred_eur))
+    elif s == "CNY=X":
+        providers = (("Yahoo", lambda: yahoo(s)), ("ECB cross", _ecb_cross),
+                     ("ECB XML cross", lambda: _ecb_reference_rates(s)))
+    else:
+        raise ValueError(f"不支持的汇率 {s}")
+    errors = []
+    for source, load in providers:
+        remaining()
         try:
-            return checked(ecb("USD"), "ECB")
-        except (RuntimeError, ValueError, OSError, KeyError):
-            pass
-        raw = fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DEXUSEU")
-        seq = {
-            r["observation_date"]: positive(r[s])
-            for r in csv.DictReader(io.StringIO(raw))
-            if r[s] not in ("", ".")
-        }
-        return checked(seq, "FRED")
-    try:
-        return checked(yahoo(s), "Yahoo")
-    except (RuntimeError, ValueError, OSError, KeyError):
-        pass
-    usd = ecb("USD")
-    cny = ecb("CNY")
-    return checked({d: cny[d] / usd[d] for d in cny.keys() & usd.keys()}, "ECB cross")
+            # Bound each provider separately, including Yahoo's internal retries.
+            with time_budget(TIMEOUT):
+                rows = load()
+                if day is not None:
+                    _fx_window(day, s, rows)
+                elif len(rows) < 21:
+                    raise ValueError("汇率历史长度不足 21")
+            return rows, source
+        except (*TRANSIENT_ERRORS, RuntimeError, ValueError, KeyError, TypeError, IndexError,
+                ElementTree.ParseError, csv.Error) as exc:
+            errors.append(f"{source}: {_source_error(exc, 90)}")
+    raise RuntimeError(f"行情缺失 {s} ({'; '.join(errors)})")
 
 
 def vix_close(rows, expected):

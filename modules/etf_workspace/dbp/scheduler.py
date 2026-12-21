@@ -69,6 +69,20 @@ def _available(conn, day, phase, *, reconcile=False):
         if conn.execute("SELECT 1 FROM paper_sessions WHERE day>=?", (day,)).fetchone():
             raise ValueError("已有当日或后续结算，禁止倒序补账")
         return True
+    if phase == "close" and not row:
+        # A failed preopen must not disable end-of-day risk checks for overnight
+        # holdings. Partial or orphaned execution evidence needs explicit review.
+        if conn.execute(
+            """SELECT 1 FROM paper_windows WHERE day>=?
+               UNION ALL SELECT 1 FROM paper_sessions WHERE day>=?
+               UNION ALL SELECT 1 FROM paper_fills WHERE trade_date>=?
+               UNION ALL SELECT 1 FROM account_snapshots WHERE account_kind='paper' AND snapshot_date>=?
+               LIMIT 1""", (day,) * 4
+        ).fetchone():
+            raise ValueError("无计划但存在执行或结算记录，需复核")
+        balance = settlement.opening_balance(conn, day)
+        if balance["opening"] or D(balance["receivable"]):
+            return True
     if not row or row["strategy_version"] != live.VERSION:
         raise ValueError("当日纸面计划无效")
     if phase == "close" and row["status"] == "cancelled":
@@ -468,6 +482,8 @@ def _commit(store, day, phase, result, reconcile=False):
         if existing and (phase != "auction" or _auction_complete(conn, day)):
             return {"status": "duplicate", "orders": []}
         valuation = _available(conn, day, phase, reconcile=reconcile)
+        if not valuation and result.get("valuation_only"):
+            raise ValueError("估值期间计划状态变化，禁止提交")
         if valuation and (not result.get("valuation_only") or result["orders"] or result["fills"]):
             raise ValueError("结算期间交易资格已变化，只允许重新估值")
         if (result["orders"] or result["fills"]) and conn.execute(

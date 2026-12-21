@@ -284,6 +284,40 @@ class SettlementTests(TestCase):
         self.assertIsNone(self.row(D2, "close"))
         self.assertTrue(self.store.get_risk()["pending_reconcile"])
 
+    def test_preopen_outage_still_values_overnight_holdings_and_checks_intraday_breaker(self):
+        self.buy()
+        self.start(D2)
+        self.market.side_effect = RuntimeError("FX unavailable")
+        for phase in range(4):
+            self.stage(phase, "fail_closed")
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])
+        self.bars[S] = {"1045": (1.70, 10000)}
+        self.stage(4)
+        self.stage(4, "duplicate")
+        close = self.row(D2, "close")
+        self.assertTrue(close["valuation_only"])
+        self.assertFalse(close["complete"] or close["orders"] or close["fills"])
+        self.assertEqual(close["positions"], {S: 18000})
+        self.assertLess(D(close["drawdown"]), D(".08"))
+        self.assertGreaterEqual(D(close["worst"]), D(".08"))
+        self.assertTrue(self.store.get_risk()["breaker_active"])
+        self.assertFalse(self.store.get_risk()["pending_reconcile"])
+        with self.store.connect() as c:
+            self.assertIsNone(c.execute("SELECT 1 FROM daily_plans WHERE plan_date=?", (D2,)).fetchone())
+            self.assertEqual(c.execute("SELECT sum(complete) FROM paper_sessions").fetchone()[0], 1)
+        self.start(D3)
+        self.stage(0, "fail_closed")
+
+    def test_orphaned_window_cannot_be_treated_as_a_missed_preopen(self):
+        self.buy()
+        self.start(D2)
+        self.stage(0)
+        with self.store.tx() as c:
+            c.execute("DELETE FROM daily_plans WHERE plan_date=?", (D2,))
+        self.stage(4, "fail_closed")
+        self.assertIsNone(self.row(D2, "close"))
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])
+
     def test_revised_close_preserves_pending_stop_exit(self):
         self.buy()
         self.start(D2, None)
