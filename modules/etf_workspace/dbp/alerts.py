@@ -12,7 +12,7 @@ from time import monotonic, sleep
 from tools import feishu_notify
 from tools.service_logging import exception_text
 from tools.trading_calendar import trading_day
-from . import audit, data, paper
+from . import audit, data, paper, risk
 from .store import Store, now_cn
 from .scheduler import TIMES, minute_revisions
 from .settlement import receipt_key
@@ -134,8 +134,15 @@ def reconciliation(conn, day, phase, settled):
         notes.append(f"{day} 行情变更，需复核收盘证据。")
     if settled.get("review_required"):
         notes.append(f"{day} 缺少完整分钟行情，仅核算已知回撤，需复核收盘证据。")
-    if settled.get("blocked"):
-        notes.append("风控拦截，后续模拟申报暂停。")
+    blocked = set(settled.get("blocked") or ())
+    if "valuation_only" in blocked:
+        notes.append("本次仅按已确认的账务估值，未新增模拟成交，不计入完整交易日。")
+    if risk.BREAKER in blocked:
+        notes.append("8% 回撤熔断已触发，后续模拟申报暂停。")
+    elif settled.get("paused") or "kill_switch_paused" in blocked:
+        notes.append("结算时账户已暂停。")
+    elif blocked - {"valuation_only", "minute_revision"}:
+        notes.append("本窗口存在风控拦截，请核对策略台。")
     return notes
 
 

@@ -116,6 +116,26 @@ class ObserverTests(TestCase):
         self.assertEqual(rows, {"0933":"missed", "0934":"missed", "0935":"waiting"})
         self.send.assert_not_called()
 
+    def test_valuation_review_distinguishes_a_real_risk_lock_and_is_not_resent(self):
+        receipt = dict(orders=[], fills=[], blocked=["valuation_only"], paused=0)
+        with self.store.tx() as conn:
+            conn.execute("INSERT INTO paper_windows VALUES(?,?,?,?)",
+                         (DAY, "close", json.dumps(receipt), time_at("19:51").isoformat()))
+        self.tick("19:52")
+        self.tick("19:53")
+        self.send.assert_called_once()
+        message = self.send.call_args.args[0]
+        self.assertIn("仅按已确认的账务估值", message)
+        self.assertNotIn("暂停", message)
+        self.assertNotIn("熔断", message)
+        with self.store.connect() as conn:
+            receipt["paused"] = 1
+            paused = alerts.reconciliation(conn, DAY, "close", receipt)
+            self.assertIn("结算时账户已暂停。", paused)
+            receipt["blocked"].append(scheduler.risk.BREAKER)
+            breached = alerts.reconciliation(conn, DAY, "close", receipt)
+            self.assertIn("8% 回撤熔断已触发", " ".join(breached))
+
     def test_recovery_after_both_review_slots_is_once_and_contains_no_new_tickets(self):
         self.phase("preopen", "08:45")
         self.phase("preopen", "09:26")
