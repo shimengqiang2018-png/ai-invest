@@ -256,7 +256,7 @@ def _start(store, day, context=None):
     ok, reasons = risk.check_plan(plan["weights"], risk_state, True, drawdown)
     if not ok:
         raise ValueError(",".join(reasons))
-    plan["halts"] = halts.opening_halts(day, data.tracked(plan), plan["prices"])
+    plan["halts"] = halts.opening_halts(day, data.tracked(plan), plan["prices"], runtime=store.runtime)
     orders = [o for o in execution.auction(plan) if o["symbol"] not in plan["halts"]]
     return dict(
         plan=plan, orders=orders, prices=view["prices"], asof=view["asof"] + "T15:00:00+08:00",
@@ -352,7 +352,7 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
     if plan["signal_source"] != live.SOURCE:
         raise ValueError("禁止使用冻结计划")
     if valuation_only and not preopen_record:
-        plan["halts"] = halts.opening_halts(day, data.tracked(plan), plan["prices"])
+        plan["halts"] = halts.opening_halts(day, data.tracked(plan), plan["prices"], runtime=store.runtime)
     meta = _plan_meta(plan)
     if phase == "auction":
         symbols = sorted(data.auction_symbols(previous))

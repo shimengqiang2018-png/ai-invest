@@ -79,7 +79,7 @@ class ObserverTests(TestCase):
         values = {s: seq for s in feeds.FX_LAGS}
         values.update({s: {"2026-12-15": 2.0} for s in feeds.OVERSEAS_EQUITY_VOL})
         sources = {s: "local fixture" for s in values}
-        with patch.object(prefetch.audit, "setup"), redirect_stdout(io.StringIO()), \
+        with patch.object(prefetch.halts, "prefetch", return_value={}), patch.object(prefetch.audit, "setup"), redirect_stdout(io.StringIO()), \
              patch.object(feeds, "overseas", side_effect=[OSError("offline"), (values, sources)]) as get:
             with patch.object(prefetch, "now_cn", return_value=time_at("08:15")):
                 self.assertEqual(prefetch.main([]), 1)

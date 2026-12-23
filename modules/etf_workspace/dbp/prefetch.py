@@ -11,7 +11,7 @@ from time import monotonic
 from tools.service_logging import exception_text
 from tools.trading_calendar import trading_day
 from . import audit
-from .strategy import feeds, live
+from .strategy import feeds, halts, live
 from .store import Store, now_cn
 
 
@@ -56,7 +56,8 @@ def main(argv=None):
             return 0
         store = Store()
         store.initialize()
-        details = fetch(store, day)
+        notices = halts.prefetch(day, store.runtime)
+        details = dict(fetch(store, day), opening_notices=notices)
     except Exception as exc:
         reason = exception_text(exc, 240)
         audit.record(store, day, "prefetch_failure", reason=reason, elapsed_ms=audit.elapsed(started))

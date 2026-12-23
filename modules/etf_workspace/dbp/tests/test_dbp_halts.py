@@ -1,5 +1,8 @@
 """Opening suspension evidence and simulation with an isolated paper account."""
 from datetime import datetime
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -44,6 +47,51 @@ class HaltTests(TestCase):
         del self.bars["1001"]
         with self.assertRaises(ValueError):
             feeds.require_minutes(self.bars, "1032", halt=self.proof)
+
+    def test_prefetched_body_needs_live_unchanged_listing_and_valid_digest(self):
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        self.assertEqual(halts.prefetch(DAY, runtime), {S: ID})
+        listing = notice(notices.LIST_URL)
+        def outage(url, **kwargs):
+            if "JJGG" in url:
+                return listing
+            raise ConnectionError("text endpoint unavailable")
+        self.read.side_effect = outage
+
+        def lookup():
+            return halts.opening_halts(DAY, [S], {S: 2.2}, runtime=runtime)
+
+        self.assertEqual(lookup()[S]["previous_close"], 2.2)
+        self.assertFalse(halts.opening_halts(scenario.D2, [S], {S: 2.2}, runtime=runtime))
+        listing["Data"].append(dict(FUNDCODE=S, TITLE="关于相关公告的更正", PUBLISHDATE=DAY))
+        self.assertFalse(lookup())
+        listing = notice(notices.LIST_URL)
+        listing["Data"][0]["TITLE"] = "取消停牌"
+        self.assertFalse(lookup())
+        listing = notice(notices.LIST_URL)
+        listing["Data"][0]["ID"] = "AN202612151832994659"
+        self.assertFalse(lookup())
+        listing = notice(notices.LIST_URL)
+        with patch.object(notices, "read_json", side_effect=TimeoutError()):
+            self.assertFalse(lookup())
+        path = runtime / "cache" / f"opening-{S}.json"
+        doc = json.loads(path.read_text())
+        doc["record"]["payload"]["data"]["notice_content"] += "。"
+        path.write_text(json.dumps(doc))
+        self.assertFalse(lookup())
+
+    def test_body_title_correction_conflicts_without_repeating_original_clause(self):
+        other = "AN202612151832994659"
+        def corrected(url, **kwargs):
+            response = notice(url)
+            if "Data" in response:
+                response["Data"].append(dict(FUNDCODE=S, TITLE="停牌公告", ID=other))
+            elif other in url:
+                response["data"].update(art_code=other, notice_title="更正公告",
+                                        notice_content="交易代码：513100。原10:30复牌更正为11:30。")
+            return response
+        self.read.side_effect = corrected
+        self.assertFalse(halts.opening_halts(DAY, [S], {S: 2.}))
 
     def test_late_publication_and_unavailable_notice_fail_closed(self):
         self.clock.return_value = datetime.fromisoformat(DAY + "T15:25").replace(tzinfo=CN)
