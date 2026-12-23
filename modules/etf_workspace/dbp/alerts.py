@@ -87,7 +87,7 @@ def minute_events(day, stamp, windows):
     cash, _ = paper.apply(positions, Decimal(plan["opening_cash"]), fills)
     prior = {phase: windows[phase] for phase in ("open", "followup") if phase in windows}
     tape = data.minute_tapes(day, set(plan["wanted"]) | set(plan["opening"]), stamp, prior=prior)
-    if minute_revisions(prior, tape):
+    if minute_revisions(prior, tape, day=day, auction=windows.get("auction")):
         raise ValueError("分钟行情与已结算窗口不一致，暂停本次交易提醒")
     attempts, receipts = execution.simulated_window(
         day, plan, tape, positions, cash, fills, second, include_pending=True

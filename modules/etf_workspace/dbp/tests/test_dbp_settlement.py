@@ -219,6 +219,63 @@ class SettlementTests(TestCase):
         self.assertTrue(self.row(D1, "close")["revised"])
         self.assertFalse(self.row(D1, "close")["complete"])
 
+    def test_verified_auction_switch_matches_alerts_fills_and_close_in_both_directions(self):
+        self.buy()
+        self.start(D2, {})
+        prints = data.AuctionPrints()
+        prints[S] = (2., 14033200)
+        prints.timestamps[S] = "20261217092524"
+        # Actual 159915 volumes. The TDX float32 representation rounds up four shares.
+        self.bars[S] = {"0931": (2., 68319504)}
+        with patch.object(data, "opening_prints", return_value=prints):
+            self.finish(2)
+        self.source = "tencent"
+        self.bars[S] = {"0930": prints[S], "0931": (2., 54286300)}
+        with self.store.connect() as conn:
+            windows = alerts.snapshot(conn, D2, "0934")
+        _, alerted = alerts.minute_events(D2, "0934", windows)
+        self.assertEqual(alerted[0]["shares"], 18000)
+        self.stage(3)
+        follow = self.row(D2, "followup")
+        self.assertEqual(follow["fills"], alerted)
+        self.assertEqual(follow["evidence"][S]["auction"], list(prints[S]))
+        self.assertNotIn("0930", follow["evidence"][S]["bars"])
+        self.assertEqual(follow["evidence"][S]["bars"]["0931"][1], 54286300)
+        self.source = "tdx"
+        self.bars[S] = {"0931": (2., 68319504)}
+        self.stage(4)
+        close = self.row(D2, "close")
+        self.assertTrue(close["complete"])
+        self.assertEqual(close["equivalent_auctions"][0]["old_source"], "tencent")
+        self.assertFalse(self.store.get_risk()["pending_reconcile"])
+        with self.store.connect() as conn:
+            settlement.verify_window(conn, D2, "close")
+            event = conn.execute(
+                "SELECT detail_json FROM events WHERE plan_date=? AND event_type='paper_close'", (D2,)
+            ).fetchone()
+            self.assertEqual(json.loads(event[0])["equivalent_auctions"], close["equivalent_auctions"])
+
+    def test_cross_source_exception_requires_exact_evidence_and_only_first_volume_changed(self):
+        before = {"source": "tdx", "bars": {"0931": [2., 68319504], "0932": [2., 300]}}
+        prior = {"open": {"evidence": {S: before}}}
+        anchor = (2., 14033200)
+        def conflicts(first=(2., 54286300), second=(2., 300), stamp="20261216092524",
+                      observed=anchor, qq=anchor, source="tencent"):
+            auction = dict(source="tencent", prints={S: observed}, timestamps={S: stamp})
+            rows = feeds.MinuteTape({"0931": first, "0932": second}, source=source, auction=qq)
+            return scheduler.minute_revisions(prior, {S: rows}, day=D1, auction=auction)
+
+        self.assertFalse(conflicts())
+        for change in (
+            dict(first=(2., 54286400)), dict(first=(2.001, 54286300)),
+            dict(first=(2., 82352704)), dict(second=(2., 400)), dict(second=(1.99, 300)),
+            dict(stamp="20261217092524"), dict(stamp="20261216093000"), dict(stamp=None),
+            dict(observed=None), dict(qq=None), dict(qq=(2., 14033100)), dict(qq=(2.01, 14033200)),
+            dict(source="sina"), dict(source="tdx"),
+        ):
+            with self.subTest(change=change):
+                self.assertTrue(conflicts(**change))
+
     def test_volume_revision_preserves_committed_receipts_and_marks_incomplete(self):
         self.start(D1, {S: .6})
         self.finish(3)

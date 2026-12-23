@@ -271,7 +271,7 @@ def _plan_meta(plan):
     }
 
 
-def minute_revisions(prior, tapes):
+def minute_revisions(prior, tapes, *, day=None, auction=None, equivalent=None):
     """Each window retains its own complete tape. Never compare only the portfolio NAV."""
     changes = []
     for phase, record in prior.items():
@@ -286,6 +286,11 @@ def minute_revisions(prior, tapes):
                 t for t, bar in original["bars"].items()
                 if t not in bars or tuple(bars[t]) != tuple(bar)
             ]
+            if changed == ["0931"] and data.auction_equivalent(day, symbol, auction or {}, original, bars):
+                if equivalent is not None:
+                    equivalent.append(dict(phase=phase, symbol=symbol, old_source=original["source"],
+                                           source=source, auction_shares=auction["prints"][symbol][1]))
+                continue
             if changed or source != original.get("source"):
                 changes.append(dict(phase=phase, symbol=symbol, minutes=changed,
                                     old_source=original.get("source"), source=source))
@@ -368,9 +373,13 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
     evidence = {
         s: dict(source=getattr(rows, "source", None), bars=dict(rows)) for s, rows in tapes.items()
     }
-    for record in evidence.values():
+    for symbol, record in evidence.items():
+        anchor = getattr(tapes[symbol], "auction", None)
+        if anchor is not None:
+            record["auction"] = anchor
         raw = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
         record.update(sha256=hashlib.sha256(raw.encode()).hexdigest(), fetched_at=now_iso())
+    equivalent = []
     if minute_fallback:
         revisions = [
             {"phase": name, "reason": "minute_fallback_prior_revision"}
@@ -378,14 +387,14 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
             if record and (record.get("revised") or "minute_revision" in (record.get("blocked") or []))
         ]
     else:
-        revisions = minute_revisions(prior, tapes)
+        revisions = minute_revisions(prior, tapes, day=day, auction=opening, equivalent=equivalent)
     positions = plan["opening"].copy()
     cash, _ = paper.apply(positions, D(plan["opening_cash"]), old)
     result = dict(
         orders=[],
         asof=day + "T" + cutoff[:2] + ":" + cutoff[2:] + ":00+08:00",
         plan=meta, valuation_only=valuation_only, evidence=evidence,
-        revised=bool(revisions), revision_details=revisions,
+        revised=bool(revisions), revision_details=revisions, equivalent_auctions=equivalent,
     )
     if minute_fallback:
         result["minute_fallback"] = minute_fallback

@@ -342,6 +342,23 @@ class DomesticWindowTests(unittest.TestCase):
             changed = data.minute_tapes(self.day, {self.symbol}, "1500", prior=prior)
             self.assertEqual(scheduler.minute_revisions(prior, changed)[0]["source"], "tdx")
 
+    def test_rejected_source_and_selected_fallback_are_logged_without_credentials(self):
+        rows = {"0931": (4., 100), "0932": (4., 100)}
+        with (
+            patch.dict(os.environ, {feeds.SOURCE_ORDER_ENV: "tdx,tencent"}),
+            patch.object(feeds, "_tdx_minutes", side_effect=TimeoutError("timeout token=hidden_value")),
+            patch.object(feeds, "_tencent_minutes", return_value=rows),
+            self.assertLogs("ai_invest.dbp", level="INFO") as logs,
+        ):
+            self.assertEqual(feeds.minutes(self.symbol, self.day, "0932").source, "tencent")
+        rejected, chosen = [json.loads(record.getMessage()) for record in logs.records]
+        self.assertEqual((rejected["event"], rejected["source"]), ("market_source_rejected", "tdx"))
+        self.assertIn("TimeoutError", rejected["reason"])
+        self.assertEqual((chosen["event"], chosen["source"]), ("market_fallback", "tencent"))
+        self.assertIn(self.symbol, chosen["request"])
+        self.assertIn("0932", chosen["request"])
+        self.assertNotIn("hidden_value", str(logs.output))
+
     def test_keyword_only_cutoff_reaches_adapter_and_cash_never_fetches(self):
         def adapter(symbol, day, *, cutoff):
             self.assertEqual((symbol, day, cutoff), (self.symbol, self.day, "0932"))

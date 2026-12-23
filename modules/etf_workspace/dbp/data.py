@@ -1,6 +1,7 @@
 """Store prices by session and phase, never use an old mark as a new quote."""
 
 import json
+import struct
 from datetime import datetime
 from .strategy import feeds
 from .strategy.factors import POOL
@@ -44,12 +45,42 @@ def minute_tapes(day, symbols, stamp, *, prior=None):
             feeds.require_minutes(tape, stamp)
         except ValueError as error:
             raise ValueError(f"{s} {error}") from error
-        # Keep 09:30 for the zero-volume continuity check above, but
-        # never use it as a second auction mark in the account path.
+        # Keep the Tencent auction as evidence, never as a second NAV mark.
+        source = getattr(tape, "source", None)
         tapes[s] = feeds.MinuteTape(
-            {k: v for k, v in tape.items() if k in required}, source=getattr(tape, "source", None)
+            {k: v for k, v in tape.items() if k in required}, source=source,
+            auction=tape.get("0930") if source == "tencent" else None,
         )
     return tapes
+
+
+def auction_equivalent(day, symbol, auction, original, tape):
+    """Check a sole 09:31 difference in the TDX wire format, without editing either tape."""
+    previous = original.get("source")
+    if {previous, getattr(tape, "source", None)} != {"tdx", "tencent"} or "0931" not in tape:
+        return False
+    observed = auction.get("prints", {}).get(symbol)
+    stamp = auction.get("timestamps", {}).get(symbol)
+    if not observed or not stamp or auction.get("source") != "tencent":
+        return False
+    try:
+        at = datetime.strptime(stamp, "%Y%m%d%H%M%S")
+    except (TypeError, ValueError):
+        return False
+    if len(stamp) != 14 or at.date().isoformat() != day or at.hour != 9 or not 25 <= at.minute < 30:
+        return False
+    if previous == "tdx":
+        tdx, qq = original["bars"]["0931"], tape["0931"]
+        anchor = getattr(tape, "auction", None)
+    else:
+        tdx, qq = tape["0931"], original["bars"]["0931"]
+        anchor = original.get("auction")
+    if not anchor or tuple(anchor) != tuple(observed) or observed[1] <= 0 or tdx[0] != qq[0]:
+        return False
+    # Timestamped TDX K-lines include the auction and encode shares as float32.
+    # Convert in that direction only. No tolerance applies to any later minute.
+    combined = qq[1] + observed[1]
+    return tdx[1] == struct.unpack("<f", struct.pack("<f", combined))[0]
 
 
 def closing(day):

@@ -24,6 +24,8 @@ from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 
+from tools.service_logging import exception_text
+
 from .factors import POOL
 from .macro import EUR_LAG_DAYS, MAX_STALE_DAYS
 
@@ -94,6 +96,9 @@ def _source_error(error, limit=300):
 
 def _with_fallback(calls, label, validate, *, order=None):
     """A provider succeeds only if its data cover the requested window."""
+    # audit imports live, which in turn imports this module.
+    from .. import audit
+
     errors = []
     last = None
     for name in order or source_order():
@@ -102,10 +107,16 @@ def _with_fallback(calls, label, validate, *, order=None):
         if call is None:
             continue
         try:
-            return validate(name.upper(), call())
+            rows = validate(name.upper(), call())
         except Exception as error:  # each source is an independent fallback leg
             last = error
-            errors.append(f"{name}: {_source_error(error)}")
+            reason = exception_text(error)
+            errors.append(f"{name}: {reason}")
+            audit.log("market_source_rejected", request=label, source=name, reason=reason)
+        else:
+            if errors:
+                audit.log("market_fallback", request=label, source=name, failures=errors)
+            return rows
     if not errors:
         errors.append("未配置可用行情源")
     raise RuntimeError(f"行情缺失 {label} 全部来源失败 ({'; '.join(errors)})") from last
@@ -907,7 +918,12 @@ class MarketRows(dict):
         self.source = source
 
 
-MinuteTape = MarketRows
+class MinuteTape(MarketRows):
+    """Keep the provider's auction separate from the continuous session."""
+
+    def __init__(self, rows, *, source, auction=None):
+        super().__init__(rows, source=source)
+        self.auction = auction
 
 
 def _valid_minutes(source, data, cutoff):
@@ -987,7 +1003,7 @@ def minutes(symbol, day, cutoff=None, *, preferred=None):
             "sina": lambda: _sina_minutes_source(symbol, day),
             "tdx": lambda: _tdx_minutes(symbol, day, cutoff),
         },
-        f"{symbol} {day} 分时",
+        f"{symbol} {day} 分时 {cutoff or 'latest'}",
         lambda source, rows: _valid_minutes(source, rows, cutoff),
         order=order,
     )
