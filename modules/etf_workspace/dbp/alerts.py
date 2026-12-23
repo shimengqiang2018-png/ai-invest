@@ -86,11 +86,14 @@ def minute_events(day, stamp, windows):
     positions = plan["opening"].copy()
     cash, _ = paper.apply(positions, Decimal(plan["opening_cash"]), fills)
     prior = {phase: windows[phase] for phase in ("open", "followup") if phase in windows}
-    tape = data.minute_tapes(day, set(plan["wanted"]) | set(plan["opening"]), stamp, prior=prior)
-    if minute_revisions(prior, tape, day=day, auction=windows.get("auction")):
+    excluded = prev.get("excluded", {})
+    tape = data.minute_tapes(day, data.tracked(plan) - excluded.keys(), stamp, prior=prior,
+                             halts=plan.get("halts"))
+    if minute_revisions(prior, tape, day=day, auction=windows.get("auction"),
+                        halts_by_symbol=plan.get("halts")):
         raise ValueError("分钟行情与已结算窗口不一致，暂停本次交易提醒")
     attempts, receipts = execution.simulated_window(
-        day, plan, tape, positions, cash, fills, second, include_pending=True
+        day, plan, tape, positions, cash, fills, second, include_pending=True, excluded=excluded
     )
     return (
         [o for o in attempts if o["priced_at"] == stamp],
@@ -115,6 +118,12 @@ def reconciliation(conn, day, phase, settled):
     missing = actual - sent - uncertain
     extra = sent - actual
     notes = []
+    if phase == "close" and settled.get("valuation_only"):
+        # A live observation is not a committed fill. Retract any provisional
+        # receipts from a lost window without sending old tickets again.
+        for lost in ("open", "followup"):
+            if not conn.execute("SELECT 1 FROM paper_windows WHERE day=? AND phase=?", (day, lost)).fetchone():
+                notes.extend(reconciliation(conn, day, lost, {}))
     if missing or extra:
         times = sorted({f"{k[0][:5]} {k[1]}" for k in missing.keys() | extra.keys()})
         notes.extend([
@@ -134,6 +143,8 @@ def reconciliation(conn, day, phase, settled):
         notes.append(f"{day} 行情变更，需复核收盘证据。")
     if settled.get("review_required"):
         notes.append(f"{day} 缺少完整分钟行情，仅核算已知回撤，需复核收盘证据。")
+    if phase == "open" and settled.get("excluded"):
+        notes.append("分钟行情不足，今日不再模拟买入 " + "、".join(sorted(settled["excluded"])))
     blocked = set(settled.get("blocked") or ())
     if "valuation_only" in blocked:
         notes.append("本次仅按已确认的账务估值，未新增模拟成交，不计入完整交易日。")
@@ -197,6 +208,9 @@ def observe(conn, day, slot, now, *, include_reviews=True):
             return {}
     if slot == "preopen":
         notes = changes(plan)
+        for symbol, proof in plan.get("halts", {}).items():
+            resume = proof["resume"]
+            notes.append(f"{symbol} 开市停牌，公告复牌时间 {resume[:2]}:{resume[2:]}，停牌期间不撮合。")
         orders = start["orders"]
     elif slot == "auction":
         prints = w["auction"]["prints"]

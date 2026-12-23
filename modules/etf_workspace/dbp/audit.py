@@ -120,7 +120,7 @@ def settlement(store, day, phase, result, started, run_id):
         details["prints"] = len(result["prints"])
     if result.get("evidence"):
         details["minute_sources"] = {s: r["source"] for s, r in result["evidence"].items()}
-    for field in ("equivalent_auctions", "revision_details"):
+    for field in ("equivalent_auctions", "revision_details", "excluded", "minute_fallback", "valuation_only"):
         if result.get(field):
             details[field] = result[field]
     record(store, day, "paper_" + phase, **details)

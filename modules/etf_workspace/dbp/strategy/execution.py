@@ -110,6 +110,7 @@ def simulated_window(
     minimum=MIN_FEE,
     *,
     include_pending=False,
+    excluded=(),
 ):
     """Each ticket expires after one minute. No broker orders are submitted."""
     fills = []
@@ -126,6 +127,8 @@ def simulated_window(
         minimum,
     )
     for s, (side, n, budget) in book.items():
+        if s in excluded:
+            continue
         buy = side == "buy"
         if not second and buy:
             for fill in first_fills:

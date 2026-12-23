@@ -142,7 +142,8 @@ def _drill(folder, expected):
         }
 
 
-def verify(folder):
+def verify_files(folder):
+    """Read-only manifest check suitable for the periodic production guard."""
     manifest = json.loads((folder / MANIFEST).read_text())
     files = manifest["files"]
     if (manifest.get("strategy") != live.VERSION
@@ -154,6 +155,11 @@ def verify(folder):
         if (Path(name).name != name or path.is_symlink() or not path.is_file()
                 or digest(path) != check):
             raise ValueError("DBP 备份缺件或摘要不一致")
+    return manifest
+
+
+def verify(folder):
+    manifest = verify_files(folder)
     snapshot = ledger(folder / DB)
     expected = manifest["ledger"]
     if set(manifest["ledger"]) == set(LEGACY_LEDGER) and "format" not in manifest:

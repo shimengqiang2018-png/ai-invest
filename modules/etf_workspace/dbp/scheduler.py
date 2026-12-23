@@ -20,7 +20,7 @@ from . import account, audit, data, paper, risk, settlement
 from .settlement import window as _record
 from .store import Store, now_cn, now_iso
 from tools import feishu_notify
-from .strategy import feeds, live, execution
+from .strategy import feeds, live, execution, halts
 from .strategy.factors import POOL
 
 PHASES = ("preopen", "open", "followup", "close")
@@ -32,6 +32,7 @@ TIMES = {
     "followup": ("1033", "1034"),
     "close": ("1510", "1540"),
 }
+FINAL_CLOSE = "1525"
 
 
 def _guard(day, phase):
@@ -95,6 +96,10 @@ def _available(conn, day, phase, *, reconcile=False):
         raise ValueError("回撤熔断未解除")
     prior = "preopen" if phase == "auction" else PHASES[PHASES.index(phase) - 1]
     if not _record(conn, day, prior):
+        if (phase == "close" and now_cn().strftime("%H%M") >= FINAL_CLOSE
+                and _record(conn, day, "preopen")):
+            # No look-back orders. Replay verified receipts and the full risk path.
+            return True
         raise ValueError("上一窗口未正常完成")
     return False
 
@@ -104,8 +109,7 @@ def _auction_complete(conn, day):
     existing = _record(conn, day, "auction")
     if not start or not existing:
         return False
-    symbols = set(start["plan"]["opening"]) | {o["symbol"] for o in start.get("orders", [])}
-    return symbols <= set(existing.get("prints", {}))
+    return data.auction_symbols(start) <= set(existing.get("prints", {}))
 
 
 def _lock_error(exc):
@@ -118,12 +122,12 @@ FAILURE_ALERT_SWITCH = "ETF_DBP_FAILURE_ALERTS"
 
 
 def _failure_alert(store, day, phase, message, run_id, started, notify=True):
-    """Send one redacted Feishu failure alert per trading day; never break the job."""
+    """Send one redacted Feishu failure alert per phase per trading day; never break the job."""
     if not notify or os.getenv(FAILURE_ALERT_SWITCH, "0") != "1":
         return
     if "不在纸面观察窗口" in message or "仅允许当前沪深交易日" in message:
         return
-    slot = "failure"
+    slot = f"failure:{phase}"
     try:
         now = now_iso()
         with store.tx() as conn:
@@ -217,6 +221,7 @@ def _start(store, day, context=None):
     forced_hold = bool(row and (
         row["status"] == "cancelled" or row["plan_date"] != expected
         or not prior_close or prior_close.get("valuation_only") or prior_close.get("revised")
+        or prior_close.get("excluded")
     ))
     if forced_hold:
         # Preserve exit memory, never turn an abandoned target into a new order.
@@ -251,7 +256,8 @@ def _start(store, day, context=None):
     ok, reasons = risk.check_plan(plan["weights"], risk_state, True, drawdown)
     if not ok:
         raise ValueError(",".join(reasons))
-    orders = execution.auction(plan)
+    plan["halts"] = halts.opening_halts(day, data.tracked(plan), plan["prices"])
+    orders = [o for o in execution.auction(plan) if o["symbol"] not in plan["halts"]]
     return dict(
         plan=plan, orders=orders, prices=view["prices"], asof=view["asof"] + "T15:00:00+08:00",
         fills=[], day_start_peak=str(peak), _checkpoint=checkpoint,
@@ -271,7 +277,7 @@ def _plan_meta(plan):
     }
 
 
-def minute_revisions(prior, tapes, *, day=None, auction=None, equivalent=None):
+def minute_revisions(prior, tapes, *, day=None, auction=None, equivalent=None, halts_by_symbol=None):
     """Each window retains its own complete tape. Never compare only the portfolio NAV."""
     changes = []
     for phase, record in prior.items():
@@ -291,6 +297,13 @@ def minute_revisions(prior, tapes, *, day=None, auction=None, equivalent=None):
                     equivalent.append(dict(phase=phase, symbol=symbol, old_source=original["source"],
                                            source=source, auction_shares=auction["prints"][symbol][1]))
                 continue
+            if (not changed and symbol in (halts_by_symbol or {})
+                    and {source, original.get("source")} == {"tdx", "tencent"}):
+                halts.verify(halts_by_symbol[symbol], symbol, day)
+                if equivalent is not None:
+                    equivalent.append(dict(phase=phase, symbol=symbol, old_source=original["source"],
+                                           source=source, reason="verified_halt_identical_bars"))
+                continue
             if changed or source != original.get("source"):
                 changes.append(dict(phase=phase, symbol=symbol, minutes=changed,
                                     old_source=original.get("source"), source=source))
@@ -306,7 +319,7 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
             name: _record(conn, day, name) for name in ("open", "followup")
             if phase != "auction" and PHASES.index(name) < PHASES.index(phase)
         }
-        previous = next(reversed(prior.values()), None) or preopen_record
+        previous = next((v for v in reversed(prior.values()) if v), preopen_record)
         old = account._rows(conn, "paper_fills", day)
         if valuation_only:
             balance = settlement.opening_balance(conn, day)
@@ -316,7 +329,10 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
                     raise ValueError("盘前余额与账本回放不一致，禁止补账")
             else:
                 # A cash/position statement is not a fabricated decision.
-                plan = dict(**balance, prices={}, wanted={}, signal_source=live.SOURCE, kind="valuation")
+                prev_day = previous_session(date.fromisoformat(day)).isoformat()
+                prior_close = _record(conn, prev_day, "close") or {}
+                plan = dict(**balance, prices=prior_close.get("prices", {}), wanted={},
+                            signal_source=live.SOURCE, kind="valuation")
         state = dict(conn.execute("SELECT * FROM risk_state WHERE id=1").fetchone())
         day_start_peak = preopen_record.get("day_start_peak")
         if day_start_peak is None:
@@ -335,9 +351,11 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         )
     if plan["signal_source"] != live.SOURCE:
         raise ValueError("禁止使用冻结计划")
+    if valuation_only and not preopen_record:
+        plan["halts"] = halts.opening_halts(day, data.tracked(plan), plan["prices"])
     meta = _plan_meta(plan)
     if phase == "auction":
-        symbols = sorted(set(plan["opening"]) | {o["symbol"] for o in previous["orders"]})
+        symbols = sorted(data.auction_symbols(previous))
         prior_prints = opening.get("prints", {})
         missing = [s for s in symbols if s not in prior_prints]
         prints = dict(prior_prints)
@@ -351,24 +369,32 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
             prints=prints, source="tencent", orders=[], fills=[], asof=now.isoformat(), prices={}, plan=meta,
             attempts=int(opening.get("attempts", 0)) + 1,
         )
-    symbols = set(plan["opening"]) | {f["symbol"] for f in old}
+    exposure = set(plan["opening"]) | {f["symbol"] for f in old}
+    symbols = exposure.copy()
+    excluded = dict(previous.get("excluded", {}))
     if valuation_only:
         # A cancelled, never-held target cannot make a valuation depend on its quotes.
         symbols.update(s for w in prior.values() if w for s in w.get("evidence", {}))
     else:
-        symbols.update(plan["wanted"])
+        symbols.update(data.tracked(plan) - excluded.keys())
     cutoff = {"open": "0932", "followup": "1032", "close": "1500"}[phase]
     minute_fallback = None
     closing_prices = None
     try:
-        tapes = data.minute_tapes(day, symbols, cutoff, prior=prior)
+        # A never-held target without an auction order may be skipped at open.
+        # Never drop a prior observation, held asset or possible auction receipt.
+        optional = (symbols - exposure - {o["symbol"] for o in previous["orders"]}
+                    if phase == "open" else set())
+        tapes = data.minute_tapes(day, symbols, cutoff, prior=prior, halts=plan.get("halts"),
+                                  optional=optional, excluded=excluded)
     except (RuntimeError, ValueError, OSError) as exc:
-        if not valuation_only:
+        if not valuation_only and (phase != "close" or now.strftime("%H%M") < FINAL_CLOSE):
             raise
+        valuation_only = True
         # Daily marks are evidence at the close only. Never backfill a trade
         # timestamp with a later price or drop a confirmed intraday peak.
         minute_fallback = exception_text(exc, 180)
-        closing_prices = data.closing(day)
+        closing_prices = data.closing(day, exposure)
         tapes = {}
     evidence = {
         s: dict(source=getattr(rows, "source", None), bars=dict(rows)) for s, rows in tapes.items()
@@ -380,14 +406,12 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         raw = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
         record.update(sha256=hashlib.sha256(raw.encode()).hexdigest(), fetched_at=now_iso())
     equivalent = []
-    if minute_fallback:
-        revisions = [
-            {"phase": name, "reason": "minute_fallback_prior_revision"}
-            for name, record in prior.items()
-            if record and (record.get("revised") or "minute_revision" in (record.get("blocked") or []))
-        ]
-    else:
-        revisions = minute_revisions(prior, tapes, day=day, auction=opening, equivalent=equivalent)
+    revisions = [] if minute_fallback else minute_revisions(
+        prior, tapes, day=day, auction=opening, equivalent=equivalent, halts_by_symbol=plan.get("halts")
+    )
+    for name, record in prior.items():
+        if record and (record.get("revised") or "minute_revision" in (record.get("blocked") or [])):
+            revisions.append({"phase": name, "reason": "prior_revision"})
     positions = plan["opening"].copy()
     cash, _ = paper.apply(positions, D(plan["opening_cash"]), old)
     result = dict(
@@ -398,6 +422,10 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
     )
     if minute_fallback:
         result["minute_fallback"] = minute_fallback
+    if excluded:
+        result["excluded"] = excluded
+    if plan.get("halts"):
+        result["halts"] = plan["halts"]
     blocked = list(previous.get("blocked") or [])
     if state["breaker_active"] and risk.BREAKER not in blocked:
         blocked.append(risk.BREAKER)
@@ -411,12 +439,10 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
     elif phase == "open":
         prints = opening.get("prints", {})
         receipts = [f for o in previous["orders"] if (f := execution.cross(o, prints.get(o["symbol"])))]
-        result["unverified"] = len(
-            (set(plan["opening"]) | {o["symbol"] for o in previous["orders"]}) - prints.keys()
-        )
+        result["unverified"] = len(data.auction_symbols(previous, required_only=True) - prints.keys())
     else:
         attempts, receipts = execution.simulated_window(
-            day, plan, tapes, positions, cash, old, second=phase == "close"
+            day, plan, tapes, positions, cash, old, second=phase == "close", excluded=excluded
         )
         result["orders"] = attempts
     cash, _ = paper.apply(positions, cash, receipts)
@@ -451,9 +477,10 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         if not ok:
             result["blocked"] = list(dict.fromkeys([*blocked, *reasons]))
         return result
-    prices = closing_prices if closing_prices is not None else data.closing(day)
+    exposure.update(f["symbol"] for f in receipts)
+    prices = closing_prices if closing_prices is not None else data.closing(day, exposure)
     result["closing_sources"] = getattr(prices, "source", {})
-    if any(abs(prices[s] - rows["1500"][0]) > 0.00101 for s, rows in tapes.items()):
+    if not minute_fallback and any(abs(prices[s] - tapes[s]["1500"][0]) > 0.00101 for s in exposure):
         raise ValueError("收盘和分钟价格不一致")
     nav = cash + D(plan["receivable"]) + sum(n * D(str(prices[s])) for s, n in positions.items())
     if minute_fallback:
@@ -491,6 +518,9 @@ def _commit(store, day, phase, result, reconcile=False):
         if existing and (phase != "auction" or _auction_complete(conn, day)):
             return {"status": "duplicate", "orders": []}
         valuation = _available(conn, day, phase, reconcile=reconcile)
+        if (phase == "close" and result.get("minute_fallback") and result.get("valuation_only")
+                and now_cn().strftime("%H%M") >= FINAL_CLOSE):
+            valuation = True
         if not valuation and result.get("valuation_only"):
             raise ValueError("估值期间计划状态变化，禁止提交")
         if valuation and (not result.get("valuation_only") or result["orders"] or result["fills"]):
@@ -535,6 +565,7 @@ def _commit(store, day, phase, result, reconcile=False):
             opening = _record(conn, day, "open")
             complete = bool(
                 not valuation and opening and not opening.get("unverified") and not result.get("revised")
+                and not result.get("excluded")
             )
             result["cancelled"] = bool(conn.execute(
                 "SELECT 1 FROM daily_plans WHERE plan_date=? AND status='cancelled'", (day,)

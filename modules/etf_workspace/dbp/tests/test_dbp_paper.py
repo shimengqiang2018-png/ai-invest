@@ -49,7 +49,7 @@ class PaperTests(TestCase):
         self.live = self.start("strategy.live.market", return_value=sample())
         self.start("strategy.feeds.minutes", side_effect=tape)
         self.start("data.closing", return_value=sample()["prices"])
-        self.start("data.opening_prints", return_value={"510300": (2.0, 200000)})
+        self.start("data.opening_prints", return_value={"510300": (2.0, 200000), "511010": (2.0, 100000)})
         self.notify = self.start("notify.send", side_effect=AssertionError("paper must stay silent"))
 
     def start(self, name, **kwargs):
@@ -137,6 +137,20 @@ class PaperTests(TestCase):
                 "select detail_json from events where event_type='paper_followup'"
             ).fetchone()
             self.assertEqual(json.loads(r[0])["fills"], 2)
+
+    def test_auction_alert_retracted_when_open_never_commits(self):
+        sender = self.start("alerts.feishu_notify.send_text")
+        self.phase("preopen", "08:45")
+        self.phase("preopen", "09:26")
+        self.tick("09:26:03")
+        self.assertIn("模拟成交 09:25", sender.call_args.args[0])
+        self.phase("close", "15:25")
+        self.tick("15:25:04")
+        self.assertEqual(sender.call_count, 2)
+        self.assertIn("撤销或修正 1 笔", sender.call_args.args[0])
+        self.assertNotIn("限价", sender.call_args.args[0])
+        with self.store.connect() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM paper_fills").fetchone()[0], 0)
 
     def test_lost_minute_reconciles_without_resending_expired_orders(self):
         sender = self.start("alerts.feishu_notify.send_text")
@@ -247,18 +261,20 @@ class PaperTests(TestCase):
             self.assertEqual(conn.execute("select count(*) from daily_plans").fetchone()[0], 0)
 
     def test_auction_retry_fills_missing_prints(self):
-        good = {"510300": (2.0, 200000)}
-        with patch("modules.etf_workspace.dbp.data.opening_prints", side_effect=[{}, good]) as prints:
+        good = {"511010": (2.0, 100000)}
+        with patch("modules.etf_workspace.dbp.data.opening_prints", side_effect=[{"510300": (2.0, 200000)}, good]) as prints:
             self.phase("preopen", "08:45")
             self.assertEqual(self.phase("preopen", "09:26")["status"], "ok")
             self.assertEqual(self.phase("preopen", "09:27")["status"], "ok")
             self.assertEqual(self.phase("preopen", "09:28", "duplicate")["status"], "duplicate")
         self.assertEqual(prints.call_count, 2)
+        self.assertEqual(prints.call_args_list[0].args[1], ["510300", "511010"])
+        self.assertEqual(prints.call_args_list[1].args[1], ["511010"])
         with self.store.connect() as conn:
             payload = json.loads(
                 conn.execute("select payload from paper_windows where day=? and phase='auction'", (DAY,)).fetchone()[0]
             )
-        self.assertEqual(payload["prints"], {"510300": [2.0, 200000]})
+        self.assertEqual(payload["prints"], {"510300": [2.0, 200000], "511010": [2.0, 100000]})
 
     def test_no_auction_evidence_no_credit_for_auction_or_session(self):
         self.phase("preopen", "08:45")

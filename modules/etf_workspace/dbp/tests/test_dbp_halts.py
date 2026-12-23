@@ -1,0 +1,83 @@
+"""Opening suspension evidence and simulation with an isolated paper account."""
+from datetime import datetime
+from unittest import TestCase
+from unittest.mock import patch
+
+from modules.etf_workspace import etf_session_notices as notices
+from modules.etf_workspace.dbp import data, scheduler
+from modules.etf_workspace.dbp.store import CN
+from modules.etf_workspace.dbp.strategy import feeds, halts
+from modules.etf_workspace.dbp.tests import test_dbp_settlement as scenario
+
+S = "513100"
+DAY = scenario.D1
+ID = "AN202612151832994658"
+
+
+def notice(*args, **kwargs):
+    if "JJGG" in args[0]:
+        return {"Data": [{"FUNDCODE": S, "TITLE": "临时停牌公告", "ID": ID}]}
+    return {"data": {"security": [{"stock": S}], "art_code": ID, "eitime": DAY + "T08:10",
+                     "notice_content": "基金代码：513100。本基金将于2026年12月16日开市起至当日10:30停牌。"}}
+
+
+class HaltTests(TestCase):
+    def setUp(self):
+        self.clock = self.enterContext(patch.object(
+            halts, "now_cn", return_value=datetime.fromisoformat(DAY + "T08:45").replace(tzinfo=CN)
+        ))
+        self.read = self.enterContext(patch.object(notices, "read_json", side_effect=notice))
+        self.proof = halts.opening_halts(DAY, [S], {S: 2.0})[S]
+        self.bars = {m: (2., 0 if m <= "1030" else 10000000) for m in feeds.SESSION_MINUTES}
+
+    def test_matching_dated_notice_and_observed_zero_volume_are_both_required(self):
+        for stamp in ("0932", "1032", "1500"):
+            feeds.require_minutes(self.bars, stamp, halt=self.proof)
+        with self.assertRaises(ValueError):
+            feeds.require_minutes(self.bars, "0932")
+        for symbol, day in (("513500", DAY), (S, scenario.D2)):
+            with self.assertRaises(ValueError):
+                feeds.minutes(symbol, day, "0932", halt=self.proof)
+        for bar in ({"0930": (2., 100)}, {"1015": (2.01, 0)}, {"1030": (2., 100)}):
+            with self.assertRaises(ValueError):
+                feeds.require_minutes(self.bars | bar, "1032", halt=self.proof)
+        del self.bars["1001"]
+        with self.assertRaises(ValueError):
+            feeds.require_minutes(self.bars, "1032", halt=self.proof)
+
+    def test_late_publication_and_unavailable_notice_fail_closed(self):
+        self.clock.return_value = datetime.fromisoformat(DAY + "T15:25").replace(tzinfo=CN)
+        def late(*args, **kwargs):
+            response = notice(*args)
+            if "data" in response:
+                response["data"]["eitime"] = DAY + "T14:55"
+            return response
+        def corrected(*args, **kwargs):
+            response = notice(*args)
+            if "Data" in response:
+                response["Data"].insert(0, dict(FUNDCODE=S, TITLE="取消停牌", PUBLISHDATE="2026-12-15"))
+            return response
+        for problem in (late, corrected, TimeoutError("unreachable")):
+            self.read.side_effect = problem
+            self.assertFalse(halts.opening_halts(DAY, [S], {S: 2.}))
+
+    def test_halted_symbol_cannot_cross_before_reopening_and_changed_bars_still_block(self):
+        case = scenario.SettlementTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.start(DAY, {S: .6}, auction={S: 200})
+        def tape(symbol, day, cutoff, halt, **kw):
+            self.assertEqual(halt, self.proof)
+            return feeds.MinuteTape(self.bars, source="tdx" if cutoff == "0932" else "tencent")
+        with patch.object(feeds, "minutes", side_effect=tape):
+            case.finish(3)
+            start = case.row(DAY, "preopen")
+            self.assertFalse(start["orders"] or data.auction_symbols(start))
+            self.assertFalse(case.row(DAY, "open")["fills"])
+            follow = case.row(DAY, "followup")
+            self.assertFalse(follow["revised"])
+            self.assertEqual([f["trade_time"] for f in follow["fills"]], ["10:32:00"])
+            self.bars["1031"] = (2., 9000000)
+            case.stage(4)
+            self.assertTrue(case.row(DAY, "close")["revised"])
+            self.assertTrue(case.store.get_risk()["pending_reconcile"])

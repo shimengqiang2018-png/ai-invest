@@ -241,6 +241,15 @@ def _sina_factors(symbol):
     return factors
 
 
+def _adjust_bar(day, close, high, factors):
+    chosen = next((f for f in reversed(factors) if f[0] <= day), None)
+    if chosen is None:
+        raise RuntimeError(f"新浪缺少 {day} 的复权因子")
+    _, split, dividend = chosen
+    return (positive(round(close / split - dividend, 4)),
+            positive(round(high / split - dividend, 4)))
+
+
 def sina_daily(s, adjusted=False):
     if s.startswith("us"):
         raise RuntimeError("新浪日线不支持该代码")
@@ -260,13 +269,7 @@ def sina_daily(s, adjusted=False):
         close, high = positive(row["close"]), positive(row["high"])
         qty = positive(row["volume"])
         if factors is not None:
-            chosen = next((f for f in reversed(factors) if f[0] <= day), None)
-            if chosen is None:
-                raise RuntimeError(f"新浪缺少 {day} 的复权因子")
-            _, split, dividend = chosen
-            close, high = round(close / split - dividend, 4), round(high / split - dividend, 4)
-            if close <= 0 or high <= 0:
-                raise RuntimeError("新浪前复权价格非法")
+            close, high = _adjust_bar(day, close, high, factors)
         out[day] = (close, high, qty)
     return out
 
@@ -317,7 +320,7 @@ def _valid_daily(source, data, required_days):
     for day in required_days:
         if day not in out or not out[day][2]:
             raise RuntimeError(f"{source} 缺少 {day} 的完整日线")
-    return MarketRows(out, source=source.lower())
+    return MarketRows(out, source=getattr(data, "source", None) or source.lower())
 
 
 def accepts_keyword(function, name):
@@ -362,6 +365,14 @@ def _tencent_daily(s, adj):
     def parse(raw):
         node = json.loads(raw)["data"][name]
         rows = node.get(adj + "day")
+        factors = None
+        if not rows and not us and adj == "qfq" and node.get("day"):
+            # A missing adjusted field alone never proves a lack of distributions.
+            try:
+                factors = _sina_factors(s)
+            except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
+                raise ValueError(f"腾讯缺少 qfqday，独立复权核验失败 {exc}") from exc
+            rows = node["day"]
         if not rows:
             raise ValueError(f"腾讯缺少 {adj}day 行情")
         if len(rows) < 21:
@@ -371,8 +382,11 @@ def _tencent_daily(s, adj):
             if r[0] in bars:
                 raise ValueError("腾讯日线日期重复")
             if r[2] and float(r[2]) > 0:
-                bars[r[0]] = (positive(r[2]), positive(r[3]), float(r[5]) * 100)
-        return bars
+                close, high = positive(r[2]), positive(r[3])
+                if factors is not None:
+                    close, high = _adjust_bar(r[0], close, high, factors)
+                bars[r[0]] = (close, high, float(r[5]) * 100)
+        return bars if factors is None else MarketRows(bars, source="tencent+sina_qfq")
 
     return read_first(urls, parse)
 
@@ -584,11 +598,27 @@ def currency(s, day=None):
     raise RuntimeError(f"行情缺失 {s} ({'; '.join(errors)})")
 
 
-def vix_close(rows, expected, *, read=None):
+def _cboe_close(day):
+    # Cboe US options holiday schedule, including Dec 24 2026 (notice 62780).
+    session = date.fromisoformat(day)
+    if not us_trading_day(session):
+        raise ValueError("美股休市日无指数收盘")
+    thanksgiving = _nth_weekday(session.year, 11, 3, 4)
+    early = session == thanksgiving + timedelta(days=1) or (session.month, session.day) in {
+        (7, 3), (12, 24)
+    }
+    return datetime.fromisoformat(day + ("T13:15" if early else "T16:15")).replace(
+        tzinfo=ZoneInfo("America/New_York")
+    )
+
+
+def vix_close(rows, expected, *, read=None, symbol="VIX"):
     """Bridge only one missing Cboe close, with a timestamp and a verified prior close."""
+    if symbol not in ("VIX", "VIX3M", "VIX9D", "VXN") or not us_trading_day(expected):
+        raise ValueError("无效指数或休市日")
     if not rows or max(rows) != prior_us_session(expected):
         raise ValueError("VIX 缺少可校验的前收")
-    html = (read or fetch)("https://www.cnbc.com/quotes/.VIX")
+    html = (read or fetch)(f"https://www.cnbc.com/quotes/.{symbol}")
     _, sep, data = html.partition('"quote":{"data":[')
     if not sep:
         raise ValueError("缺少 VIX 收盘记录")
@@ -598,13 +628,14 @@ def vix_close(rows, expected, *, read=None):
         raise ValueError("缺少 VIX 时区")
     at = stamp.astimezone(ZoneInfo("America/New_York"))
     if (
-        q["symbol"] != ".VIX"
+        q["symbol"] != "." + symbol
         or q["type"] != "INDEX"
         or q["code"] != 0
         or at.date().isoformat() != expected
-        or at.strftime("%H%M") != "1615"
+        or at.replace(second=0, microsecond=0) != _cboe_close(expected)
         or abs(positive(q["previous_day_closing"]) - rows[max(rows)]) > 0.00001
-        or abs(positive(q["last"]) - rows[max(rows)] - float(q["change"])) > 0.00001
+        or not math.isclose(positive(q["last"]) - rows[max(rows)], float(q["change"]),
+                            rel_tol=0, abs_tol=0.00001)
     ):
         raise ValueError("VIX 收盘日期或价格核验失败")
     return positive(q["last"])
@@ -633,9 +664,25 @@ def cboe_history(s, expected, *, read=None):
 def cboe(s, expected):
     try:
         return cboe_history(s, expected)
-    except (ValueError, KeyError, OSError, TypeError, RuntimeError):
-        pass
-    return _us_sessions(yahoo("^" + s)), "Yahoo"
+    except (ValueError, KeyError, OSError, TypeError, RuntimeError) as primary:
+        cause = _source_error(primary, 100)
+    # A previous verified Cboe history can anchor ONE new close, never stand
+    # in for today's value. Do not chain provisional closes over several days.
+    cached = _read_overseas_cache(expected)
+    if cached and cached[1].get(s) == "CBOE":
+        rows = cached[0][s]
+        try:
+            close = vix_close(rows, expected, symbol=s)
+            return {**rows, expected: close}, "CBOE cache + CNBC"
+        except (ValueError, KeyError, OSError, TypeError, RuntimeError) as bridge:
+            cause += " / " + _source_error(bridge, 100)
+    try:
+        rows = _us_sessions(yahoo("^" + s))
+        if expected not in rows:
+            raise ValueError(f"缺少 {expected}")
+        return rows, "Yahoo"
+    except (ValueError, KeyError, OSError, TypeError, RuntimeError) as exc:
+        raise RuntimeError(f"{s} 收盘缺失 CBOE: {cause} / Yahoo: {_source_error(exc, 90)}") from exc
 
 
 def prior_weekday(day):
@@ -822,7 +869,7 @@ def cached_cboe_term(day, now):
     values, sources = cached
     expected = prior_us_session(day)
     fetched = datetime.fromisoformat(sources.fetched_at)
-    close = datetime.fromisoformat(expected + "T16:15").replace(tzinfo=ZoneInfo("America/New_York"))
+    close = _cboe_close(expected)
     if not close < fetched <= now or fetched.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat() != day:
         return None
     codes = ("VIX", "VIX3M")
@@ -878,7 +925,28 @@ def overseas(day, *, anchors=None):
 
 def domestic(required_days=()):
     required_days = tuple(required_days)
-    return parallel({(s, kind): (tencent, s, kind, required_days) for s in POOL for kind in ("", "qfq")})
+    rows = parallel({(s, kind): (tencent, s, kind, required_days) for s in POOL for kind in ("", "qfq")})
+    if required_days:
+        day = max(required_days)
+        # Tencent sometimes rounds only the latest qfq quote to two decimals.
+        # Verify the exact anchor against independent corporate action factors.
+        # live.extend still enforces the ledger's original adjustment tolerance.
+        def verify_anchor(s):
+            raw, adjusted = rows[s, ""], rows[s, "qfq"]
+            close, high, qty = raw[day]
+            reported = Decimal(str(adjusted[day][0]))
+            exact = Decimal(str(close))
+            if (getattr(adjusted, "source", None) != "tencent" or day != max(adjusted)
+                    or day != max(raw) or reported == exact or reported != reported.quantize(Decimal(".01"))
+                    or abs(reported - exact) > Decimal(".005")):
+                return adjusted
+            price, top = _adjust_bar(day, close, high, _sina_factors(s))
+            if price != close:
+                raise ValueError(f"{s} 最新复权锚点未通过独立因子核验")
+            return MarketRows({**adjusted, day: (price, top, qty)}, source="tencent+sina_qfq")
+        for s, adjusted in parallel({s: (verify_anchor, s) for s in POOL}).items():
+            rows[s, "qfq"] = adjusted
+    return rows
 
 
 SESSION_MINUTES = tuple(
@@ -893,17 +961,32 @@ def _minute_shares(volume, unit=1):
     return int(shares)
 
 
-def require_minutes(data, stamp):
+def require_minutes(data, stamp, *, halt=None):
     if stamp not in SESSION_MINUTES:
         raise ValueError(f"无效分时截止时间 {stamp}")
     auction, volume = data.get("0930", (None, 0))
     last = positive(auction) if _minute_shares(volume) else None
+    if halt:
+        from .halts import verify
+        verify(halt, halt["symbol"], halt["day"])
+        if last is not None:
+            raise ValueError("停牌公告与竞价成交冲突")
+        # No prices are synthesized. Only accept a complete prefix of observed
+        # zero-volume marks at the exact previous close through the resumption.
+        last = positive(halt["previous_close"])
+        if auction is not None and positive(auction) != last:
+            raise ValueError("停牌期间竞价价格与前收不符")
     for key in SESSION_MINUTES:
         if key not in data:
             raise ValueError(f"缺少 {key} 分时行情，截止 {stamp}")
         price, volume = data[key]
         price = positive(price)
-        if not _minute_shares(volume) and price != last:
+        shares = _minute_shares(volume)
+        # K-lines use the minute END. The first 10:30–10:31 trades
+        # belong to 10:31, just as 09:30–09:31 trades belong to 09:31.
+        if halt and key <= halt["resume"] and shares:
+            raise ValueError(f"{key} 停牌公告与分钟成交冲突")
+        if not shares and price != last:
             raise ValueError(f"{key} 零量异价或无前序成交")
         last = price
         if key == stamp:
@@ -926,7 +1009,7 @@ class MinuteTape(MarketRows):
         self.auction = auction
 
 
-def _valid_minutes(source, data, cutoff):
+def _valid_minutes(source, data, cutoff, *, halt=None):
     if not isinstance(data, dict) or not data:
         raise RuntimeError(f"{source} 分时行情为空")
     out = {}
@@ -938,14 +1021,16 @@ def _valid_minutes(source, data, cutoff):
             continue
         price, volume = row
         out[stamp] = (positive(price), _minute_shares(volume))
-    require_minutes(out, cutoff or max(out))
+    require_minutes(out, cutoff or max(out), halt=halt)
     return MinuteTape(out, source=source.lower())
 
 
-def _tdx_minutes(symbol, day, cutoff=None):
+def _tdx_minutes(symbol, day, cutoff=None, *, halt=None):
     if symbol.startswith("us"):
         raise RuntimeError("TDX 不支持美股代码")
     module = _tdx_module()
+    if halt:
+        return module.minutes(symbol, day, cutoff=cutoff, halt=halt)
     if cutoff and accepts_keyword(module.minutes, "cutoff"):
         return module.minutes(symbol, day, cutoff=cutoff)
     return module.minutes(symbol, day)
@@ -986,8 +1071,11 @@ def _tencent_minutes(symbol, day):
     return read_first(urls, parse)
 
 
-def minutes(symbol, day, cutoff=None, *, preferred=None):
+def minutes(symbol, day, cutoff=None, *, preferred=None, halt=None):
     """Intraday source entry point using the configured fallback/load-balancing chain."""
+    if halt:
+        from .halts import verify
+        verify(halt, symbol, day)
     order = list(source_order())
     # Sina can lack 14:58/14:59. For a TDX outage prefer a full-session
     # fallback before committing the first evidence for this symbol.
@@ -1001,9 +1089,9 @@ def minutes(symbol, day, cutoff=None, *, preferred=None):
         {
             "tencent": lambda: _tencent_minutes(symbol, day),
             "sina": lambda: _sina_minutes_source(symbol, day),
-            "tdx": lambda: _tdx_minutes(symbol, day, cutoff),
+            "tdx": lambda: _tdx_minutes(symbol, day, cutoff, **({"halt": halt} if halt else {})),
         },
         f"{symbol} {day} 分时 {cutoff or 'latest'}",
-        lambda source, rows: _valid_minutes(source, rows, cutoff),
+        lambda source, rows: _valid_minutes(source, rows, cutoff, halt=halt),
         order=order,
     )

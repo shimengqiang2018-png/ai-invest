@@ -144,6 +144,18 @@ def collect_app(runtime,now):
     issues=app_checks(now,workspace,report,review,snapshots,data.trading_day(now.date()),monitor.market_open(now))
     return repo,issues,{'plan_status':report.get('status'),'review_status':review.get('status'),'today_plans':len(snapshots)}
 
+def collect_dbp(now):
+    """After dropping root, inspect the DBP installation independently of the main DB."""
+    try:
+        runtime = Path(os.getenv("ETF_DBP_RUNTIME", "/var/lib/ai-invest-dbp"))
+        if not runtime.exists() and not Path("/etc/systemd/system/ai-invest-dbp-web.service").exists():
+            return [], {"disabled": True}
+        from modules.etf_workspace.dbp.production_checks import collect
+        return collect(now, command, issue, runtime)
+    except Exception as exc:
+        return [issue("dbp:guard", "DBP 巡检无法运行", type(exc).__name__, 60, "critical")], {}
+
+
 def atomic_file(path,value):
     path=Path(path);tmp=path.with_name(path.name+'.tmp')
     with tmp.open('w') as file:json.dump(value,file,ensure_ascii=False);file.flush();os.fsync(file.fileno())
@@ -155,9 +167,15 @@ def advance(state,issues,now,send):
     current={i['key']:i for i in issues};due=[];cleared=[]
     for key,value in current.items():
         record=state['incidents'].setdefault(key,{'first_seen':epoch,'last_sent':None})
-        if record.get('clear_since') is not None:record['first_seen']=epoch
+        if record.get('clear_since') is not None:
+            if key.startswith('dbp:') and epoch-record['clear_since']>=120:
+                record['last_sent']=None
+            record['first_seen']=epoch
         record.update(issue=value,last_seen=epoch,clear_since=None)
-        if epoch-record['first_seen']>=value['delay_seconds'] and (record['last_sent'] is None or epoch-record['last_sent']>=1800):due.append(key)
+        # Stage failures are already announced by DBP itself. Its independent
+        # guard sends each incident once, without overnight repeat messages.
+        repeat = not key.startswith('dbp:') and record['last_sent'] is not None and epoch-record['last_sent']>=1800
+        if epoch-record['first_seen']>=value['delay_seconds'] and (record['last_sent'] is None or repeat):due.append(key)
     for key,record in list(state['incidents'].items()):
         if key in current:continue
         if record.get('clear_since') is None:record['clear_since']=epoch
@@ -218,6 +236,8 @@ def run(args):
         repo,app_issues,app=collect_app(runtime,now);system_issues.extend(app_issues)
         repo.write_document(runtime/'health/production-monitor.json',{'version':VERSION,'at':now.isoformat(),'phase':'checking'})
     except Exception as exc:system_issues.append(issue('database','生产数据库或应用证据无法读写',type(exc).__name__,0,'critical'))
+    dbp_issues,system['dbp']=collect_dbp(now)
+    system_issues.extend(dbp_issues)
     from feishu_notify import send_text
     advance(state,system_issues,now,send_text)
     # The operational state file is a separate alarm dedup fallback if DB is

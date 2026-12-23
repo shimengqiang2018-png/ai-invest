@@ -14,20 +14,21 @@ from modules.etf_workspace.dbp.strategy import live
 
 
 class FailureAlertTests(unittest.TestCase):
-    def test_failure_alert_sent_once_per_day_and_logged(self):
+    def test_failure_alert_sent_once_per_phase_and_logged(self):
         with TemporaryDirectory() as tmp:
             store = Store(tmp); store.initialize()
             with patch.dict("os.environ", {"ETF_DBP_FAILURE_ALERTS": "1"}), \
                  patch.object(scheduler.feishu_notify, "send_text") as send:
                 scheduler._failure_alert(store, "2026-12-16", "preopen", "行情缺失测试", "r1", monotonic())
                 scheduler._failure_alert(store, "2026-12-16", "open", "当日纸面计划无效", "r2", monotonic())
-                self.assertEqual(send.call_count, 1)
-                text = send.call_args.args[0]
+                self.assertEqual(send.call_count, 2)
+                self.assertIn("阶段: open", send.call_args.args[0])
+                text = send.call_args_list[0].args[0]
                 self.assertIn("纸面任务失败", text)
                 self.assertIn("2026-12-16", text)
                 self.assertIn("行情缺失测试", text)
             with store.connect() as conn:
-                row = conn.execute("SELECT state,attempts FROM paper_alerts WHERE day='2026-12-16' AND slot='failure'").fetchone()
+                row = conn.execute("SELECT state,attempts FROM paper_alerts WHERE day='2026-12-16' AND slot='failure:preopen'").fetchone()
                 self.assertEqual((row["state"], row["attempts"]), ("accepted", 1))
                 events = [r["event_type"] for r in conn.execute("SELECT event_type FROM events WHERE plan_date='2026-12-16'")]
                 self.assertIn("paper_failure_alert", events)
@@ -60,7 +61,7 @@ class FailureAlertTests(unittest.TestCase):
                 self.assertEqual(send.call_count, 1)
             with store.connect() as conn:
                 row = conn.execute(
-                    "SELECT state,attempts FROM paper_alerts WHERE day='2026-12-16' AND slot='failure'"
+                    "SELECT state,attempts FROM paper_alerts WHERE day='2026-12-16' AND slot='failure:preopen'"
                 ).fetchone()
                 self.assertEqual((row["state"], row["attempts"]), ("accepted", 1))
 

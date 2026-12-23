@@ -15,7 +15,7 @@ two data contracts consumed by :mod:`feeds`:
   K-lines are unavailable. A known gap is never filled by positional data.
 
 Stations are selected round-robin across the TDX main hosts, with bounded
-socket timeouts, per-host cooldowns after any connection/protocol/validation
+socket timeouts, per-host cooldowns after connection/protocol
 failure, failover to the next healthy station, and a final fail-closed
 ``RuntimeError`` containing every attempted host error.  A single persistent
 client connection is kept per host and guarded by a per-host lock, so calls
@@ -74,6 +74,10 @@ _POOL_LOCK = threading.Lock()
 
 class _UnsupportedCorporateAction(Exception):
     """Raised to trigger the Sina qfq-factor fallback."""
+
+
+class _InvalidSeries(ValueError):
+    """A completed response failed the per-symbol data contract."""
 
 
 def _short_error(error, limit=180):
@@ -191,6 +195,10 @@ class _Host:
                 raise RuntimeError("冷却中 " + self.last_error)
             try:
                 result = self._request(operation, timeout)
+            except _InvalidSeries:
+                # An illiquid or suspended symbol says nothing about the
+                # availability of the station for other concurrent requests.
+                raise
             except Exception as error:
                 self.failures += 1
                 self.last_error = _short_error(error)
@@ -286,8 +294,11 @@ def _execute(label, operation, validate=None):
     cooldown = _cooldown_seconds()
     errors = []
     def checked(client):
-        result = operation(client)
-        return validate(result) if validate else result
+        try:
+            result = operation(client)
+            return validate(result) if validate else result
+        except ValueError as exc:
+            raise _InvalidSeries(str(exc)) from exc
 
     try:
         with feeds.time_budget(STATION_BUDGET):
@@ -687,7 +698,7 @@ def _parse_tick_bars(bars, day):
     return out
 
 
-def _parse_minute_kline(bars, day, cutoff=None):
+def _parse_minute_kline(bars, day, cutoff=None, *, halt=None):
     if not isinstance(bars, (list, tuple)) or not bars:
         raise ValueError("TDX 1分钟K线为空")
     day_stamp = day.isoformat()
@@ -722,7 +733,7 @@ def _parse_minute_kline(bars, day, cutoff=None):
     if not out:
         raise ValueError(f"TDX 1分钟K线缺少 {day_stamp}")
     limit = cutoff or ("1500" if day < date.today() else last)
-    feeds.require_minutes(out, limit)
+    feeds.require_minutes(out, limit, halt=halt)
     return {hm: bar for hm, bar in out.items() if hm <= limit}
 
 
@@ -735,7 +746,7 @@ def _tick_minutes_from_client(client, symbol, market, decimals, day):
     return _parse_tick_bars(bars, day)
 
 
-def _minutes_from_client(client, symbol, market, decimals, day, cutoff=None):
+def _minutes_from_client(client, symbol, market, decimals, day, cutoff=None, *, halt=None):
     _configure_decimal(client, market, symbol, decimals)
     try:
         bars = client.get_kline(
@@ -748,14 +759,14 @@ def _minutes_from_client(client, symbol, market, decimals, day, cutoff=None):
     if bars or cutoff:
         # Missing timestamps, missing minutes and bad prices reject this host.
         # Positional chart data could otherwise shift later prices backwards.
-        return _parse_minute_kline(bars, day, cutoff)
+        return _parse_minute_kline(bars, day, cutoff, halt=halt)
     result = _tick_minutes_from_client(client, symbol, market, decimals, day)
     feeds.require_minutes(result, max(result))
     return result
 
 
 def minutes(
-    symbol: str, day: str, cutoff: str | None = None
+    symbol: str, day: str, cutoff: str | None = None, *, halt=None
 ) -> dict[str, tuple[float, int]]:
     """Return validated TDX minute bars for ``day`` as ``HHMM -> (price, shares)``.
 
@@ -764,12 +775,15 @@ def minutes(
     Raises ``RuntimeError`` when no station yields valid data.
     """
     normalized, market = _symbol_info(symbol)
+    if halt:
+        from .halts import verify
+        verify(halt, normalized, day)
     decimals = _tick_decimals(normalized, market)
     target = _parse_day(day)
     label = f"{normalized} {target.isoformat()} 分时"
     return _execute(
         label,
         lambda client: _minutes_from_client(
-            client, normalized, market, decimals, target, cutoff
+            client, normalized, market, decimals, target, cutoff, halt=halt
         ),
     )

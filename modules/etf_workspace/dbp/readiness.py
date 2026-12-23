@@ -4,7 +4,7 @@ import json
 from datetime import date
 
 from tools.trading_calendar import previous_session, trading_day
-from . import settlement
+from . import data, settlement
 from .scheduler import TIMES
 from .strategy import live
 
@@ -124,7 +124,7 @@ def readiness(conn, day, now):
             reasons.append("strategy_version_mismatch")
         if "auction" in windows and "open" not in windows and "preopen" in windows:
             start = settlement.window(conn, day, "preopen")
-            wanted = set(start["plan"]["opening"]) | {o["symbol"] for o in start["orders"]}
+            wanted = data.auction_symbols(start, required_only=True)
             if not wanted <= settlement.window(conn, day, "auction").get("prints", {}).keys():
                 reasons.append("incomplete_auction")
         if "open" in windows and settlement.window(conn, day, "open").get("unverified"):

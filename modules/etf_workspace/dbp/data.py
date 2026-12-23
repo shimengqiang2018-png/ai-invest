@@ -3,6 +3,7 @@
 import json
 import struct
 from datetime import datetime
+from tools.service_logging import exception_text
 from .strategy import feeds
 from .strategy.factors import POOL
 from .strategy.reference import reference_prices
@@ -20,16 +21,30 @@ def prices_for(day, store=None):
     raise RuntimeError("该日暂无已核验的纸面价格")
 
 
-def _minutes(symbol, day, stamp, preferred):
+def tracked(plan):
+    return set(plan["opening"]) | {s for s, qty in plan.get("wanted", {}).items() if qty}
+
+
+def auction_symbols(start, *, required_only=False):
+    plan = start["plan"]
+    # Only holdings and submitted limits need a print for auction sample credit.
+    # New continuous targets also need evidence to compare providers later.
+    symbols = set(plan["opening"]) if required_only else tracked(plan)
+    return (symbols | {o["symbol"] for o in start.get("orders", [])}) - set(plan.get("halts", {}))
+
+
+def _minutes(symbol, day, stamp, preferred, halt):
     options = {}
     if feeds.accepts_keyword(feeds.minutes, "cutoff"):
         options["cutoff"] = stamp
     if preferred and feeds.accepts_keyword(feeds.minutes, "preferred"):
         options["preferred"] = preferred
+    if halt:
+        options["halt"] = halt
     return feeds.minutes(symbol, day, **options)
 
 
-def minute_tapes(day, symbols, stamp, *, prior=None):
+def minute_tapes(day, symbols, stamp, *, prior=None, halts=None, optional=(), excluded=None):
     if not symbols:
         return {}
     sources = {}
@@ -37,20 +52,32 @@ def minute_tapes(day, symbols, stamp, *, prior=None):
         window = (prior or {}).get(phase) or {}
         for symbol, original in window.get("evidence", {}).items():
             sources.setdefault(symbol, original.get("source"))
-    with feeds.time_budget(45):
-        tapes = feeds.parallel({s: (_minutes, s, day, stamp, sources.get(s)) for s in sorted(symbols)})
     required = {k for k in feeds.SESSION_MINUTES if k <= stamp}
-    for s, tape in tapes.items():
+
+    def fetch(s):
+        halt = (halts or {}).get(s)
         try:
-            feeds.require_minutes(tape, stamp)
-        except ValueError as error:
-            raise ValueError(f"{s} {error}") from error
+            tape = _minutes(s, day, stamp, sources.get(s), halt)
+            feeds.require_minutes(tape, stamp, halt=halt)
+        except (ValueError, RuntimeError, OSError) as error:
+            if s in optional and excluded is not None:
+                return error
+            if isinstance(error, ValueError):
+                raise ValueError(f"{s} {error}") from error
+            raise
         # Keep the Tencent auction as evidence, never as a second NAV mark.
         source = getattr(tape, "source", None)
-        tapes[s] = feeds.MinuteTape(
+        return feeds.MinuteTape(
             {k: v for k, v in tape.items() if k in required}, source=source,
             auction=tape.get("0930") if source == "tencent" else None,
         )
+
+    with feeds.time_budget(45):
+        tapes = feeds.parallel({s: (fetch, s) for s in sorted(symbols)})
+    for s, result in list(tapes.items()):
+        if isinstance(result, Exception):
+            excluded[s] = exception_text(result, 180)
+            del tapes[s]
     return tapes
 
 
@@ -83,8 +110,9 @@ def auction_equivalent(day, symbol, auction, original, tape):
     return tdx[1] == struct.unpack("<f", struct.pack("<f", combined))[0]
 
 
-def closing(day):
-    series = feeds.parallel({s: (feeds.tencent, s, "", (day,)) for s in POOL})
+def closing(day, symbols=None):
+    required = POOL if symbols is None else sorted(symbols)
+    series = feeds.parallel({s: (feeds.tencent, s, "", (day,)) for s in required})
     if any(day not in v or v[day][2] <= 0 for v in series.values()):
         raise ValueError("缺少当日收盘行情")
     return feeds.MarketRows(

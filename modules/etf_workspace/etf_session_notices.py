@@ -32,9 +32,9 @@ ASSERTION=re.compile(
 CONDITIONAL=re.compile(r'若|如果|倘|假如|假设|可能|有权|视情况|例如|拟于')
 
 
-def read_json(url):
+def read_json(url, *, timeout=8):
     request=Request(url,headers={'User-Agent':'Mozilla/5.0','Referer':'https://fundf10.eastmoney.com/'})
-    with urlopen(request,timeout=8) as response:raw=response.read(2_000_001)
+    with urlopen(request,timeout=timeout) as response:raw=response.read(2_000_001)
     if len(raw)>2_000_000:raise ValueError('announcement_response_too_large')
     return json.loads(raw)
 
@@ -59,7 +59,7 @@ def extract_evidence(symbol,target,now,payload,identifier):
     text=body.get('notice_content')
     if not isinstance(text,str) or not text.strip():return None,'announcement_text_unavailable'
     text=re.sub(r'\s+','',html.unescape(re.sub(r'<[^>]*>','',text)))
-    code=re.search(r'(?:交易代码|证券代码|基金代码)[:：]?'+re.escape(symbol[2:])+r'(?!\d)',text)
+    code=re.search(r'(?:交易所代码|交易代码|证券代码|基金代码)[:：]?'+re.escape(symbol[2:])+r'(?!\d)',text)
     if not code:return None,'body_trade_code_unverified'
     proofs=[]
     for match in ASSERTION.finditer(text):

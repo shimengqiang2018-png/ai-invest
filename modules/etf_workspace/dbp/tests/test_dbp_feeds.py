@@ -458,6 +458,19 @@ class DomesticWindowTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "全部来源失败"):
                 data.closing(self.day)
 
+    def test_tencent_rounded_anchor_requires_independent_factor(self):
+        day = "2026-12-23"
+        def source(s, kind, days):
+            return feeds.MarketRows({day: (4.0 if kind else 4.003, 4.02, 100)}, source="tencent")
+        with patch.object(feeds, "POOL", ["510300"]), patch.object(feeds, "tencent", side_effect=source), \
+             patch.object(feeds, "_sina_factors", return_value=[(day, 1., 0.)]) as factors:
+            adjusted = feeds.domestic([day])["510300", "qfq"]
+            self.assertEqual(adjusted.source, "tencent+sina_qfq")
+            self.assertEqual(adjusted[day][0], 4.003)
+            factors.return_value = [(day, 1., .003)]
+            with self.assertRaises(ValueError):
+                feeds.domestic([day])
+
     def test_raw_day_requires_separate_adjustment_evidence(self):
         raw = [[d, c, c, h, c, v] for d, (c, h, v) in tdx_daily_rows().items()]
         tencent = json.dumps({"data": {"sh510300": {"day": raw}}})
@@ -728,6 +741,28 @@ class OverseasHolidayTests(unittest.TestCase):
         values["CNY=X"] = {"2026-12-11": 7.0}
         with self.assertRaises(ValueError):
             feeds.validate_overseas(day, values)
+
+    def test_early_close_requires_exact_time_prior_and_same_index(self):
+        with self.assertRaises(ValueError):
+            feeds._cboe_close("2026-07-03")
+        rows = {"2026-12-23": 17.20}
+        q = dict(symbol=".VIX", code=0, type="INDEX", last_time="2026-12-24T13:15:03-0500",
+                 previous_day_closing=17.20, last=17.35, change="+0.15")
+        def html(**changes):
+            return '"quote":{"data":[' + json.dumps(q | changes) + "]}"
+        with patch.object(feeds, "cboe_history", side_effect=TimeoutError()), \
+             patch.object(feeds, "_read_overseas_cache", return_value=({"VIX": rows}, {"VIX": "CBOE"})), \
+             patch.object(feeds, "fetch", return_value=html()), \
+             patch.object(feeds, "yahoo", side_effect=TimeoutError()):
+            values, source = feeds.cboe("VIX", "2026-12-24")
+            self.assertEqual(values["2026-12-24"], 17.35)
+            self.assertEqual(source, "CBOE cache + CNBC")
+            self.assertNotIn("2026-12-24", rows)
+            for bad in (dict(last_time="2026-12-24T13:00:00-0500"),
+                        dict(last_time="2026-12-24T16:15:00-0500"), dict(last_time="2026-12-24"),
+                        dict(symbol=".VXN"), dict(change="NaN"), dict(previous_day_closing=17.21)):
+                with patch.object(feeds, "fetch", return_value=html(**bad)), self.assertRaises(RuntimeError):
+                    feeds.cboe("VIX", "2026-12-24")
 
     def test_cboe_filters_us_holiday_rows(self):
         raw = (

@@ -253,6 +253,15 @@ class DailyMappingTests(TdxTestBase):
             [r[1] for r in script.records if r[0] == "connect"], ["h1", "h2"]
         )
 
+    def test_symbol_gap_does_not_disable_station_for_healthy_symbols(self):
+        script = self.install("h1:7709", {
+            "h1": {"kline": lambda market, code, *args: daily_bars(20 if code == "513100" else 25)}
+        })
+        with self.assertRaisesRegex(RuntimeError, "日线数据不足"):
+            tdx.daily("513100", False)
+        self.assertEqual(len(tdx.daily("510300", False)), 25)
+        self.assertEqual(len([r for r in script.records if r[0] == "connect"]), 1)
+
     def test_daily_rejects_insufficient_rows(self):
         self.install("h1:7709", {"h1": {"kline": daily_bars(20)}})
         with self.assertRaises(RuntimeError) as ctx:

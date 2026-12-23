@@ -623,3 +623,92 @@ class SettlementTests(TestCase):
         self.source = "tencent"
         self.stage(4)
         self.assertTrue(self.store.get_risk()["pending_reconcile"])
+
+    def final_close(self, expected="ok"):
+        now = datetime.fromisoformat(self.day + "T15:25").replace(tzinfo=CN)
+        with patch.object(scheduler, "now_cn", return_value=now):
+            out = scheduler.run("close", runtime=self.store.runtime, do_notify=False)
+        self.assertEqual(out["status"], expected, out)
+        self.assertFalse(out["orders"] or out.get("fills"))
+
+    def test_final_close_then_next_plan_after_two_lost_windows(self):
+        self.buy()
+        for day, last in ((D2, 1), (D3, 2)):
+            self.start(day, {B: .6}, auction={B: 200})
+            self.finish(last)
+            with patch.object(feeds, "minutes", side_effect=TimeoutError("outage")):
+                for _ in range(2):
+                    self.stage(last + 1, "fail_closed")
+            self.stage(4, "fail_closed")
+            self.final_close()
+            self.final_close("duplicate")
+            close = self.row(day, "close")
+            self.assertTrue(close["valuation_only"])
+            self.assertFalse(close["complete"] or self.store.get_risk()["pending_reconcile"])
+            self.assertEqual(close["positions"], {S: 18000} if day == D2 else {S: 18000, B: 200})
+            with self.store.connect() as conn:
+                path = conn.execute("SELECT minute_nav FROM paper_sessions WHERE day=?", (day,)).fetchone()
+            self.assertEqual(json.loads(path[0])[-1][0], "1500")
+        self.start(D4)
+        self.stage(0)
+
+    def test_final_close_rejects_missing_receipt_and_unpriced_exposure(self):
+        self.buy()
+        self.start(D2, {B: .6}, auction={B: 200})
+        self.finish(2)
+        self.closing.side_effect = ValueError("missing close")
+        self.final_close("fail_closed")
+        self.closing.assert_called_with(D2, {S, B})
+        self.closing.side_effect = None
+        with self.store.tx() as c:
+            c.execute("DELETE FROM paper_fills WHERE trade_date=?", (D2,))
+        self.final_close("fail_closed")
+        self.assertIsNone(self.row(D2, "close"))
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])
+
+    def test_final_close_only_daily_prices_preserves_breaker_and_review(self):
+        self.buy()
+        self.start(D2)
+        self.bars[S] = {"0932": (2.4, 10000000)}
+        self.finish(3)
+        with patch.object(feeds, "minutes", side_effect=TimeoutError("outage")):
+            self.stage(4, "fail_closed")
+            self.final_close()
+        self.assertTrue(self.row(D2, "close")["review_required"])
+        risk = self.store.get_risk()
+        self.assertTrue(risk["breaker_active"] and risk["pending_reconcile"])
+        self.start(D3)
+        self.stage(0, "fail_closed")
+
+    def test_never_held_target_cannot_break_valuation_or_reappear_after_open(self):
+        self.buy()
+        self.start(D2, {B: .6})
+        self.finish(1)
+        self.assertEqual(set(self.row(D2, "auction")["prints"]), {S, B})
+        self.assertFalse(self.row(D2, "preopen")["orders"])
+        def missing(symbol, day, cutoff=None):
+            if symbol == B:
+                raise ValueError("no usable intraday data")
+            return self.minutes(symbol, day, cutoff)
+        with patch.object(feeds, "minutes", side_effect=missing):
+            self.stage(2)
+        self.stage(3)
+        self.stage(4)
+        self.closing.assert_called_with(D2, {S})
+        close = self.row(D2, "close")
+        self.assertEqual(set(close["excluded"]), {B})
+        self.assertFalse(close["complete"] or close["positions"])
+        self.assertFalse(self.store.get_risk()["pending_reconcile"])
+        self.start(D3)
+        self.stage(0)
+        self.assertNotIn(B, self.row(D3, "preopen")["plan"]["wanted"])
+
+    def test_prior_revision_survives_daily_fallback_without_exposure(self):
+        self.start(D1, {S: .6})
+        self.finish(2)
+        self.bars[S] = {"0932": (2.0, 0)}
+        self.stage(3)
+        self.assertTrue(self.row(D1, "followup")["revised"])
+        with patch.object(feeds, "minutes", side_effect=TimeoutError("outage")):
+            self.final_close()
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])
