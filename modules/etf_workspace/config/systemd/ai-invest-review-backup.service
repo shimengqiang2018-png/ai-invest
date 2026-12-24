@@ -1,0 +1,23 @@
+[Unit]
+Description=Verify and rotate the shared trading ledger after the final review
+After=ai-invest-review.service
+ConditionPathExists=/opt/ai-invest-intraday/current/modules/etf_workspace/review_backup.py
+
+[Service]
+Type=oneshot
+User=ai-invest-monitor
+Group=ai-invest-monitor
+WorkingDirectory=/opt/ai-invest-intraday/current
+Environment=TZ=Asia/Shanghai
+Environment=TRADING_DB_REQUIRE_EXISTING=1
+ExecStart=/usr/bin/python3.11 -B -u -m modules.etf_workspace.review_backup --runtime /var/lib/ai-invest-intraday
+TimeoutStartSec=1800
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ai-invest-intraday
+MemoryMax=384M
+CPUQuota=100%
+Nice=10

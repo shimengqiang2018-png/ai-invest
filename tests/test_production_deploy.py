@@ -99,6 +99,14 @@ class DeploymentGuardsTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 deploy.require_idle_jobs()
 
+    def test_review_backup_blocks_deploy_even_if_review_is_done(self):
+        self.assertIn('ai-invest-review-backup.timer', deploy.TIMERS)
+        def state(unit):
+            return 'activating' if unit == 'ai-invest-review-backup.service' else 'inactive'
+        with patch.object(deploy, 'unit_state', side_effect=state):
+            with self.assertRaisesRegex(RuntimeError, 'review-backup'):
+                deploy.require_idle_jobs()
+
     def test_idle_jobs_allow_switch(self):
         with patch.object(deploy, 'unit_state', return_value='inactive'):
             deploy.require_idle_jobs()

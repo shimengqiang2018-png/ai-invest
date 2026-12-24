@@ -9,7 +9,11 @@ if __package__ in (None, ""):
     _sys.path[:0] = [str(_module_repository), str(_module_repository / "tools")]
 
 from datetime import date, datetime, time, timedelta
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
+from contextlib import contextmanager
+import os
+from queue import SimpleQueue
+from threading import Thread
 import re
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 import copy
@@ -166,28 +170,58 @@ def intraday_coverage(bars,day,config=None,as_of=None):
                    '按常规交易时段检查48个5分钟闭合点，未核实的缺失时段保留为待核对'}
 
 
-def backup_review(store,day,now):
-    if hasattr(store,'db'):
-        # Reuse the existing daily review schedule for a capacity observation.
-        # Failure here must not discard the completed business review or stop
-        # an otherwise possible backup.
-        try:
-            from modules.etf_workspace.storage.backup import capacity_status
-            capacity=capacity_status(store.runtime)
-            store.db.write_document(store.runtime/'health/storage-capacity.json',{
-                'at':now.isoformat(),'status':'warning' if capacity['alerts'] else 'complete',
-                **capacity})
-        except Exception as exc:
-            store.db.write_document(store.runtime/'health/storage-capacity.json',{
-                'at':now.isoformat(),'status':'failed','error':type(exc).__name__})
-        try:
-            destination=store.db.daily_backup(day)
-            store.db.write_document(store.runtime/'health/backup.json',{'at':now.isoformat(),'status':'complete','path':str(destination)})
-        except Exception as exc:
-            store.db.write_document(store.runtime/'health/backup.json',{'at':now.isoformat(),'status':'failed','error':type(exc).__name__})
+MODEL_DEADLINE_SECONDS = 330
 
 
-def review(store,day=None,use_model=True):
+@contextmanager
+def http_requests(deadline, workers=2):
+    """Only read-only HTTP work may outlive the deadline, never ledger writes.
+
+    ThreadPoolExecutor joins even hung requests at interpreter shutdown.
+    Only the main thread consumes responses and persists the result.
+    """
+    pending = SimpleQueue()
+
+    def submit(call, *args, **kwargs):
+        job = Future()
+        pending.put((job, call, args, kwargs))
+        return job
+
+    def worker():
+        while (item := pending.get()) is not None:
+            job, call, args, kwargs = item
+            if monotonic() >= deadline:
+                job.set_exception(TimeoutError())
+                continue
+            try:
+                job.set_result(call(*args, **kwargs))
+            except Exception as exc:
+                job.set_exception(exc)
+
+    for _ in range(workers):
+        Thread(target=worker, daemon=True).start()
+    try:
+        yield submit
+    finally:
+        for _ in range(workers):
+            pending.put(None)
+
+
+def backup_review(store, day, now):
+    if hasattr(store, 'db'):
+        from modules.etf_workspace.review_backup import manual_backup
+        manual_backup(store.db, day, now)
+
+
+def scheduled_window(now):
+    minute = now.hour * 60 + now.minute
+    return any(0 <= minute - slot < 5 for slot in (915, 925, 960))
+
+
+def review(store,day=None,use_model=True,*,scheduled=False):
+    started = monotonic()
+    quote_deadline = started + 100
+    model_deadline = started + MODEL_DEADLINE_SECONDS
     now=datetime.now(monitor.CN);day=day or now.date()
     if day==now.date() and now.time()<time(15,10):raise ValueError('收盘复盘需在15:10之后执行')
     if not trading_day(day):return {'status':'non_trading_day','date':str(day)}
@@ -208,7 +242,14 @@ def review(store,day=None,use_model=True):
             if f.get('quote_at','')[:10]==str(day):quote=f
         if day==now.date():
             try:
-                f=monitor.fetch_tencent(plan['config']['symbol'],now)
+                symbol = plan['config']['symbol']
+                if scheduled:
+                    if monotonic() >= quote_deadline:
+                        raise TimeoutError()
+                    with http_requests(quote_deadline, workers=1) as submit:
+                        f = submit(monitor.fetch_tencent, symbol, now).result(timeout=max(0, quote_deadline-monotonic()))
+                else:
+                    f = monitor.fetch_tencent(symbol, now)
                 if f.quote_at.date()==day:
                     quote={'price':f.price,'previous':f.previous,'quote_at':f.quote_at.isoformat()}
                     for b in f.bars:bars[b.end.isoformat()]={'at':b.end.isoformat(),'open':b.open,'close':b.close,'high':b.high,'low':b.low,'volume':b.volume}
@@ -292,7 +333,7 @@ def review(store,day=None,use_model=True):
         except Exception as exc:skill_error='skill_bundle_unavailable:'+type(exc).__name__
     input_hash=fingerprint({'skill_registry':skill_registry,'assets':results,'account':account,'morning':morning,'portfolio':portfolio})
     if prior and prior.get('review_version')==5 and prior.get('model_policy_version')==4 and prior.get('input_fingerprint')==input_hash and (not use_model or (prior.get('model_review') and not prior.get('model_error'))):
-        backup_review(store,day,now)
+        if not scheduled:backup_review(store,day,now)
         return prior
     result={'review_version':5,'model_policy_version':4,'input_fingerprint':input_hash,'research_policy':POLICY,'research_sources':SOURCES,'status':'complete' if results else 'no_data','date':str(day),'generated_at':now.isoformat(),'assets':results,'actual':stats(all_actual),'simulated':stats(all_sim),'portfolio':portfolio,
             'methodology':['真实成交使用已登记完整回转净额，扣除实际配置佣金；未回补的减仓不计为获胜交易','模拟信号与真实成交分别统计；模拟按时间向前回放，不使用信号之后的数据决定入场','信号模拟不代表真实成交或未来表现；收益率分母为完整回转入场名义金额','行情曲线来自当日五分钟线与盘中采样；缺失采样不会补造历史信号','事后最大价差仅帮助理解错过的波动，不计入策略胜率'], 'summary':'当日记录与分时统计已完成；请区分真实成交、模拟信号与事后机会。'}
@@ -301,7 +342,7 @@ def review(store,day=None,use_model=True):
     if use_model and results and not skill_error:
         opinions=[];metadata=[];errors=[];model_audit=[]
         # Only HTTP calls run concurrently; persistence stays on this thread.
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with http_requests(model_deadline) as submit:
             jobs=[]
             for asset in results:
                 compact={k:v for k,v in asset.items() if k not in ('bars','entries','exits','signal_alignment')}
@@ -310,12 +351,12 @@ def review(store,day=None,use_model=True):
                                              'signals':a['signals'][:12],'unmatched_turns':a['unmatched_turns'][:12]}
                 payload={'date':str(day),'only_symbol':asset['symbol'],'assets':[compact],
                          'portfolio_context':{'valuation':portfolio,'risk_budget_source':'程序按已确认账户计算，不含其他标的逐项数据','holding':next((p for p in account.get('holdings',[]) if p['symbol']==asset['symbol']),None) if account else None}}
-                jobs.append((asset,pool.submit(model_json,payload,purpose='review')))
+                jobs.append((asset,submit(model_json,payload,purpose='review')))
             for asset,job in jobs:
                 symbol=asset['symbol']
                 audit={'symbol':symbol,'status':'request_failed'};model_audit.append(audit)
                 try:
-                    opinion,meta=job.result();metadata.append({'symbol':symbol,**meta})
+                    opinion,meta=job.result(timeout=max(0, model_deadline-monotonic()));metadata.append({'symbol':symbol,**meta})
                     audit.update(status='rejected',response=opinion,skill_usage=meta.get('skill_usage'))
                     item=next((x for x in opinion.get('assets',[]) if isinstance(x,dict) and x.get('symbol')==symbol),None)
                     if item is None:raise ValueError('missing_asset_opinion')
@@ -337,7 +378,7 @@ def review(store,day=None,use_model=True):
         if errors:result['model_error']=';'.join(errors)
     atomic_json(store.runtime/'reviews'/'runs'/f'{day}-{now.strftime("%H%M%S")}.json',result)
     atomic_json(store.runtime/'reviews'/f'{day}.json',result)
-    backup_review(store,day,now)
+    if not scheduled:backup_review(store,day,now)
     return result
 
 
@@ -412,8 +453,12 @@ def notification_message(result):
 
 def _run_main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runtime',default=str(monitor.DEFAULT_RUNTIME));p.add_argument('--config',default=str(monitor.DEFAULT_CONFIG));p.add_argument('--date',type=date.fromisoformat);p.add_argument('--no-model',action='store_true');p.add_argument('--notify',choices=['console','wecom','feishu','all'],default=monitor.default_notification_channel('console'));a=p.parse_args()
+    scheduled = os.environ.get('AI_INVEST_SCHEDULED_REVIEW') == '1' and a.date is None
+    if scheduled and not scheduled_window(datetime.now(monitor.CN)):
+        print(json.dumps({'status':'skipped','reason':'outside_review_window'}))
+        return
     store=PlanStore(a.runtime,a.config);lock=(store.runtime/'review.lock').open('a+');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    result=review(store,a.date,not a.no_model)
+    result=review(store,a.date,not a.no_model,scheduled=scheduled)
     if result['status'] not in ('non_trading_day','no_data'):
         marker=store.runtime/'reviews'/f"{result['date']}.notified"
         if not marker.exists() and not monitor.storage.read_document(marker.with_suffix('.notification.json')):

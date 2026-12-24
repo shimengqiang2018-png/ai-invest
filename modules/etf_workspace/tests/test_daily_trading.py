@@ -333,6 +333,33 @@ class DailyTests(unittest.TestCase):
         self.assertNotEqual(first['input_fingerprint'],second['input_fingerprint'])
         self.assertEqual(review.review(self.store,day,use_model=False),second)
 
+    def test_scheduled_review_does_not_wait_for_backup_or_a_stalled_model(self):
+        from threading import Event
+        day = date(2026, 11, 10)
+        self.review_rows(day)
+        release = Event()
+        self.addCleanup(release.set)
+        with patch.object(self.store.db, 'daily_backup', side_effect=AssertionError), \
+             patch.object(review, 'model_json', side_effect=lambda *a, **kw: release.wait(5)), \
+             patch.object(review, 'MODEL_DEADLINE_SECONDS', 0.1):
+            result = review.review(self.store, day, scheduled=True)
+            self.assertIn('TimeoutError', result['model_error'])
+            self.assertEqual(result['model_review']['assets'][0]['source'], 'deterministic_fallback')
+            self.assertEqual(self.store.db.read_document(self.store.runtime/f'reviews/{day}.json'), result)
+            fresh = review.review(self.store, day, use_model=False, scheduled=True)
+            self.assertEqual(review.review(self.store, day, use_model=False, scheduled=True), fresh)
+            self.assertIsNone(self.store.db.read_document(self.store.runtime/'health/backup.json'))
+
+    def test_out_of_window_service_replay_does_not_open_ledger(self):
+        import os
+        with patch.dict(os.environ, AI_INVEST_SCHEDULED_REVIEW='1'), patch.object(sys, 'argv', ['review']), \
+             patch.object(review, 'datetime') as clock, patch.object(review, 'PlanStore') as store:
+            clock.now.return_value = datetime(2026, 12, 24, 17, 36)
+            review._run_main()
+            store.assert_not_called()
+        for h, m in [(15, 15), (15, 25), (16, 0)]:
+            self.assertTrue(review.scheduled_window(datetime(2026, 12, 24, h, m)))
+
     def test_new_bars_refresh_report_and_cached_review_retries_backup(self):
         day=date(2026,11,10);self.review_rows(day,full=False)
         first=review.review(self.store,day,use_model=False)

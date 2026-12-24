@@ -35,7 +35,7 @@ except ImportError:  # ops release may load service_logging from the business tr
 
 CN=ZoneInfo('Asia/Shanghai')
 VERSION='production-log-guard-v1'
-UNITS=('ai-invest-web','ai-invest-intraday','nginx','ai-invest-analysis','ai-invest-review','ai-invest-web-tls','ai-invest-intraday-replan')
+UNITS=('ai-invest-web','ai-invest-intraday','nginx','ai-invest-analysis','ai-invest-review','ai-invest-review-backup','ai-invest-web-tls','ai-invest-intraday-replan')
 ERROR=re.compile(r'^(Traceback \(most recent call last\):|(?:[A-Za-z_][\w]*\.)?(?:OperationalError|DatabaseError|IntegrityError|PermissionError|ModuleNotFoundError|SyntaxError|MemoryError|OSError|ValueError|RuntimeError|KeyError|TypeError):)')
 
 def issue(key,title,details,delay=0,level='warning'):
@@ -132,6 +132,20 @@ def app_checks(now,workspace,report,review,snapshots,trading_day,market_open):
             issues.append(issue(key,health.get('name',ref)+'行情持续不可用于新增入场',reason+'；可能为停牌、源延迟或数据缺口，尚未归因',300))
     return list({i['key']:i for i in issues}.values())
 
+def backup_issues(runtime, now, review, receipt):
+    from modules.etf_workspace.review_backup import current_receipt
+    if now.strftime('%H:%M') < '16:45' or current_receipt(runtime, now.date(), review, receipt):
+        return []
+    if receipt.get('status') == 'running' and receipt.get('date') == str(now.date()):
+        try:
+            if timedelta() <= now - datetime.fromisoformat(receipt['at']) < timedelta(minutes=30):
+                return []
+        except (KeyError, TypeError, ValueError):
+            pass
+    return [issue('review-backup:'+str(now.date()), '收盘备份缺失、过期或失败',
+                  '状态：'+str(receipt.get('status','missing')), 120, 'critical')]
+
+
 def collect_app(runtime,now):
     import modules.etf_workspace.storage as storage
     import modules.etf_workspace.daily_plan_data as data
@@ -141,7 +155,10 @@ def collect_app(runtime,now):
     report=repo.read_document(runtime/'analysis'/day/'report.json',{})
     review=repo.read_document(runtime/'reviews'/f'{day}.json',{})
     snapshots={p['id']:repo.read_document((runtime if p.get('legacy_runtime') else runtime/'plan-runs'/p['id'])/'snapshot.json',{}) for p in workspace['plans'] if p['config']['plan_date']==day}
-    issues=app_checks(now,workspace,report,review,snapshots,data.trading_day(now.date()),monitor.market_open(now))
+    trading = data.trading_day(now.date())
+    issues=app_checks(now,workspace,report,review,snapshots,trading,monitor.market_open(now))
+    if trading:
+        issues.extend(backup_issues(runtime, now, review, repo.read_document(runtime/'health/backup.json',{})))
     return repo,issues,{'plan_status':report.get('status'),'review_status':review.get('status'),'today_plans':len(snapshots)}
 
 def collect_dbp(now):

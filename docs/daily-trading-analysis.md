@@ -45,6 +45,14 @@
 
 五分钟曲线不等于逐笔行情；系统部署前或中断时段不会捏造历史判断。单日小样本不能证明长期盈利。
 
+## 共享复盘与备份
+
+定时复盘设置 `AI_INVEST_SCHEDULED_REVIEW=1`。三个时点各允许延后不到五分钟启动，防止发布重启定时器在窗口外重复请求模型。自复盘开始计时，行情补取最多等待 100 秒，逐标的模型共用第 330 秒截止点。超时保留已有行情证据和程序判断，逐标的记录错误。报告落库后直接走原有通知去重，不等待备份。显式日期和普通手工调用保留同步备份。
+
+安装或更新 `modules/etf_workspace/config/systemd/` 下的复盘服务和独立的 `ai-invest-review-backup.service`、`ai-invest-review-backup.timer`，保留本机加固设置。执行 `systemctl daemon-reload`，发布轮转完成后执行 `systemctl enable --now ai-invest-review-backup.timer`。共享备份不读取模型或通知密钥。
+
+交易日 16:12 开始日备，维护锁最多等待 180 秒。失败以非零状态退出，16:55、17:45、19:15、22:30 自动复查或重试。单次服务限时 30 分钟。16:45 起巡检核对当日回执、复盘摘要、备份及清单文件身份。成功后同一报告不重复复制，报告变化则重备。发布时暂停备份定时器直到轮转结束，沿用日备与发布备份合计保留最新一份的规则，轮转替换已验收的日备时重新核对保留副本。需要补备时执行 `systemctl start ai-invest-review-backup.service`，无需重跑通知。
+
 ## 模型和运维
 
 密钥只在root600的`/etc/ai-invest-analysis.env`，不进入仓库、网页或结果日志：
@@ -61,9 +69,9 @@ PLAN_FALLBACK_API_KEY=在服务器配置OpenAI备用密钥
 优先调用DeepSeek的Chat Completions JSON输出；网络、接口或输出格式失败时尝试OpenAI备用。服务器直连OpenAI曾超时，备用是否成功以当次记录为准。页面显示实际模型及是否使用备用，报告保留失败类型及用量，日志不记录密钥或异常响应正文。OpenAI使用`max_completion_tokens`、`reasoning_effort=none`并关闭`store`；结果由本地程序再次校验。模型仅收到完成分析必要的持仓/资金与公开行情新闻，不含证券登录密码、SSH凭据或网页密码。
 
 ```sh
-systemctl status ai-invest-analysis.timer ai-invest-review.timer
+systemctl status ai-invest-analysis.timer ai-invest-review.timer ai-invest-review-backup.timer
 systemctl list-timers 'ai-invest-*'
-journalctl -u ai-invest-analysis.service -u ai-invest-review.service
+journalctl -u ai-invest-analysis.service -u ai-invest-review.service -u ai-invest-review-backup.service
 # 真实接口演练：只保存预览，不发布、不发交易提醒
 python3 modules/etf_workspace/daily_plan_generator.py --runtime /tmp/isolated-runtime --date 2026-11-12 --preview
 ```

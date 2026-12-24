@@ -30,7 +30,8 @@ RUNTIME = Path('/var/lib/ai-invest-intraday')
 REMOTE = 'https://github.com/shimengqiang2018-png/ai-invest.git'
 SERVICES = ('ai-invest-web.service', 'ai-invest-intraday.service', 'ai-invest-live-quotes.service',
             'ai-invest-dbp-web.service', 'ai-invest-dbp-alerts.service')
-TIMERS = ('ai-invest-analysis.timer', 'ai-invest-review.timer', 'ai-invest-intraday-replan.timer',
+BACKUP_TIMER = 'ai-invest-review-backup.timer'
+TIMERS = (BACKUP_TIMER, 'ai-invest-analysis.timer', 'ai-invest-review.timer', 'ai-invest-intraday-replan.timer',
           'ai-invest-live-tail-prepare.timer', 'ai-invest-live-tail-snapshot.timer',
           'ai-invest-live-tail-signal.timer', 'ai-invest-overnight-five.timer',
           'ai-invest-overnight-update.timer', 'ai-invest-recent-one.timer',
@@ -52,7 +53,7 @@ def active(unit):
 
 
 def require_idle_jobs():
-    for name in ('analysis', 'review', 'intraday-replan', 'live-tail-prepare',
+    for name in ('analysis', 'review', 'review-backup', 'intraday-replan', 'live-tail-prepare',
                  'live-tail-snapshot', 'live-tail-signal', 'overnight-five',
                  'overnight-update', 'recent-one', 'production-guard',
                  'dbp-plan', 'dbp-open', 'dbp-followup', 'dbp-close', 'dbp-prefetch'):
@@ -107,8 +108,8 @@ def rotate_database_backups(code_root):
     own plan inside the maintenance lock.
     """
     code = ('import json,sys; sys.path.insert(0,sys.argv[1]); '
-            'from modules.etf_workspace.storage.backup import apply_rotation; '
-            'print(json.dumps(apply_rotation(sys.argv[2])))')
+            'from modules.etf_workspace.review_backup import rotate_after_release; '
+            'print(json.dumps(rotate_after_release(sys.argv[2])))')
     return json.loads(run('runuser', '-u', 'ai-invest-monitor', '--', sys.executable,
                           '-c', code, str(code_root), str(RUNTIME), capture_output=True).stdout)
 
@@ -457,7 +458,9 @@ def main():
             raise RuntimeError('Business data changed unexpectedly during deployment')
         if dbp_backup:
             check_dbp_ledger(release, migration)
-        run('systemctl', 'start', *[u for u in TIMERS if enabled_before[u]])
+        # Persistent timers can fire immediately on start. Let unrelated jobs
+        # resume now, but keep the backup timer stopped through rotation.
+        run('systemctl', 'start', *[u for u in TIMERS if u != BACKUP_TIMER and enabled_before[u]])
         result = {'commit': args.commit, 'release': str(release), 'previous': str(previous),
                   'business_unchanged': True, 'unit_paths_updated': list(unit_changes),
                   'health': 'ok', 'services': {u: active(u) for u in SERVICES},
@@ -474,6 +477,8 @@ def main():
             # Housekeeping cannot invalidate a healthy code deployment or erase
             # the freshly verified backup; leave extra copies and report it.
             result['backup_rotation'] = {'status': 'failed', 'error': str(error)}
+        if enabled_before[BACKUP_TIMER]:
+            run('systemctl', 'start', BACKUP_TIMER)
         (log_dir / 'deployment.json').write_text(json.dumps(result, indent=2))
         print(json.dumps(result))
     except BaseException as failure:

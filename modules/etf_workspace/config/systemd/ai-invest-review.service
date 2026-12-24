@@ -9,13 +9,14 @@ Group=ai-invest-monitor
 WorkingDirectory=/opt/ai-invest-intraday/current
 Environment=PYTHONUNBUFFERED=1
 Environment=TZ=Asia/Shanghai
+Environment=AI_INVEST_SCHEDULED_REVIEW=1
 Environment=INTRADAY_NOTIFY=feishu
 Environment=TRADING_DB_REQUIRE_EXISTING=1
 Environment=AI_INVEST_LOG_ROOT=/data/log/ai-invest
 EnvironmentFile=/etc/ai-invest-analysis.env
 EnvironmentFile=-/etc/ai-invest-intraday.env
 ExecStart=/usr/bin/python3.11 /opt/ai-invest-intraday/current/modules/etf_workspace/daily_trade_review.py --runtime /var/lib/ai-invest-intraday --config /opt/ai-invest-intraday/current/modules/etf_workspace/config/intraday_513310.json --notify ${INTRADAY_NOTIFY}
-TimeoutStartSec=240
+TimeoutStartSec=540
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true

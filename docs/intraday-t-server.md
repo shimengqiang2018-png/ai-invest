@@ -90,6 +90,7 @@ ss -lntp
 | `ai-invest-intraday.service` | 实时行情与信号、飞书通知；常驻 |
 | `ai-invest-analysis.service` / `.timer` | 08:55、09:00、09:05重试；09:10前生成当日自动计划 |
 | `ai-invest-review.service` / `.timer` | 15:15、15:25、16:00收盘复盘 |
+| `ai-invest-review-backup.service` / `.timer` | 16:12 共享账本备份及后续重试，详见 [复盘运维](daily-trading-analysis.md) |
 | `ai-invest-web-tls.service` / `.timer` | 约每30分钟检查证书续期 |
 
 ```sh

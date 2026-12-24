@@ -2177,3 +2177,35 @@ def ensure_capacity_budget(
             f"当前可用 {result['disk_free_bytes']} 字节"
         )
     return result
+
+
+def verified_document_copy(path: Path | str, key: str, expected: Any) -> dict[str, Any]:
+    """Bind a just-validated backup to the actual document inside the copy."""
+    path = Path(path)
+    manifest = manifest_path(path)
+    if not manifest.is_file() or manifest.is_symlink() or path.is_symlink() or _sidecars(path):
+        raise BackupError("备份文件或清单不可用")
+    conn = _connect_ro(path)
+    try:
+        row = conn.execute("SELECT payload_json FROM documents WHERE document_key=?", (key,)).fetchone()
+        if not row or json.loads(row[0]) != expected:
+            raise BackupError("备份中复盘记录与源记录不一致")
+    finally:
+        conn.close()
+    return {"sha256": manifest.stem, "file": _fingerprint(path.stat(), path.name),
+            "manifest": _fingerprint(manifest.stat(), manifest.name)}
+
+
+def matches_backup_files(runtime: Path, receipt: dict[str, Any]) -> bool:
+    """Cheap health check between full validations. Never open a receipt-supplied path."""
+    path = Path(receipt.get("path") or "")
+    sha = receipt.get("sha256") or ""
+    if path.parent != runtime / "backups" or not re.fullmatch("[a-f0-9]{64}", sha):
+        return False
+    manifest = _manifest_dir(path) / (sha + ".json")
+    try:
+        return (not _sidecars(path) and not manifest.parent.is_symlink()
+                and receipt.get("file") == _fingerprint(path.lstat(), path.name)
+                and receipt.get("manifest") == _fingerprint(manifest.lstat(), manifest.name))
+    except OSError:
+        return False
