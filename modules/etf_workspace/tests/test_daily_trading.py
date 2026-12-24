@@ -364,11 +364,13 @@ class DailyTests(unittest.TestCase):
         day=date(2026,11,10);self.review_rows(day,full=False)
         first=review.review(self.store,day,use_model=False)
         self.review_rows(day)
-        with patch.object(self.store.db,'daily_backup',side_effect=[OSError('temporary'),str(self.root/'backup.sqlite3')]) as backup:
+        original = self.store.db.daily_backup
+        with patch.object(self.store.db,'daily_backup',side_effect=OSError('temporary')) as backup:
             second=review.review(self.store,day,use_model=False)
             self.assertTrue(second['assets'][0]['data_complete'])
             self.assertNotEqual(second['input_fingerprint'],first['input_fingerprint'])
             self.assertEqual(m.storage.read_document(self.store.runtime/'health/backup.json')['status'],'failed')
+            backup.side_effect = original
             third=review.review(self.store,day,use_model=False)
             self.assertEqual(third,second);self.assertEqual(backup.call_count,2)
             self.assertEqual(m.storage.read_document(self.store.runtime/'health/backup.json')['status'],'complete')

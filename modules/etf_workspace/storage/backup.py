@@ -30,7 +30,7 @@ import sqlite3
 import stat
 import tempfile
 import threading
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from .repository import DB_MARKER, DB_NAME, StorageError
 from .schema import SCHEMA_VERSION, TABLES
@@ -1914,6 +1914,8 @@ def apply_rotation(
     expected_plan: Any = None,
     legacy_release_names: Any = None,
     keep_total: int | None = None,
+    *,
+    before_delete: Callable[[list[Path], list[Path]], None] | None = None,
 ) -> dict[str, Any]:
     """显式执行清理：重新校验候选身份与保留副本后才删除明确候选。
 
@@ -1947,6 +1949,12 @@ def apply_rotation(
         retain_entries = [
             entry for entry in preview["entries"] if entry["action"] == "retain"
         ]
+
+        # Extra business checks run under the same lock, before final stat
+        # checks and before any deletion. A rejected replacement keeps both.
+        if delete_entries and before_delete is not None:
+            before_delete([Path(e["path"]) for e in retain_entries],
+                          [Path(e["path"]) for e in delete_entries])
 
         backups_dir = (runtime / "backups").resolve()
         # 先完整校验，任何异常都不删除文件。

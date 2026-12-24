@@ -78,6 +78,27 @@ class ReviewBackupTests(unittest.TestCase):
         self.repo.write_document(self.key, {**self.report, 'revision': 3})
         self.assertEqual(job.run_backup(self.repo, self.day)['operation'], 'daily')
 
+    def test_rejected_release_retains_old_copy_and_receipt(self):
+        receipt = job.run_backup(self.repo, self.day)
+        release = self.repo.runtime / 'backups' / f'release-{self.day:%Y%m%d}T180000-123456789abc.sqlite3'
+        self.repo.backup(release)
+        self.repo.write_document(self.key, {**self.report, 'revision': 2})
+        with self.assertRaises(backup.BackupError):
+            job.rotate_after_release(self.repo.runtime)
+        self.assertTrue(Path(receipt['path']).is_file())
+        self.assertTrue(release.is_file())
+        self.assertEqual(self.receipt(), receipt)
+
+    def test_manual_copy_is_accepted_and_lock_conflict_preserves_receipt(self):
+        job.manual_backup(self.repo, self.day, self.now)
+        receipt = self.receipt()
+        self.assertEqual(receipt['operation'], 'manual')
+        with (self.repo.runtime / backup.LOCK_NAME).open('a+') as held, patch.object(job, 'LOCK_WAIT', 0):
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(job.run_backup(self.repo, self.day)['status'], 'already_complete')
+            job.manual_backup(self.repo, self.day, self.now)
+        self.assertEqual(receipt, self.receipt())
+
     def test_guard_missing_stale_or_killed_job(self):
         def issues(receipt):
             return backup_issues(self.repo.runtime, self.now, self.report, receipt)

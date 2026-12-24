@@ -214,8 +214,9 @@ def backup_review(store, day, now):
 
 
 def scheduled_window(now):
-    minute = now.hour * 60 + now.minute
-    return any(0 <= minute - slot < 5 for slot in (915, 925, 960))
+    slots = (time(15, 15), time(15, 25), time(16, 0))
+    return any(timedelta() <= now - now.replace(hour=slot.hour, minute=slot.minute, second=0, microsecond=0)
+               < timedelta(minutes=5) for slot in slots)
 
 
 def review(store,day=None,use_model=True,*,scheduled=False):
