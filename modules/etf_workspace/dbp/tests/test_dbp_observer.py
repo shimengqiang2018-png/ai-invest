@@ -116,6 +116,78 @@ class ObserverTests(TestCase):
         self.assertEqual(rows, {"0933":"missed", "0934":"missed", "0935":"waiting"})
         self.send.assert_not_called()
 
+    def test_minute_loop_aligns_all_observations_despite_varying_work(self):
+        now = time_at("09:32:56.760")
+        observed = []
+        while now < time_at("11:31"):
+            slot = alerts.slot_for(now)
+            if slot:
+                observed.append((slot, now.second, now.microsecond))
+            end = now + timedelta(milliseconds=3 if not slot else 113 + len(observed) * 7)
+            now = end + timedelta(seconds=alerts._poll_delay(end, slot, True))
+        self.assertEqual(observed, [(slot, 3, 0) for slot in alerts.MINUTES])
+        self.assertEqual(alerts._poll_delay(time_at("09:33:03.050"), "0933", False), 1)
+        self.assertEqual(alerts._poll_delay(time_at("09:34:03.010"), "0933", True), 0)
+
+    def test_live_signal_has_priority_over_previous_window_review(self):
+        self.phase("preopen", "08:45")
+        self.phase("preopen", "09:26")
+        self.phase("open", "09:33")
+        self.tick("09:33:00")
+        self.send.assert_not_called()
+        self.tick("09:33:03")
+        self.assertEqual(self.send.call_count, 2)
+        self.assertIn("模拟申报", self.send.call_args_list[0].args[0])
+        self.assertIn("历史成交核对", self.send.call_args_list[1].args[0])
+
+    def test_observation_returning_after_minute_end_is_not_counted_as_checked(self):
+        self.phase("preopen", "08:45")
+        self.phase("preopen", "09:26")
+        self.tick("09:26:04")
+        self.send.reset_mock()
+        self.phase("open", "09:33")
+        times = [time_at("09:33:54"), time_at("09:34:01")]
+        with patch.object(alerts, "now_cn", side_effect=times):
+            alerts.tick(self.store)
+        self.send.assert_not_called()
+        with self.store.connect() as c:
+            self.assertEqual(c.execute("SELECT status FROM alert_checks WHERE slot='0933'").fetchone()[0], "missed")
+
+    def test_repriced_fill_has_original_quote_and_one_explicit_correction(self):
+        def confirmed(symbol, day, cutoff=None):
+            return feeds.MinuteTape(tape(symbol, day, cutoff), source="tencent")
+
+        self.enterContext(patch.object(feeds, "minutes", side_effect=confirmed))
+        self.phase("preopen", "08:45")
+        self.phase("preopen", "09:26")
+        self.tick("09:26:04")
+        self.phase("open", "09:33")
+        self.tick("09:33:04")
+
+        def provisional(symbol, day, cutoff=None):
+            rows = tape(symbol, day, cutoff)
+            if symbol == "510300":
+                rows["0934"] = (2.001, 1000000)
+            return feeds.MinuteTape(rows, source="tencent")
+
+        with patch.object(feeds, "minutes", side_effect=provisional):
+            self.tick("09:34:04")
+        self.assertIn("预估价 2.003", self.send.call_args.args[0])
+        self.phase("followup", "10:33")
+        self.send.reset_mock()
+        self.tick("10:34:04")
+        self.tick("10:35:04")
+        self.send.assert_called_once()
+        text = self.send.call_args.args[0]
+        self.assertIn("更正 1 笔", text)
+        self.assertIn("预估价 2.003 元 → 入账价 2.001 元", text)
+        self.assertNotIn("漏报", text)
+        self.assertNotIn("模拟申报", text)
+        with self.store.connect() as conn:
+            payload = conn.execute("SELECT payload FROM paper_alerts WHERE slot='0934'").fetchone()[0]
+            self.assertEqual(json.loads(payload)["observations"]["510300"],
+                             dict(minute="0934", price=2.001, shares=1000000, source="tencent"))
+
     def test_valuation_review_distinguishes_a_real_risk_lock_and_is_not_resent(self):
         receipt = dict(orders=[], fills=[], blocked=["valuation_only"], paused=0)
         with self.store.tx() as conn:

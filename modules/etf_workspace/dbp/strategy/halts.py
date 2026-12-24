@@ -116,12 +116,16 @@ def _lookup(day, symbols, runtime, warm=False):
         return {}
     try:
         with feeds.time_budget(6):
-            results = feeds.parallel(jobs)
+            results = feeds.parallel(jobs, optional=jobs)
     except TimeoutError:
         from .. import audit
         audit.log("opening_notice_timeout", day=day, symbols=sorted(jobs))
         return {}
-    return {s: proof for s, proof in results.items() if proof}
+    timed_out = [s for s, proof in results.items() if isinstance(proof, TimeoutError)]
+    if timed_out:
+        from .. import audit
+        audit.log("opening_notice_timeout", day=day, symbols=sorted(timed_out))
+    return {s: proof for s, proof in results.items() if proof and s not in timed_out}
 
 
 def prefetch(day, runtime):

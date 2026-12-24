@@ -161,6 +161,15 @@ def atomic_file(path,value):
     with tmp.open('w') as file:json.dump(value,file,ensure_ascii=False);file.flush();os.fsync(file.fileno())
     os.chmod(tmp,0o600);os.replace(tmp,path)
 
+def _notifier():
+    # The ops script loads the business tree only after dropping privileges.
+    if __package__:
+        from . import feishu_notify
+    else:
+        import feishu_notify
+    return feishu_notify
+
+
 def advance(state,issues,now,send):
     """At most one alert batch and one recovery batch per poll, safe on outages."""
     epoch=now.timestamp();state.setdefault('incidents',{});state.setdefault('pending_events',[])
@@ -170,10 +179,13 @@ def advance(state,issues,now,send):
         if record.get('clear_since') is not None:
             if key.startswith('dbp:') and epoch-record['clear_since']>=120:
                 record['last_sent']=None
+                record.pop('delivery_unknown_at', None)
             record['first_seen']=epoch
         record.update(issue=value,last_seen=epoch,clear_since=None)
         # Stage failures are already announced by DBP itself. Its independent
         # guard sends each incident once, without overnight repeat messages.
+        if record.get('delivery_unknown_at'):
+            continue
         repeat = not key.startswith('dbp:') and record['last_sent'] is not None and epoch-record['last_sent']>=1800
         if epoch-record['first_seen']>=value['delay_seconds'] and (record['last_sent'] is None or repeat):due.append(key)
     for key,record in list(state['incidents'].items()):
@@ -201,7 +213,17 @@ def advance(state,issues,now,send):
                 if kind=='alert':record['last_sent']=epoch;record.pop('send_error',None)
                 else:del state['incidents'][key]
         except Exception as exc:
-            for key in included:state['incidents'][key]['send_error']=type(exc).__name__
+            for key in included:
+                record = state['incidents'][key]
+                record['send_error'] = type(exc).__name__
+                if key.startswith('dbp:') and isinstance(exc, _notifier().DeliveryUnknown):
+                    # An absent receipt is neither a rejection nor an acknowledgement.
+                    state['pending_events'].append(dict(id=uuid.uuid4().hex, at=now.isoformat(),
+                        event=kind + '_unknown', key=key, issue=record['issue']))
+                    if kind == 'alert':
+                        record['delivery_unknown_at'] = now.isoformat()
+                    else:
+                        del state['incidents'][key]
     state.update(version=VERSION,last_check_at=now.isoformat())
     return state
 
@@ -238,8 +260,7 @@ def run(args):
     except Exception as exc:system_issues.append(issue('database','生产数据库或应用证据无法读写',type(exc).__name__,0,'critical'))
     dbp_issues,system['dbp']=collect_dbp(now)
     system_issues.extend(dbp_issues)
-    from feishu_notify import send_text
-    advance(state,system_issues,now,send_text)
+    advance(state,system_issues,now,_notifier().send_text)
     # The operational state file is a separate alarm dedup fallback if DB is
     # unavailable. It never substitutes for account/plan/signal business data.
     atomic_file(state_path,state)

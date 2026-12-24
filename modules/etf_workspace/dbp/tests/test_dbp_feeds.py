@@ -6,6 +6,7 @@ from pathlib import Path
 import ssl
 import sys
 import types
+from threading import Event
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -109,6 +110,26 @@ class FetchRetryTests(unittest.TestCase):
             feeds.parallel({"quote": (feeds.fetch, "https://a.test/1")})
         request.assert_called_once()
         self.assertEqual(feeds.remaining(8), 8)
+
+    def test_blocked_new_target_cannot_starve_required_minutes(self):
+        release = Event()
+        def minutes(symbol, *args, **kwargs):
+            if symbol == "159941":
+                release.wait(3)
+                raise TimeoutError("provider stuck")
+            return {"0931": (2., 100), "0932": (2., 200)}
+        excluded = {}
+        try:
+            with (feeds.time_budget(1), patch.object(feeds, "MAX_WORKERS", 1),
+                  patch.object(feeds, "minutes", side_effect=minutes)):
+                tapes = data.minute_tapes("2026-12-24", {"159941", "510880"}, "0932",
+                                          optional={"159941"}, excluded=excluded)
+            self.assertEqual(set(tapes), {"510880"})
+            self.assertIn("超时", excluded["159941"])
+        finally:
+            release.set()
+        with patch.object(feeds, "minutes", side_effect=minutes), self.assertRaises(TimeoutError):
+            data.minute_tapes("2026-12-24", {"159941"}, "0932")
 
     def test_transient_http_error_retried_and_succeeds(self):
         url = "https://feed.test/data"

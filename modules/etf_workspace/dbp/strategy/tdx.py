@@ -715,6 +715,11 @@ def _parse_minute_kline(bars, day, cutoff=None, *, halt=None):
         if stamp.date().isoformat() != day_stamp:
             continue
         hm = stamp.strftime("%H%M")
+        # During lunch some stations label the last morning row 13:00.
+        # Ignore it for a morning prefix only. Never relabel it as 11:30:
+        # an actual 11:30 row is required when that is the requested cutoff.
+        if hm == "1300" and cutoff and cutoff <= "1130":
+            continue
         if hm not in SESSION_STAMPS:
             raise ValueError(f"TDX 1分钟K线时间异常 {hm}")
         if last is not None and hm <= last:

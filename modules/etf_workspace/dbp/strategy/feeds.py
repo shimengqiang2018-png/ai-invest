@@ -202,17 +202,28 @@ def code(s):
     return ("sh" if s.startswith("5") else "sz") + s
 
 
-def parallel(tasks):
+def parallel(tasks, *, optional=()):
+    """Queue required reads first. Reserve the last tenth of the batch for required data and validation."""
     if not tasks:
         return {}
     with time_budget(90):
         pool = ThreadPoolExecutor(max_workers=MAX_WORKERS)
         try:
-            futures = {
-                s: pool.submit(contextvars.copy_context().run, func, *args)
-                for s, (func, *args) in tasks.items()
-            }
-            return {s: f.result(timeout=remaining()) for s, f in futures.items()}
+            cutoff = time.monotonic() + remaining() * 0.9 if optional else None
+            futures = {}
+            for s in sorted(tasks, key=lambda key: key in optional):
+                func, *args = tasks[s]
+                futures[s] = pool.submit(contextvars.copy_context().run, func, *args)
+            results = {}
+            for s, future in futures.items():
+                if s not in optional:
+                    results[s] = future.result(timeout=remaining())
+                    continue
+                try:
+                    results[s] = future.result(timeout=max(0, cutoff - time.monotonic()))
+                except TimeoutError:
+                    results[s] = TimeoutError(f"{s} 可选行情请求超时")
+            return results
         finally:
             # A blocking socket (including DNS) must not hold up the caller past
             # the deadline. Running workers inherit it and cannot start retries.

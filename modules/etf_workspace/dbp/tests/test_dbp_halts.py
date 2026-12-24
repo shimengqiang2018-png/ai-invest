@@ -48,6 +48,15 @@ class HaltTests(TestCase):
         with self.assertRaises(ValueError):
             feeds.require_minutes(self.bars, "1032", halt=self.proof)
 
+    def test_one_notice_timeout_preserves_other_verified_proof(self):
+        proof = self.proof
+        def collect(symbol, *args):
+            if symbol == S:
+                return proof
+            raise TimeoutError("provider stuck")
+        with patch.object(halts, "_collect", side_effect=collect):
+            self.assertEqual(halts._lookup(DAY, [S, "159941"], None), {S: proof})
+
     def test_prefetched_body_needs_live_unchanged_listing_and_valid_digest(self):
         runtime = Path(self.enterContext(TemporaryDirectory()))
         self.assertEqual(halts.prefetch(DAY, runtime), {S: ID})
@@ -108,6 +117,25 @@ class HaltTests(TestCase):
         for problem in (late, corrected, TimeoutError("unreachable")):
             self.read.side_effect = problem
             self.assertFalse(halts.opening_halts(DAY, [S], {S: 2.}))
+
+    def test_zero_volume_halt_does_not_pin_reopening_to_fallback(self):
+        prior = {"open": {"evidence": {S: {"source": "tencent", "bars": {
+            "0931": [2., 0], "0932": [2., 0],
+        }}}}}
+        def fetch(stamp):
+            return data.minute_tapes(DAY, {S}, stamp, prior=prior, halts={S: self.proof})
+        def quote(symbol, day, cutoff, preferred=None, halt=None):
+            return feeds.MinuteTape(self.bars, source=preferred or "tdx")
+        with patch.object(feeds, "minutes", quote):
+            self.assertEqual(fetch("1030")[S].source, "tencent")
+            reopened = fetch("1032")
+            self.assertEqual(reopened[S].source, "tdx")
+            self.assertFalse(scheduler.minute_revisions(prior, reopened, day=DAY, halts_by_symbol={S: self.proof}))
+            # Once a post-resume window commits it takes precedence even if it used the fallback.
+            prior["followup"] = {"evidence": {S: {"source": "tencent", "bars": dict(reopened[S])}}}
+            self.assertEqual(fetch("1500")[S].source, "tencent")
+            self.bars["1031"] = (2., 1)
+            self.assertTrue(scheduler.minute_revisions(prior, fetch("1500"), day=DAY, halts_by_symbol={S: self.proof}))
 
     def test_halted_symbol_cannot_cross_before_reopening_and_changed_bars_still_block(self):
         case = scenario.SettlementTests()

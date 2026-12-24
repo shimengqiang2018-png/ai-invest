@@ -10,7 +10,7 @@ import sqlite3
 from time import monotonic
 from urllib.request import urlopen
 
-from . import backup
+from . import backup, settlement
 from .alerts import MINUTES
 from .readiness import readiness
 from .store import default_runtime
@@ -95,11 +95,24 @@ def _ledger(conn, now, runtime, issue):
             ).fetchone():
                 report("observer", "盘中提醒检查停滞", f"{day} 最近三个完整分钟无成功检查")
 
+    if clock >= "1132" and "open" in phases and "followup" in phases and not paused:
+        checked = {r[0] for r in conn.execute(
+            "SELECT slot FROM alert_checks WHERE day=? AND status='checked'", (day,)
+        )}
+        gaps = [slot for slot in MINUTES if slot not in checked]
+        if gaps:
+            report("observer_gaps", "盘中提醒检查不完整",
+                   f"{day} 缺少 {len(gaps)} 次实时检查，首个缺口 {gaps[0]}，请核对窗口回执", "warning")
+
     # Keep the close obligation independent of a missing plan or manual pause.
     if not closed and clock >= DEADLINES["close"] and (
-            phases or historical or progress["pending_reconcile"] or (not paused and stage != "cancelled")):
+            phases or historical or progress["pending_reconcile"] or (not paused and stage != "cancelled")
+            or settlement.exposure_reason(conn, day)):
         report("close", "收盘估值缺失", f"{day} 最后一次收盘任务后仍无结算")
     if closed:
+        if (clock >= DEADLINES["close"] and "incomplete_session" in progress["reasons"]
+                and not paused and not progress["pending_reconcile"] and progress["current_plan_status"] != "cancelled"):
+            report("incomplete", "收盘未计入完整交易日", f"{day} 已结算，需核对缺失的执行或行情证据", "warning")
         if not conn.execute(
             """SELECT 1 FROM paper_sessions s JOIN account_snapshots a ON s.day=a.snapshot_date
                WHERE s.day=? AND a.account_kind='paper'""", (day,)
@@ -109,7 +122,8 @@ def _ledger(conn, now, runtime, issue):
             ok = conn.execute(
                 "SELECT 1 FROM events WHERE plan_date=? AND event_type='daily_backup_ok'", (day,)
             ).fetchone()
-            if not ok or not _backup_present(runtime, day):
+            last_failed = (progress["error"] or {}).get("job") == "daily_backup"
+            if not ok or last_failed or not _backup_present(runtime, day):
                 report("backup", "日备份未通过", f"{day} 请核对恢复演练记录、清单和备份文件")
     if phases and {"stale_data", "no_data_coverage"}.intersection(progress["reasons"]):
         report("coverage", "窗口行情缺失或过期", day)

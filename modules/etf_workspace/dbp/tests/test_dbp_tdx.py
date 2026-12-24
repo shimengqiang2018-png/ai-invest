@@ -637,6 +637,17 @@ class QfqTests(TdxTestBase):
 
 
 class MinutesTests(TdxTestBase):
+    def test_lunch_label_does_not_poison_earlier_prefix_or_substitute_for_1130(self):
+        day = date.today()
+        start = datetime.combine(day, datetime.min.time()).replace(hour=9, minute=31)
+        rows = [dict(datetime=start + timedelta(minutes=i), close=2., vol=100) for i in range(119)]
+        rows.append(dict(datetime=start.replace(hour=13, minute=0), close=2.01, vol=200))
+        self.assertEqual(len(tdx._parse_minute_kline(rows, day, "1129")), 119)
+        with self.assertRaisesRegex(ValueError, "缺少 1130"):
+            tdx._parse_minute_kline(rows, day, "1130")
+        with self.assertRaisesRegex(ValueError, "时间异常 1300"):
+            tdx._parse_minute_kline(rows, day, "1500")
+
     def test_cutoff_rejects_known_gap_or_zero_volume_jump_before_using_another_station(self):
         start = datetime.combine(date.today(), datetime.min.time()).replace(hour=9, minute=31)
         rows = [

@@ -21,6 +21,7 @@ from .strategy import execution, live
 SWITCH = "ETF_DBP_PAPER_ALERTS"
 
 
+QUOTE_WAIT_SECONDS = 3
 MINUTES = tuple(f"{m // 60:02d}{m % 60:02d}" for m in range(9 * 60 + 33, 11 * 60 + 31))
 # Each committed window owns the receipts from the preceding observation interval.
 RECEIPT_SLOTS = {
@@ -32,13 +33,26 @@ RECEIPT_SLOTS = {
 
 def slot_for(now):
     t = now.strftime("%H%M")
-    if t in MINUTES and now.second >= 3:
+    if t in MINUTES and now.second >= QUOTE_WAIT_SECONDS:
         return t
     for slot in ("preopen", "auction", "close"):
         low, high = TIMES[slot]
         if low <= t <= high:
             return slot
     return None
+
+
+def _poll_delay(now, previous_slot, completed):
+    """Wake on the next slot boundary without polling completed observations every second."""
+    if slot_for(now) != previous_slot:
+        return 0
+    seconds = now.second + now.microsecond / 1_000_000
+    if now.strftime("%H%M") in MINUTES:
+        if seconds < QUOTE_WAIT_SECONDS:
+            return QUOTE_WAIT_SECONDS - seconds
+        if completed:
+            return 60 - seconds
+    return min(1 if previous_slot else 10, 60 - seconds)
 
 
 def valid(conn, day, slot):
@@ -76,7 +90,7 @@ def changes(plan):
     return lines
 
 
-def minute_events(day, stamp, windows):
+def minute_events(day, stamp, windows, *, evidence=None):
     plan = windows["preopen"]["plan"]
     second = stamp >= "1033"
     prev = windows["followup" if second else "open"]
@@ -87,6 +101,10 @@ def minute_events(day, stamp, windows):
     cash, _ = paper.apply(positions, Decimal(plan["opening_cash"]), fills)
     prior = {phase: windows[phase] for phase in ("open", "followup") if phase in windows}
     excluded = prev.get("excluded", {})
+    # Once the first window satisfied the targets there are no second-window
+    # tickets to observe. The close independently replays every exposed symbol.
+    if second and not (execution.requests(plan, positions, cash, second=True).keys() - excluded.keys()):
+        return [], []
     tape = data.minute_tapes(day, data.tracked(plan) - excluded.keys(), stamp, prior=prior,
                              halts=plan.get("halts"))
     if minute_revisions(prior, tape, day=day, auction=windows.get("auction"),
@@ -95,10 +113,32 @@ def minute_events(day, stamp, windows):
     attempts, receipts = execution.simulated_window(
         day, plan, tape, positions, cash, fills, second, include_pending=True, excluded=excluded
     )
-    return (
-        [o for o in attempts if o["priced_at"] == stamp],
-        [f for f in receipts if f["trade_time"][:5].replace(":", "") == stamp],
-    )
+    orders = [o for o in attempts if o["priced_at"] == stamp]
+    fills = [f for f in receipts if f["trade_time"][:5].replace(":", "") == stamp]
+    if evidence is not None:
+        for symbol in {item["symbol"] for item in orders + fills}:
+            rows = tape[symbol]
+            price, shares = rows[stamp]
+            evidence[symbol] = dict(source=rows.source, minute=stamp, price=price, shares=shares)
+    return orders, fills
+
+
+def _corrections(missing, extra):
+    """Pair only unambiguous repricings. Preserve partial receipts as a multiset."""
+    notes = []
+    for identity in sorted({k[:4] for k in missing} & {k[:4] for k in extra}):
+        previous = [k for k in extra.elements() if k[:4] == identity]
+        settled = [k for k in missing.elements() if k[:4] == identity]
+        if len(previous) != 1 or len(settled) != 1:
+            continue
+        old, new = previous[0], settled[0]
+        when, symbol, side, qty = identity
+        action = "买入" if side == "buy" else "卖出"
+        notes.append(f"{when[:5]} {symbol} {action} {qty} 份 · 预估价 {old[4]:f} 元 → "
+                     f"入账价 {new[4]:f} 元，佣金 {old[5]:f} 元 → {new[5]:f} 元")
+        del extra[old]
+        del missing[new]
+    return notes
 
 
 def reconciliation(conn, day, phase, settled):
@@ -124,6 +164,9 @@ def reconciliation(conn, day, phase, settled):
         for lost in ("open", "followup"):
             if not conn.execute("SELECT 1 FROM paper_windows WHERE day=? AND phase=?", (day, lost)).fetchone():
                 notes.extend(reconciliation(conn, day, lost, {}))
+    corrections = _corrections(missing, extra)
+    if corrections:
+        notes.extend([f"历史成交核对 · 更正 {len(corrections)} 笔模拟成交，未重复入账。", *corrections])
     if missing or extra:
         times = sorted({f"{k[0][:5]} {k[1]}" for k in missing.keys() | extra.keys()})
         notes.extend([
@@ -177,7 +220,7 @@ def render(day, slot, event):
     for f in event["fills"]:
         side = "买入" if f["side"] == "buy" else "卖出"
         lines.append(
-            f"模拟成交 {f['trade_time'][:5]} · {f['symbol']} {side} {f['shares']} 份 × {f['price']} 元，佣金 {Decimal(f['fee']):.2f} 元"
+            f"模拟成交 {f['trade_time'][:5]} · {f['symbol']} {side} {f['shares']} 份 × 预估价 {f['price']} 元，预估佣金 {Decimal(f['fee']):.2f} 元"
         )
     for o in event["orders"]:
         side = "买入" if o["side"] == "buy" else "卖出"
@@ -200,6 +243,7 @@ def observe(conn, day, slot, now, *, include_reviews=True):
     plan = start["plan"]
     trigger = now.replace(second=0, microsecond=0)
     orders, fills, notes = [], [], []
+    evidence = {}
     if not slot.isdigit():
         if slot not in w:
             return None
@@ -231,10 +275,13 @@ def observe(conn, day, slot, now, *, include_reviews=True):
         if phase not in w:
             return None
         if changes(plan):
-            orders, fills = minute_events(day, slot, w)
+            orders, fills = minute_events(day, slot, w, evidence=evidence)
     if not (notes or orders or fills):
         return {}
-    return dict(orders=orders, fills=fills, notes=notes, trigger=trigger.isoformat())
+    event = dict(orders=orders, fills=fills, notes=notes, trigger=trigger.isoformat())
+    if evidence:
+        event["observations"] = evidence
+    return event
 
 
 def _record_check(store, day, slot, checked_at, status="checked"):
@@ -300,7 +347,7 @@ def _deliver(store, day, slot, event, started):
                 attempt=attempt,
                 elapsed_ms=audit.elapsed(started),
             )
-            return True
+            return None
         # Claim before network I/O. On process death a pending claim is kept for audit.
         claimed = conn.execute(
             """INSERT INTO paper_alerts VALUES(?,?,'sending',?,?,?)
@@ -382,7 +429,7 @@ def _review_settlements(store, day, now):
     for phase, notes in reviews:
         if notes:
             event = dict(orders=[], fills=[], notes=notes, trigger=now.isoformat())
-            if not _deliver(store, day, "review:" + phase, event, monotonic()):
+            if _deliver(store, day, "review:" + phase, event, monotonic()) is False:
                 done = False
                 continue
         low, high = RECEIPT_SLOTS[phase]
@@ -404,10 +451,17 @@ def _observe_live(store, day, slot, now):
         event = json.loads(row["payload"]) if row else observe(conn, day, slot, now, include_reviews=False)
     if event is None:
         return "waiting"
-    if event and not _deliver(store, day, slot, event, started):
-        return "failed"
+    if slot.isdigit() and slot_for(now_cn()) != slot:
+        return "missed"
+    if event:
+        delivered = _deliver(store, day, slot, event, started)
+        if delivered is None and slot.isdigit():
+            return "missed"
+        if delivered is False:
+            return "failed"
     if slot.isdigit():
         audit.log("minute_checked", day=day, slot=slot, status="event" if event else "idle",
+                  start_offset_ms=now.second * 1000 + now.microsecond // 1000,
                   elapsed_ms=audit.elapsed(started))
     return "checked"
 
@@ -420,8 +474,11 @@ def tick(store):
         return True
     slot = slot_for(now)
     recover_missed_minutes(store, now)
-    reviews_done = _review_settlements(store, day, now)
+    if not slot and now.strftime("%H%M") in MINUTES:
+        # Keep the pre-quote wait free of potentially blocking review deliveries.
+        return True
     if not slot or slot == "close":
+        reviews_done = _review_settlements(store, day, now)
         if slot == "close":
             with store.connect() as conn:
                 if not conn.execute("SELECT 1 FROM paper_windows WHERE day=? AND phase='close'", (day,)).fetchone():
@@ -433,8 +490,12 @@ def tick(store):
         if slot.isdigit():
             _record_check(store, day, slot, now.isoformat(), "failed")
         raise
-    if slot.isdigit():
-        _record_check(store, day, slot, now.isoformat(), result)
+    else:
+        if slot.isdigit():
+            _record_check(store, day, slot, now.isoformat(), result)
+    finally:
+        # A slow historical correction must not delay this minute's ticket.
+        reviews_done = _review_settlements(store, day, now)
     return result == "checked" and reviews_done
 
 
@@ -481,7 +542,7 @@ def main():
                         audit.text("alert_error", day=now.date().isoformat(), slot=slot, reason=error)
                         last_error = (key, error)
                     sleep(3)
-            sleep(1 if slot else 2 if "0933" <= now.strftime("%H%M") <= "1130" else 10)
+            sleep(_poll_delay(now_cn(), slot, key == last))
     except BaseException as exc:
         reason = exception_text(exc)
         audit.log("alert_loop_failed", reason=reason)

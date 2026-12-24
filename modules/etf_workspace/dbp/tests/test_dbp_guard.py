@@ -12,6 +12,7 @@ from modules.etf_workspace.dbp import backup, production_checks as checks
 from modules.etf_workspace.dbp.store import CN, Store
 from modules.etf_workspace.dbp.strategy import live
 from tools import production_log_guard as guard
+from ..alerts import MINUTES
 
 DAY = "2026-12-23"
 
@@ -81,8 +82,14 @@ class GuardTests(TestCase):
         self.assertEqual(self.keys("10:34"), set())
         self.assertEqual(self.keys("10:35"), {"dbp:followup"})
         self.window("followup")
-        self.assertEqual(self.keys("15:28"), set())
-        self.assertEqual(self.keys("15:29"), {"dbp:close"})
+        self.assertEqual(self.keys("11:33"), {"dbp:observer_gaps"})
+        with self.store.tx() as c:
+            c.executemany("INSERT OR IGNORE INTO alert_checks VALUES(?,?,?,'checked',NULL)",
+                          [(DAY, slot, DAY) for slot in MINUTES if slot < "1129"])
+            c.execute("INSERT INTO alert_checks VALUES(?,'1129',?,'failed',?)", (DAY, DAY, DAY))
+        self.assertEqual(self.keys("11:32"), {"dbp:observer_gaps"})
+        self.assertEqual(self.keys("15:28"), {"dbp:observer_gaps"})
+        self.assertEqual(self.keys("15:29"), {"dbp:close", "dbp:observer_gaps"})
 
     def test_valuation_only_is_settled_but_backup_and_delivery_must_be_verified(self):
         self.window("close")
@@ -97,13 +104,42 @@ class GuardTests(TestCase):
         manifest = dict(session=DAY, strategy=live.VERSION, ledger={"daily_plans": [0]}, files=files)
         (day_dir / "manifest.json").write_text(json.dumps(manifest))
         (day_dir / backup.DB).write_bytes(b"corrupted")
-        self.assertEqual(self.keys("15:29"), {"dbp:backup"})
+        self.assertEqual(self.keys("15:29"), {"dbp:backup", "dbp:incomplete"})
         (day_dir / backup.DB).write_bytes(b"test")
-        self.assertEqual(self.keys("15:30"), set())
+        self.assertEqual(self.keys("15:30"), {"dbp:incomplete"})
+        self.store.event("task_failure", {"job": "daily_backup"}, DAY)
+        self.assertEqual(self.keys("15:30"), {"dbp:backup", "dbp:incomplete"})
+        self.store.event("daily_backup_ok", {}, DAY)
+        self.assertEqual(self.keys("15:30"), {"dbp:incomplete"})
         with self.store.tx() as c:
             c.execute("INSERT INTO paper_alerts VALUES(?,'review:close','unknown',1,?,'private')", (DAY, DAY))
             c.execute("DELETE FROM account_snapshots")
-        self.assertEqual(self.keys("15:31"), {"dbp:snapshot", "dbp:delivery"})
+        self.assertEqual(self.keys("15:31"), {"dbp:snapshot", "dbp:delivery", "dbp:incomplete"})
+
+    def test_missing_close_when_paused_with_overnight_exposure(self):
+        self.store.update_risk(paused=1)
+        self.assertEqual(self.keys("15:29"), set())
+        with self.store.tx() as c:
+            c.execute("""INSERT INTO account_snapshots
+                         (account_kind,snapshot_date,cash,holdings_json,nav,drawdown,created_at)
+                         VALUES('paper','2026-12-22','59900','{"510300":100}','60000','0',?)""", (DAY,))
+        self.assertEqual(self.keys("15:28"), set())
+        self.assertEqual(self.keys("15:29"), {"dbp:close"})
+
+    def test_guard_unknown_receipt_is_audited_once_across_restarts(self):
+        from tools.feishu_notify import DeliveryUnknown
+        issue = [guard.issue("dbp:backup", "备份", "需核验")]
+        for lost, expected in (("alert", ["alert_unknown"]), ("recovery", ["alert", "recovery_unknown"])):
+            outcomes = [DeliveryUnknown("no reply")]
+            if lost == "recovery":
+                outcomes.insert(0, {"errcode": 0})
+            send, state = Mock(side_effect=outcomes), {}
+            for minute in range(8):
+                state = json.loads(json.dumps(state))
+                guard.advance(state, issue if minute < 3 else [], at("15:30") + timedelta(minutes=minute), send)
+            self.assertEqual([e["event"] for e in state["pending_events"]], expected)
+            self.assertEqual(send.call_count, len(expected))
+            self.assertEqual(state["incidents"], {})
 
     def test_holiday_and_pause_silence_missing_plan_but_not_unsettled_days(self):
         self.store.update_risk(paused=1)

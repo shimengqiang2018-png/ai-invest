@@ -703,6 +703,21 @@ class SettlementTests(TestCase):
         self.stage(0)
         self.assertNotIn(B, self.row(D3, "preopen")["plan"]["wanted"])
 
+    def test_followup_with_all_targets_filled_skips_idle_quotes_but_close_still_checks(self):
+        self.buy()
+        self.start(D2, {B: .2})
+        self.finish(3)
+        with self.store.connect() as c:
+            windows = alerts.snapshot(c, D2, "1129")
+        self.assertEqual({f["side"] for f in windows["followup"]["fills"]}, {"sell", "buy"})
+        with patch.object(data, "minute_tapes", side_effect=RuntimeError("unavailable")) as read:
+            self.assertEqual(alerts.minute_events(D2, "1129", windows), ([], []))
+            read.assert_not_called()
+            self.stage(4, "fail_closed")
+            read.assert_called_once()
+        self.stage(4)
+        self.assertTrue(self.row(D2, "close")["complete"])
+
     def test_prior_revision_survives_daily_fallback_without_exposure(self):
         self.start(D1, {S: .6})
         self.finish(2)

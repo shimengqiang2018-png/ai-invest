@@ -51,6 +51,13 @@ def minute_tapes(day, symbols, stamp, *, prior=None, halts=None, optional=(), ex
     for phase in ("open", "followup"):
         window = (prior or {}).get(phase) or {}
         for symbol, original in window.get("evidence", {}).items():
+            # A fallback that only observed a verified suspension has not
+            # priced a trade. Resume normal provider priority at reopening.
+            halt = (halts or {}).get(symbol)
+            bars = original.get("bars")
+            if (halt and stamp > halt["resume"] and bars and max(bars) <= halt["resume"]
+                    and all(volume == 0 for _, volume in bars.values())):
+                continue
             sources.setdefault(symbol, original.get("source"))
     required = {k for k in feeds.SESSION_MINUTES if k <= stamp}
 
@@ -73,7 +80,8 @@ def minute_tapes(day, symbols, stamp, *, prior=None, halts=None, optional=(), ex
         )
 
     with feeds.time_budget(45):
-        tapes = feeds.parallel({s: (fetch, s) for s in sorted(symbols)})
+        tapes = feeds.parallel({s: (fetch, s) for s in sorted(symbols)},
+                               optional=optional if excluded is not None else ())
     for s, result in list(tapes.items()):
         if isinstance(result, Exception):
             excluded[s] = exception_text(result, 180)
