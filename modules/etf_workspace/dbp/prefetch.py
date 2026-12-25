@@ -48,10 +48,22 @@ def main(argv=None):
     store = None
     try:
         if not trading_day(target):
+            try:
+                store = Store()
+                store.initialize()
+            except Exception:
+                store = None
+            audit.task_end(store, day, "prefetch", "holiday", started)
             print(json.dumps({"status": "holiday", "day": day}))
             return 0
         if args.date is None and not "0815" <= now.strftime("%H%M") < "0845":
             audit.log("prefetch_skipped", day=day, reason="outside_window")
+            try:
+                store = Store()
+                store.initialize()
+            except Exception:
+                store = None
+            audit.task_end(store, day, "prefetch", "skipped", started, reason="outside_window")
             print(json.dumps({"status": "skipped", "day": day}))
             return 0
         store = Store()
@@ -61,9 +73,11 @@ def main(argv=None):
     except Exception as exc:
         reason = exception_text(exc, 240)
         audit.record(store, day, "prefetch_failure", reason=reason, elapsed_ms=audit.elapsed(started))
+        audit.task_end(store, day, "prefetch", "failed", started, reason=reason)
         print(json.dumps({"status": "failed", "day": day, "error": reason}, ensure_ascii=False))
         return 1
     audit.record(store, day, "prefetch_ok", **details, elapsed_ms=audit.elapsed(started))
+    audit.task_end(store, day, "prefetch", "ok", started, fetched_at=details.get("fetched_at"))
     print(json.dumps({"status": "ok", "day": day, **details}, ensure_ascii=False))
     return 0
 

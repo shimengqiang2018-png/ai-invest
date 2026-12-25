@@ -501,6 +501,7 @@ def tick(store):
 
 def main():
     audit.setup("alerts")
+    started = monotonic()
     if os.getenv(SWITCH) != "1" or not feishu_notify.is_configured():
         reason = "DBP 纸面提醒开关或飞书配置缺失"
         audit.log(
@@ -509,10 +510,22 @@ def main():
             switch=os.getenv(SWITCH),
             feishu_configured=feishu_notify.is_configured(),
         )
+        store = None
+        try:
+            store = Store()
+            store.initialize()
+        except Exception:
+            pass
+        audit.task_end(
+            store, now_cn().date().isoformat(), "alerts", "startup_failed", started,
+            reason=reason, switch=os.getenv(SWITCH),
+            feishu_configured=feishu_notify.is_configured(),
+        )
         raise RuntimeError(reason)
     store = Store()
     store.initialize()
     audit.log("alert_watch_start", channel="feishu")
+    audit.task_end(store, now_cn().date().isoformat(), "alerts", "started", started, channel="feishu")
     last = None
     last_error = None
     try:
@@ -523,7 +536,7 @@ def main():
             # Keep the first seconds of a minute distinct from the live observation at :03.
             key = (now.date(), slot or now.strftime("idle-%H%M"))
             if key != last:
-                started = monotonic()
+                tick_started = monotonic()
                 try:
                     if tick(store):
                         last = key
@@ -537,7 +550,7 @@ def main():
                             "alert_error",
                             slot=slot,
                             reason=error,
-                            elapsed_ms=audit.elapsed(started),
+                            elapsed_ms=audit.elapsed(tick_started),
                         )
                         audit.text("alert_error", day=now.date().isoformat(), slot=slot, reason=error)
                         last_error = (key, error)
@@ -547,6 +560,7 @@ def main():
         reason = exception_text(exc)
         audit.log("alert_loop_failed", reason=reason)
         audit.text("alert_loop_failed", reason=reason)
+        audit.task_end(store, now_cn().date().isoformat(), "alerts", "error", started, reason=reason)
         raise
 
 

@@ -51,15 +51,16 @@ function setPool(status) {
 async function refresh() {
   const date = $('date').value;
   try {
-    const [status, orders, portfolio, history, backtest] = await Promise.all([
+    const [status, orders, portfolio, history, backtest, logs] = await Promise.all([
       api('api/dbp/status?date=' + date), api('api/dbp/orders?date=' + date),
-      api('api/dbp/portfolio?date=' + date), api('api/dbp/history?limit=50'), api('api/dbp/backtest')
+      api('api/dbp/portfolio?date=' + date), api('api/dbp/history?limit=50'), api('api/dbp/backtest'),
+      api('api/dbp/logs?date=' + date + '&limit=100')
     ]);
     setPool(status);
     renderStatus(status, portfolio.paper?.positions); renderOrders(orders, status); renderPortfolio(portfolio); renderPool(status, portfolio);
-    renderProgress(status); renderSummary(status, portfolio); renderHistory(history); renderBacktest(backtest);
+    renderProgress(status); renderSummary(status, portfolio); renderHistory(history); renderLogs(logs); renderBacktest(backtest);
   } catch (e) {
-    for (const id of ['orders','portfolio','pool','history','progress','backtest','delivery']) $(id).replaceChildren();
+    for (const id of ['orders','portfolio','pool','history','logs','progress','backtest','delivery']) $(id).replaceChildren();
     for (const id of ['summary-nav','summary-leader','summary-sessions','summary-risk']) $(id).textContent = '—';
     $('plan').innerHTML = '<div class="empty">读取失败，请刷新重试</div>';
     $('plan-tag').textContent = '读取异常';
@@ -69,6 +70,8 @@ async function refresh() {
 const phases = {preopen:'盘前计划',auction:'竞价采集',open:'开盘确认',followup:'首轮撮合',close:'收盘核验'};
 const planStates = {paper:'模拟中',closed:'已结算',cancelled:'已取消'};
 const planKinds = {rebalance:'更新目标',retry:'继续处理剩余份额',stop:'辅助仓退出',hold:'维持持仓'};
+const jobs = {preopen:'盘前计划',auction:'竞价采集',open:'开盘确认',followup:'首轮撮合',close:'收盘核验',prefetch:'海外预取',daily_backup:'日备份',alerts:'纸面提醒服务',reconcile:'收盘补账','ack-revision':'修订复核'};
+const taskStates = {ok:'完成',duplicate:'重复跳过',skipped:'窗口外跳过',holiday:'休市',fail_closed:'拦截',failed:'失败',error:'失败',started:'已启动',startup_failed:'启动失败'};
 
 function planSnapshot(d, status, opening) {
   const kind = d?.kind || '';
@@ -383,6 +386,23 @@ function renderHistory(h) {
     <div><h3>最近计划</h3><div class="history-list">${plans}</div></div>
     <div><h3>最近成交</h3><div class="history-list">${fills}</div></div>
   </div>`;
+}
+
+function renderLogs(l) {
+  const rows = (l?.rows || []).map(r => {
+    const s = r.summary || {};
+    const notes = [];
+    if (s.orders != null) notes.push(`申报 ${s.orders}`);
+    if (s.fills != null) notes.push(`成交 ${s.fills}`);
+    if (Array.isArray(s.blocked) && s.blocked.length) notes.push(`拦截 ${s.blocked.length}`);
+    if (s.skipped) notes.push('非观察窗口');
+    if (s.slot) notes.push(`时段 ${s.slot}`);
+    if (s.channel) notes.push(`渠道 ${s.channel}`);
+    if (s.reason) notes.push(s.reason);
+    const elapsed = r.elapsed_ms == null ? '' : ` · ${r.elapsed_ms}ms`;
+    return `<div class="history-row"><span>${esc(fmtTime(r.at).slice(11, 19))} · ${esc(jobs[r.job] || r.job)}</span><span>${esc(taskStates[r.status] || r.status)}${esc(elapsed)}${notes.length ? ' · ' + esc(notes.join(' / ')) : ''}</span></div>`;
+  }).join('') || '<div class="empty">该日暂无执行日志</div>';
+  $('logs').innerHTML = `<div class="history-list">${rows}</div>`;
 }
 
 function renderBacktest(b) {

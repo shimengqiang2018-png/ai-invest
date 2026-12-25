@@ -85,6 +85,118 @@ def record(store, day, event, **fields):
     store_event(store, day, event, **fields)
 
 
+def task_end(store, day, job, status, started=None, **fields):
+    """Record one unified task execution row (scheduled jobs and long-running services)."""
+    details = dict(fields)
+    if started is not None:
+        details.setdefault("elapsed_ms", elapsed(started))
+    record(store, day, "task_end", job=job, status=status, **details)
+    summary = {
+        key: details[key]
+        for key in ("reason", "orders", "fills", "blocked", "skipped", "elapsed_ms", "channel")
+        if details.get(key) not in (None, "", [], {})
+    }
+    text("task_end", day=day, job=job, status=status, **summary)
+
+
+SUMMARY_KEYS = (
+    "reason", "error", "skipped", "orders", "fills", "blocked", "asof",
+    "plan_kind", "slot", "fetched_at", "channel",
+)
+PHASES = ("auction", "preopen", "open", "followup", "close")
+
+
+def _summary(detail):
+    out = {}
+    for key in SUMMARY_KEYS:
+        if detail.get(key) not in (None, "", [], {}):
+            out[key] = detail[key]
+    return out
+
+
+def executions(conn, day, limit=100):
+    """Task execution rows for one date, normalized from task_end and legacy events.
+
+    Historical dates written before task_end existed are projected from the
+    existing paper_*/prefetch_*/task_failure events. When a job already has
+    task_end rows on the day, its legacy events are skipped to avoid duplicates.
+    """
+    rows = []
+    starts = {}
+    terminal_runs = set()
+    for row_id, created, event, raw in conn.execute(
+        "SELECT id,created_at,event_type,detail_json FROM events WHERE plan_date=? ORDER BY id",
+        (day,),
+    ):
+        try:
+            detail = json.loads(raw or "{}")
+        except ValueError:
+            detail = {}
+        new = event == "task_end"
+        elapsed_ms = detail.get("elapsed_ms")
+        if event == "task_end":
+            job = detail.get("job") or detail.get("phase")
+            status = detail.get("status") or "ok"
+        elif event.startswith("paper_") and event[6:] in PHASES:
+            job, status = event[6:], "ok"
+        elif event == "paper_fail_closed":
+            job, status = detail.get("phase") or detail.get("job"), "fail_closed"
+        elif event == "duplicate":
+            job, status = detail.get("phase"), "duplicate"
+        elif event == "task_failure":
+            job, status = detail.get("job"), "error"
+        elif event == "holiday":
+            job, status = detail.get("job"), "holiday"
+        elif event == "prefetch_ok":
+            job, status = "prefetch", "ok"
+        elif event == "prefetch_failure":
+            job, status = "prefetch", "failed"
+        elif event == "daily_backup_ok":
+            job, status = detail.get("job") or "daily_backup", "ok"
+        elif event == "alert_error":
+            job, status = "alerts", "error"
+        elif event == "phase_start":
+            run_id = detail.get("run_id")
+            if run_id:
+                starts[run_id] = (row_id, created, detail)
+            continue
+        else:
+            continue
+        if not job:
+            continue
+        if detail.get("run_id"):
+            terminal_runs.add(detail["run_id"])
+        rows.append(dict(
+            id=row_id,
+            at=created,
+            day=day,
+            job=job,
+            status=status,
+            elapsed_ms=elapsed_ms if isinstance(elapsed_ms, (int, float)) else None,
+            summary=_summary(detail),
+            _new=new,
+        ))
+    for run_id, (row_id, created, detail) in starts.items():
+        if run_id in terminal_runs:
+            continue
+        rows.append(dict(
+            id=row_id,
+            at=created,
+            day=day,
+            job=detail.get("phase") or "phase",
+            status="started",
+            elapsed_ms=None,
+            summary={},
+            _new=False,
+        ))
+    new_jobs = {row["job"] for row in rows if row["_new"]}
+    rows = [row for row in rows if row["_new"] or row["job"] not in new_jobs]
+    rows.sort(key=lambda row: row["id"], reverse=True)
+    for row in rows:
+        row.pop("_new", None)
+    return rows[: max(1, int(limit))]
+
+
 def settlement(store, day, phase, result, started, run_id):
     plan = result.get("plan", {})
     details = dict(

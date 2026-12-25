@@ -95,6 +95,11 @@ class ObserverTests(TestCase):
             with patch.object(prefetch, "now_cn", return_value=time_at("19:20")):
                 self.assertEqual(prefetch.main([]), 0)
             self.assertEqual(get.call_count, 2)
+        with self.store.connect() as conn:
+            rows = audit.executions(conn, DAY, 100)
+        prefetch_rows = [row for row in rows if row["job"] == "prefetch"]
+        self.assertEqual([row["status"] for row in prefetch_rows], ["skipped", "ok", "failed"])
+        self.assertEqual(prefetch_rows[2]["summary"]["reason"], "OSError: offline")
 
     def test_missed_minute_never_counts_as_live_even_after_recovery(self):
         with self.store.tx() as c:

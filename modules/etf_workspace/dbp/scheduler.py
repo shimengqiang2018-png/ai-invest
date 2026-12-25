@@ -828,6 +828,21 @@ def run(job, day=None, runtime=None, do_notify=True):
     return JOBS[job](Store(runtime), day, do_notify)
 
 
+def _task_summary(result):
+    fields = {}
+    if result.get("skipped"):
+        fields["skipped"] = True
+    if result.get("error"):
+        fields["reason"] = result["error"]
+    if isinstance(result.get("orders"), list):
+        fields["orders"] = len(result["orders"])
+    if "fills" in result:
+        fields["fills"] = result["fills"]
+    if result.get("blocked"):
+        fields["blocked"] = result["blocked"]
+    return fields
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     action = parser.add_mutually_exclusive_group(required=True)
@@ -845,7 +860,10 @@ def main(argv=None):
         parser.error("--ack-revision requires --evidence JSON")
     job = "reconcile" if args.reconcile else ("ack-revision" if args.ack_revision else args.job)
     audit.setup("scheduler")
+    started = monotonic()
+    day = args.date or now_cn().date().isoformat()
     audit.log("task_start", job=job, date=args.date)
+    recorded = False
     try:
         if args.ack_revision:
             result = acknowledge_revision(Store(args.runtime), args.date, json.loads(args.evidence.read_text()))
@@ -853,15 +871,30 @@ def main(argv=None):
             result = reconcile(args.date, args.runtime, do_notify=not args.no_notify)
         else:
             result = run(args.job, args.date, args.runtime, do_notify=not args.no_notify)
+        try:
+            task_job = result.get("phase") if result.get("phase") in PHASES + ("auction",) else job
+            audit.task_end(
+                Store(args.runtime), day, task_job, result.get("status", "ok"), started,
+                **_task_summary(result),
+            )
+        except Exception:
+            pass
+        recorded = True
         if (job in ("close", "reconcile") and result["status"] in ("ok", "duplicate")
                 and os.getenv("ETF_DBP_DAILY_BACKUP") == "1"):
             from .backup import daily_backup
 
             job = "daily_backup"
+            backup_started = monotonic()
             store = Store(args.runtime)
             day = args.date or now_cn().date().isoformat()
-            daily_backup(store, day)
+            try:
+                daily_backup(store, day)
+            except Exception as exc:
+                audit.task_end(store, day, job, "error", backup_started, reason=exception_text(exc, 300))
+                raise
             audit.store_event(store, day, "daily_backup_ok", job=job)
+            audit.task_end(store, day, job, "ok", backup_started)
     except Exception as exc:
         reason = exception_text(exc, 300)
         audit.log("task_failure", job=job, date=args.date, reason=reason)
@@ -877,6 +910,8 @@ def main(argv=None):
                 job=job,
                 reason=reason,
             )
+            if not recorded:
+                audit.task_end(store, day, job, "error", started, reason=reason)
             _failure_alert(
                 store, day, job, reason, uuid4().hex[:12], monotonic(),
                 notify=not args.no_notify,

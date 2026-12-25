@@ -539,6 +539,112 @@ class PaperTests(TestCase):
         self.assertIn("task_failure job=preopen", raw)
         self.assertNotIn("s3cr3t", raw)
         self.assertNotIn("hide_me", raw)
+        with self.store.connect() as conn:
+            detail = json.loads(
+                conn.execute(
+                    "SELECT detail_json FROM events WHERE event_type='task_end' ORDER BY id DESC"
+                ).fetchone()[0]
+            )
+        self.assertEqual((detail["job"], detail["status"]), ("preopen", "error"))
+        self.assertIn("boom", detail["reason"])
+        self.assertNotIn("s3cr3t", detail["reason"])
+        self.assertNotIn("hide_me", detail["reason"])
+
+    def test_scheduler_main_records_task_end_for_success(self):
+        root = self.log_root()
+        audit.setup("scheduler")
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(
+            scheduler,
+            "run",
+            return_value=dict(status="ok", orders=[{"symbol": "510300"}], fills=1, blocked=[]),
+        ):
+            scheduler.main(["--job", "open", "--date", DAY, "--runtime", str(self.store.runtime)])
+        raw = self.day_log(root).read_text(encoding="utf-8")
+        self.assertIn("task_end day=%s job=open status=ok" % DAY, raw)
+        with self.store.connect() as conn:
+            rows = audit.executions(conn, DAY, 100)
+        row = next(item for item in rows if item["job"] == "open")
+        self.assertEqual(row["status"], "ok")
+        self.assertEqual(row["summary"]["orders"], 1)
+        self.assertEqual(row["summary"]["fills"], 1)
+        self.assertGreaterEqual(row["elapsed_ms"], 0)
+
+    def test_alerts_startup_failure_and_lifecycle_logged(self):
+        root = self.log_root()
+        audit.setup("alerts")
+        with patch.dict("os.environ", {"ETF_DBP_RUNTIME": str(self.store.runtime), alerts.SWITCH: "0"}):
+            with self.assertRaises(RuntimeError):
+                alerts.main()
+        today = datetime.now(CN).date().isoformat()
+        with self.store.connect() as conn:
+            rows = audit.executions(conn, today, 100)
+        failure = next(item for item in rows if item["job"] == "alerts")
+        self.assertEqual(failure["status"], "startup_failed")
+        self.assertIn("缺失", failure["summary"]["reason"])
+        with patch.dict("os.environ", {"ETF_DBP_RUNTIME": str(self.store.runtime), alerts.SWITCH: "1"}), \
+             patch.object(alerts.feishu_notify, "is_configured", return_value=True), \
+             patch.object(alerts, "tick", return_value=True), \
+             patch.object(alerts, "sleep", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                alerts.main()
+        with self.store.connect() as conn:
+            rows = audit.executions(conn, today, 100)
+        alerts_rows = [item for item in rows if item["job"] == "alerts"]
+        self.assertEqual([item["status"] for item in alerts_rows], ["error", "started", "startup_failed"])
+        self.assertIn("KeyboardInterrupt", alerts_rows[0]["summary"]["reason"])
+        raw = self.day_log(root).read_text(encoding="utf-8")
+        self.assertIn("task_end day=%s job=alerts status=startup_failed" % today, raw)
+        self.assertIn("task_end day=%s job=alerts status=started" % today, raw)
+
+    def test_execution_history_normalizes_legacy_events_and_prefers_task_end(self):
+        audit.setup("scheduler")
+        audit.record(self.store, DAY, "prefetch_ok", elapsed_ms=5, fetched_at="2026-12-16T08:15:00+08:00")
+        audit.record(self.store, DAY, "paper_preopen", phase="preopen", status="ok", elapsed_ms=7, orders=1, run_id="r1")
+        audit.record(self.store, DAY, "paper_fail_closed", phase="open", status="fail_closed", reason="stale", elapsed_ms=3, run_id="r2")
+        audit.record(self.store, DAY, "duplicate", phase="preopen", status="duplicate", elapsed_ms=1, run_id="r3")
+        audit.record(self.store, DAY, "task_failure", job="close", reason="boom")
+        audit.record(self.store, DAY, "holiday", job="preopen", status="holiday")
+        audit.record(self.store, DAY, "daily_backup_ok", job="daily_backup")
+        audit.record(self.store, DAY, "alert_error", slot="0933", reason="tick failed", elapsed_ms=2)
+        audit.store_event(self.store, DAY, "phase_start", phase="preopen", run_id="r1")
+        audit.store_event(self.store, DAY, "phase_start", phase="followup", run_id="r4")
+        with self.store.connect() as conn:
+            legacy = audit.executions(conn, DAY, 100)
+        by_job = {}
+        for row in legacy:
+            by_job.setdefault(row["job"], []).append(row["status"])
+        self.assertEqual(by_job["prefetch"], ["ok"])
+        self.assertEqual(by_job["preopen"], ["holiday", "duplicate", "ok"])
+        self.assertEqual(by_job["open"], ["fail_closed"])
+        self.assertEqual(by_job["close"], ["error"])
+        self.assertEqual(by_job["daily_backup"], ["ok"])
+        self.assertEqual(by_job["alerts"], ["error"])
+        self.assertEqual(by_job["followup"], ["started"])
+        self.assertNotIn("started", [r["status"] for r in legacy if r["job"] == "preopen"])
+        preopen_fail = next(row for row in legacy if row["job"] == "open")
+        self.assertEqual(preopen_fail["summary"]["reason"], "stale")
+        audit.task_end(self.store, DAY, "preopen", "ok", elapsed_ms=9, orders=2)
+        with self.store.connect() as conn:
+            rows = audit.executions(conn, DAY, 100)
+        preopen = [row for row in rows if row["job"] == "preopen"]
+        self.assertEqual(len(preopen), 1)
+        self.assertEqual(preopen[0]["status"], "ok")
+        self.assertEqual(preopen[0]["summary"]["orders"], 2)
+
+    def test_logs_api_returns_execution_history(self):
+        audit.setup("web")
+        audit.record(self.store, DAY, "paper_preopen", phase="preopen", status="ok", elapsed_ms=12, orders=1)
+        audit.task_end(self.store, DAY, "open", "ok", elapsed_ms=7, orders=0)
+
+        class FakeHandler:
+            store = self.store
+
+        out = server.Handler.logs(FakeHandler(), DAY, {"limit": ["10"]})
+        self.assertEqual(out["date"], DAY)
+        self.assertEqual([row["job"] for row in out["rows"]], ["open", "preopen"])
+        self.assertEqual(out["rows"][0]["elapsed_ms"], 7)
+        self.assertEqual(out["rows"][1]["summary"]["orders"], 1)
 
     def test_alert_delivery_attempts_and_results_logged(self):
         root = self.log_root()

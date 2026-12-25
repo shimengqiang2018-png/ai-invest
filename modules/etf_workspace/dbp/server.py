@@ -339,6 +339,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if path == "/api/dbp/history":
                 return self.send_json(200, self.history(q))
+            if path == "/api/dbp/logs":
+                return self.send_json(200, self.logs(day, q))
             if path == "/api/dbp/backtest":
                 return self.send_json(200, self.backtest())
         except Exception as exc:
@@ -470,6 +472,15 @@ class Handler(BaseHTTPRequestHandler):
                 ).fetchall()
             ]
         return {"plans": plans, "fills": fills, "events": events}
+
+    def logs(self, day, q):
+        try:
+            limit = max(1, min(500, int((q.get("limit") or ["100"])[0])))
+        except ValueError:
+            limit = 100
+        with self.store.connect() as conn:
+            rows = audit.executions(conn, day, limit)
+        return dict(date=day, mode="paper", rows=rows)
 
     def backtest(self):
         ref = reference.reference()

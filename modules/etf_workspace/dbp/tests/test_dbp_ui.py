@@ -61,6 +61,44 @@ class DbpUiRenderTests(TestCase):
         return json.loads(proc.stdout)
 
     @skipUnless(NODE, "node not installed")
+    def test_execution_logs_render_status_elapsed_and_reason(self):
+        runner = r"""
+const fs = require('fs');
+const vm = require('vm');
+const app = fs.readFileSync(process.env.DBP_APP_JS, 'utf8');
+const els = {};
+function el() {
+  return {
+    textContent: '', innerHTML: '', value: '', hidden: false,
+    dataset: {}, style: {},
+    classList: { toggle() {} },
+    addEventListener() {}, replaceChildren() {},
+  };
+}
+const ctx = {
+  console,
+  setInterval: () => 0,
+  fetch: () => Promise.resolve({ status: 401, json: async () => ({}) }),
+  document: { getElementById(id) { return els[id] || (els[id] = el()); } },
+};
+vm.createContext(ctx);
+vm.runInContext(app, ctx);
+ctx.renderLogs({rows: [
+  {at: '2026-12-16T09:33:05+08:00', job: 'open', status: 'fail_closed', elapsed_ms: 120, summary: {reason: 'stale <data>'}},
+  {at: '2026-12-16T09:30:00+08:00', job: 'alerts', status: 'started', elapsed_ms: 1, summary: {channel: 'feishu'}},
+  {at: '2026-12-16T08:45:00+08:00', job: 'preopen', status: 'ok', elapsed_ms: 90, summary: {orders: 2, fills: 1}},
+]});
+process.stdout.write(JSON.stringify({html: els.logs.innerHTML}));
+"""
+        env = dict(os.environ, DBP_APP_JS=str(APP))
+        proc = subprocess.run(
+            [NODE, "-e", runner], text=True, capture_output=True, env=env, check=True
+        )
+        html = json.loads(proc.stdout)["html"]
+        for text in ("开盘确认", "拦截", "120ms", "stale &lt;data&gt;", "纸面提醒服务", "已启动", "盘前计划", "申报 2", "成交 1"):
+            self.assertIn(text, html)
+
+    @skipUnless(NODE, "node not installed")
     def test_login_error_is_localized(self):
         runner = r"""
 const fs = require('fs');
