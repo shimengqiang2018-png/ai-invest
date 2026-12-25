@@ -741,6 +741,16 @@ class OverseasHolidayTests(unittest.TestCase):
         # New Year's Day on Saturday is not observed on the preceding Friday.
         self.assertEqual(feeds.prior_us_session("2028-01-03"), "2027-12-31")
 
+    def test_us_session_close_uses_nyse_early_closes(self):
+        from datetime import time
+        self.assertEqual(feeds.us_session_close("2026-12-21"), time(16, 0))
+        self.assertEqual(feeds.us_session_close("2026-12-24"), time(13, 0))  # Christmas Eve
+        self.assertEqual(feeds.us_session_close("2026-11-27"), time(13, 0))  # Black Friday
+        self.assertEqual(feeds.us_session_close("2026-07-02"), time(13, 0))  # July 4 observed 7/3
+        self.assertEqual(feeds.us_session_close("2027-12-23"), time(16, 0))  # Christmas on Saturday
+        with self.assertRaises(ValueError):
+            feeds.us_session_close("2026-12-25")
+
     def test_validate_overseas_accepts_prior_us_session_after_holiday(self):
         day = "2026-11-27"
         values = self.overseas_values(day, latest="2026-11-25", cny="2026-11-26")

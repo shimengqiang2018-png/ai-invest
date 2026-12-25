@@ -13,7 +13,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime, date, timedelta, timezone
+from datetime import datetime, date, timedelta, timezone, time as clock_time
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -772,6 +772,32 @@ def prior_us_session(day):
     while not us_trading_day(d):
         d -= timedelta(days=1)
     return d.isoformat()
+
+
+EARLY_SESSION_CLOSE = clock_time(13, 0)
+REGULAR_SESSION_CLOSE = clock_time(16, 0)
+
+
+@lru_cache(maxsize=32)
+def us_early_closes(year):
+    """NYSE 13:00 ET early closes. Full-day holidays stay in us_holidays."""
+    days = {_nth_weekday(year, 11, 3, 4) + timedelta(days=1)}  # Friday after Thanksgiving
+    if date(year, 12, 25).weekday() < 5:  # Christmas observed on the day itself
+        days.add(date(year, 12, 24))
+    if date(year, 7, 4).weekday() != 0:  # a Monday July 4 has no early-close eve
+        day = _observed(date(year, 7, 4)) - timedelta(days=1)
+        while not us_trading_day(day):
+            day -= timedelta(days=1)
+        days.add(day)
+    return frozenset(d for d in days if us_trading_day(d))
+
+
+def us_session_close(day):
+    """Official NYSE regular-session close time for a trading day."""
+    d = day if isinstance(day, date) else date.fromisoformat(day)
+    if not us_trading_day(d):
+        raise ValueError('非美股交易日 '+str(d))
+    return EARLY_SESSION_CLOSE if d in us_early_closes(d.year) else REGULAR_SESSION_CLOSE
 
 
 OVERSEAS_EQUITY_VOL = ("QQQ", "SPY", "VIX", "VIX3M", "VIX9D", "VXN")

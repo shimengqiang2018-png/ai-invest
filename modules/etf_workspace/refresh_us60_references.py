@@ -1,7 +1,7 @@
 """Maintain fixed-60 close histories as a verified pair on a data host."""
 
 import argparse
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from . import us_reference_fixed60 as policy
-from .dbp.strategy.feeds import prior_us_session
+from .dbp.strategy.feeds import prior_us_session, us_session_close
 
 
 def _verify_history(symbol, prior, candidate, cutoff):
@@ -47,7 +47,8 @@ def _sina_close(symbol, cutoff):
     if not text.startswith(prefix) or not text.endswith('";'):
         raise ValueError('新浪美股标的不符 '+symbol)
     fields = text[len(prefix):-2].split(',')
-    close = datetime.fromisoformat(cutoff + 'T16:00').replace(tzinfo=ZoneInfo('America/New_York'))
+    close = datetime.combine(date.fromisoformat(cutoff), us_session_close(cutoff),
+                             ZoneInfo('America/New_York'))
     if fields[25] != close.strftime('%b %d %I:%M%p %Z') or fields[29] != str(close.year):
         raise ValueError('新浪美股非目标常规收盘 '+symbol)
     price, previous, change = map(Decimal, (fields[1], fields[26], fields[4]))
@@ -61,7 +62,8 @@ def _sina_close(symbol, cutoff):
 def _domestic_update(symbol, prior, cutoff, now):
     """Maintenance only. Rebase prior levels uniformly for a confirmed cash event."""
     anchor = prior['bars'][-1]
-    close = datetime.fromisoformat(cutoff+'T16:15').replace(tzinfo=ZoneInfo('America/New_York'))
+    close = (datetime.combine(date.fromisoformat(cutoff), us_session_close(cutoff),
+                              ZoneInfo('America/New_York')) + timedelta(minutes=15))
     if now <= close or anchor['date'] >= cutoff:
         raise ValueError('国内更新要求已收盘且晚于当前快照')
     if anchor['date'] != prior_us_session(cutoff):

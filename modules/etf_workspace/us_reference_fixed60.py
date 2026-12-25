@@ -27,7 +27,8 @@ from urllib.parse import quote, urlencode
 
 from modules.etf_workspace import daily_plan_data as data
 from modules.etf_workspace import intraday_t_monitor as monitor
-from modules.etf_workspace.dbp.strategy.feeds import cached_cboe_term, cboe_history, prior_us_session
+from modules.etf_workspace.dbp.strategy.feeds import (cached_cboe_term, cboe_history,
+                                                      prior_us_session, us_session_close)
 
 from modules.etf_workspace.strategy_presentation import FIXED60 as VERSION, FIXED60_NAME as NAME
 
@@ -140,8 +141,10 @@ def tencent_session(symbol, expected):
     node = data.read_json(url)['data'][ticker]
     quote_row = node['qt'][ticker]
     bar = node['qfqday'][-1]
+    close = us_session_close(expected).strftime('%H:%M')
     if (bar[0] != expected or quote_row[2] != ticker[2:] or quote_row[35] != 'USD'
-            or not re.fullmatch(re.escape(expected) + r' 16:00:[0-5]\d', quote_row[30])):
+            or not re.fullmatch(re.escape(expected) + ' ' + re.escape(close) + r':[0-5]\d',
+                                quote_row[30])):
         raise ValueError('腾讯美股收盘标的或日期不符 '+symbol)
     price, previous = Decimal(quote_row[3]), Decimal(quote_row[4])
     if (not price.is_finite() or not previous.is_finite() or min(price, previous) <= 0

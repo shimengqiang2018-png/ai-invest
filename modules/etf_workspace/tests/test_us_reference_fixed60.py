@@ -7,7 +7,7 @@ import json
 import gzip
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 from modules.etf_workspace import us_reference_fixed60 as policy
 from modules.etf_workspace import portfolio_signal_policy as core
@@ -284,6 +284,45 @@ class Fixed60Tests(unittest.TestCase):
             row[30] = '2026-12-21 18:01:00'
             with self.assertRaises(ValueError):
                 policy.tencent_session('QQQ', '2026-12-21')
+
+    def test_tencent_early_close_session_uses_official_close(self):
+        row = ['']*36
+        row[2:5], row[30], row[35] = ['QQQ.OQ','102','99'], '2026-12-24 13:00:01', 'USD'
+        bar = ['2026-12-24', '100', '102', '103', '99', '125']
+        node = {'qt': {'usQQQ.OQ': row}, 'qfqday': [bar], 'pandata': {'last': '108'}}
+        with patch.object(data, 'read_json', return_value={'data': {'usQQQ.OQ': node}}):
+            result = policy.tencent_session('QQQ', '2026-12-24')
+            self.assertEqual((result['close'], result['timestamp']), ('102', '2026-12-24 13:00:01'))
+            for stamp in ('2026-12-24 16:00:01', '2026-12-24 18:01:00'):
+                row[30] = stamp
+                with self.assertRaisesRegex(ValueError, '腾讯美股收盘标的或日期不符'):
+                    policy.tencent_session('QQQ', '2026-12-24')
+
+    def test_sina_close_uses_official_early_close_stamp(self):
+        fields = ['']*30
+        fields[1], fields[4], fields[26] = '680.84', '3.58', '677.26'
+        fields[25], fields[29] = 'Dec 24 01:00PM EST', '2026'
+        response = MagicMock()
+        response.__enter__.return_value = response
+        def quoted():
+            return ('var hq_str_gb_qqq="' + ','.join(fields) + '";').encode('gb18030')
+        response.read.return_value = quoted()
+        with patch.object(refresh, 'urlopen', return_value=response):
+            result = refresh._sina_close('QQQ', '2026-12-24')
+            self.assertEqual(result['timestamp'], 'Dec 24 01:00PM EST')
+            fields[25] = 'Dec 24 04:00PM EST'
+            response.read.return_value = quoted()
+            with self.assertRaisesRegex(ValueError, '非目标常规收盘'):
+                refresh._sina_close('QQQ', '2026-12-24')
+
+    def test_domestic_update_accepts_early_close_after_1315_et(self):
+        now = datetime(2026, 12, 25, 2, 16, tzinfo=monitor.CN)  # 13:16 ET on 12-24
+        prior = {'bars': [{'date': '2026-12-23', 'close': 100., 'raw_close': 100.}]}
+        current = {'date': '2026-12-24', 'close': '102', 'previous': '100', 'dividend': '0'}
+        with patch.object(policy, 'tencent_session', return_value=current), \
+             patch.object(refresh, '_sina_close', return_value=dict(current)):
+            result = refresh._domestic_update('QQQ', prior, current['date'], now)
+        self.assertEqual(result['bars'][-1], {'date': '2026-12-24', 'close': 102., 'raw_close': 102.})
 
     def test_late_sina_daily_file_needs_a_complete_cash_session(self):
         now = datetime(2026, 12, 22, 8, tzinfo=monitor.CN)
