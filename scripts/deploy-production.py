@@ -27,8 +27,14 @@ APP = Path('/opt/ai-invest-intraday')
 REPO = Path('/opt/ai-invest-repository')
 RUNTIME = Path('/var/lib/ai-invest-intraday')
 REMOTE = 'https://github.com/shimengqiang2018-png/ai-invest.git'
-SERVICES = ('ai-invest-web.service', 'ai-invest-dbp-web.service', 'ai-invest-dbp-alerts.service')
-TIMERS = ('ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer',
+UNITS_ROOT = Path('/etc/systemd/system')
+NGINX_SITE = Path('/etc/nginx/conf.d/ai-invest-web.conf')
+GUARD_SCRIPT = Path('/opt/ai-invest-ops/current/production_log_guard.py')
+WEB = 'ai-invest-web.service'
+GUARD = 'ai-invest-production-guard.service'
+SERVICES = (WEB, 'ai-invest-dbp-web.service', 'ai-invest-dbp-alerts.service')
+TLS_TIMER = 'ai-invest-web-tls.timer'
+TIMERS = (TLS_TIMER, 'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer',
           'ai-invest-dbp-open.timer', 'ai-invest-dbp-followup.timer',
           'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer')
 # The DBP station is the only remaining application. Retire the former trading
@@ -44,6 +50,8 @@ RETIRED_UNITS = (
     'ai-invest-overnight-update.timer', 'ai-invest-recent-one.service',
     'ai-invest-recent-one.timer', 'ai-invest-market-history.service',
     'ai-invest-market-history.timer', 'ai-invest-market-history-backfill.service',
+    *(f'ai-invest-live-tail-{stage}.{kind}'
+      for stage in ('prepare', 'snapshot', 'signal', 'result') for kind in ('timer', 'service')),
 )
 
 
@@ -65,7 +73,7 @@ def is_enabled(unit):
 
 
 def require_idle_jobs():
-    for name in ('production-guard', 'dbp-plan', 'dbp-open', 'dbp-followup',
+    for name in ('production-guard', 'web-tls', 'dbp-plan', 'dbp-open', 'dbp-followup',
                  'dbp-close', 'dbp-prefetch'):
         unit = 'ai-invest-' + name + '.service'
         state = unit_state(unit)
@@ -107,7 +115,7 @@ def check_dbp_ledger(release, info):
 
 
 def health(release, dbp_active):
-    checks = {'http://127.0.0.1:8766/healthz': {}}
+    checks = {'http://127.0.0.1:8766/healthz': {'service': 'workspace'}}
     if dbp_active:
         reference = release / 'modules/etf_workspace/dbp/config/reference_v1.json'
         version = json.loads(reference.read_text())['strategy_version']
@@ -167,6 +175,80 @@ def dbp_unit_text(unit, original, template):
         return original
     cleaned = re.sub(DBP_TIMING.pattern + r'\n?', '', original)
     return re.sub(r'(?m)^\[Timer\]$', '[Timer]\n' + '\n'.join(schedule), cleaned)
+
+
+def web_unit_text(original, *, fragment=True):
+    """Upgrade installed command lines without replacing local limits or environment."""
+    def dependency(match):
+        current = match[2].split()
+        kept = [unit for unit in current if unit not in RETIRED_UNITS]
+        if kept == current:
+            return match[0]
+        return match[1] + ' '.join(kept) if kept else ''
+
+    def command(match):
+        line = re.sub(r"""\s+--config(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+)""", '', match[0])
+        if 'intraday_web' in line and not re.search(r'\s--runtime(?:=|\s)', line):
+            line += ' --runtime ' + str(RUNTIME)
+            if str(RUNTIME) not in writable:
+                line += '\nReadWritePaths=' + str(RUNTIME)
+        return line
+
+    writable = {path for paths in re.findall(r'(?m)^ReadWritePaths=(.*)$', original)
+                for path in paths.split()}
+    # systemd allows commands and dependency lists to continue onto the next line.
+    original = re.sub(r'\\\n[ \t]*', ' ', original)
+    original = re.sub(r'(?m)^([ \t]*(?:After|Before|Requires|Wants|BindsTo|PartOf|Requisite)'
+                      r'[ \t]*=[ \t]*)(.*)$', dependency, original)
+    updated = re.sub(r'(?m)^[ \t]*ExecStart[ \t]*=.*$', command, original)
+    if fragment and '[Install]' not in updated.splitlines():
+        updated = updated.rstrip() + '\n\n[Install]\nWantedBy=multi-user.target\n'
+    return updated
+
+
+def shared_env_text(name, original):
+    """Keep the existing Feishu source and support a separate notifications file."""
+    def write_paths(match):
+        paths = match[1].split()
+        if '/var/lib/ai-invest-intraday' not in paths:
+            return match[0]
+        kept = [path for path in paths if path != '/var/lib/ai-invest-intraday']
+        return 'ReadWritePaths=' + ' '.join(kept) if kept else ''
+
+    if name == GUARD:
+        original = re.sub(r'(?m)^Environment=TRADING_DB_REQUIRE_EXISTING=1\n?', '', original)
+        original = re.sub(r'(?m)^ReadWritePaths=(.*)$', write_paths, original)
+        original = re.sub(r'(?m)^ExecStart=.*$', lambda m: re.sub(
+            r'(--runtime(?:=|\s+))/var/lib/ai-invest-intraday(?=\s|$)',
+            r'\1/var/lib/ai-invest-ops', m[0]), original)
+    elif name != WEB and not (name.startswith('ai-invest-dbp-') and name.endswith('.service')):
+        return original
+    legacy = 'EnvironmentFile=-/etc/ai-invest-intraday.env'
+    dedicated = 'EnvironmentFile=-/etc/ai-invest-notifications.env'
+    original = re.sub(r'(?m)^[ \t]*EnvironmentFile[ \t]*=[ \t]*-?/etc/ai-invest-intraday\.env[ \t]*$',
+                      legacy, original)
+    if name not in (WEB, 'ai-invest-dbp-web.service') and dedicated not in original.splitlines():
+        original = re.sub(r'(?m)^' + re.escape(legacy) + '$', legacy + '\n' + dedicated, original, count=1)
+    return original
+
+
+def systemctl_units(action, units):
+    if units:
+        run('systemctl', action, *units)
+
+
+def check_routes(release, dbp_active):
+    """Run exactly the same unauthenticated checks as the minute guard."""
+    for attempt in range(3):
+        try:
+            run('runuser', '-u', 'ai-invest-monitor', '--', sys.executable, '-B',
+                str(release / 'tools/production_log_guard.py'), '--check-routes',
+                'dbp' if dbp_active else 'workspace')
+            return
+        except subprocess.CalledProcessError:
+            if attempt == 2:
+                raise
+            time.sleep(1)
 
 
 def drop_momentum_env(original):
@@ -330,7 +412,7 @@ def main():
                         '--property=PrivateTmp=yes', '--property=ProtectSystem=strict',
                         '--property=InaccessiblePaths=-/var/lib/ai-invest-intraday -/var/lib/ai-invest-market-history '
                         '-/var/lib/ai-invest-dbp -/etc/ai-invest-dbp.env -/etc/ai-invest-web.env '
-                        '-/etc/ai-invest-analysis.env -/etc/ai-invest-intraday.env',
+                        '-/etc/ai-invest-analysis.env -/etc/ai-invest-intraday.env -/etc/ai-invest-notifications.env',
                         '--setenv=AI_INVEST_RUN_MYSQL_TESTS=0',
                         '--setenv=HOME=/tmp/ai-invest-test-home',
                         '--setenv=AI_INVEST_NOTIFICATION_ENV=/tmp/ai-invest-test-notifications.env',
@@ -338,58 +420,99 @@ def main():
                         '--setenv=PYTHONPATH=' + str(release),
                         '/usr/bin/python3.11', '-m', 'unittest', 'discover', '-s', 'tests'],
                        stdout=output, stderr=subprocess.STDOUT, check=True)
+    switch_release(release, log_dir, now, args)
+
+
+def switch_release(release, log_dir, now, args):
     require_idle_jobs()
     previous = (APP / 'current').resolve(strict=True)
-    enabled_before = {u: active(u) or is_enabled(u) for u in (*TIMERS, *SERVICES)}
-    # Keep local hardening, runtime arguments, environment files and memory limits.
+    units_root = UNITS_ROOT
+    retired_units = [name for name in RETIRED_UNITS if (units_root / name).is_file()]
+    managed = (*TIMERS, *SERVICES, *retired_units)
+    web_unit = units_root / WEB
+    if web_unit.is_symlink():
+        raise RuntimeError('Refusing to replace a linked login unit')
+    missing_web = not web_unit.exists()
+    active_before = {u: False if u == WEB and missing_web else active(u) for u in managed}
+    enabled_before = {u: False if u == WEB and missing_web else is_enabled(u) for u in managed}
+    desired = {u: u == WEB or active_before[u] or enabled_before[u] for u in (*TIMERS, *SERVICES)}
+    # The certificate job also installs and reloads the site. Pause its timer
+    # during the switch, but never activate a deliberately stopped timer.
+    desired[TLS_TIMER] = active_before[TLS_TIMER]
+    services = [u for u in SERVICES if desired[u]]
+    timers = [u for u in TIMERS if desired[u]]
     replacements = json.loads((release / 'modules/path-migrations.json').read_text())
     unit_changes = {}
-    units_root = Path('/etc/systemd/system')
-    retired_units = [name for name in RETIRED_UNITS if (units_root / name).is_file()]
-    retired_active = [name for name in retired_units if active(name)]
-    retired_enabled = [name for name in retired_units if is_enabled(name)]
-    dbp_templates = dbp_templates_for(release, units_root, enabled_before)
+    if missing_web:
+        unit_changes[web_unit] = (None, (release / 'config/systemd' / WEB).read_bytes())
+    dbp_templates = dbp_templates_for(release, units_root, desired)
     unit_paths = set(units_root.glob('ai-invest-*.service'))
     unit_paths.update(units_root.glob('ai-invest-*.timer'))
     unit_paths.update(units_root.glob('ai-invest-*.service.d/*.conf'))
     for unit in sorted(unit_paths):
-        original = unit.read_text()
         name = unit.parent.name.removesuffix('.d') if unit.suffix == '.conf' else unit.name
         if name in RETIRED_UNITS:
             continue
+        original_bytes = unit.read_bytes()
+        original = original_bytes.decode()
         template = dbp_templates.get(name)
         updated = dbp_unit_text(unit, original, template) if template else original
+        if name == WEB:
+            updated = web_unit_text(updated, fragment=unit == web_unit)
+        updated = shared_env_text(name, updated)
         for old, new in sorted(replacements.items(), key=lambda item: -len(item[0])):
             updated = updated.replace('/current/' + old, '/current/' + new)
         for old, new in replacements.items():
             if old.startswith('tools/'):
-                updated = updated.replace('-m ' + old.removesuffix('.py').replace('/', '.'), '-m ' + new.removesuffix('.py').replace('/', '.'))
+                old_module = re.escape(old.removesuffix('.py').replace('/', '.'))
+                new_module = new.removesuffix('.py').replace('/', '.')
+                updated = re.sub(r'(-m\s+)' + old_module + r'\b', r'\1' + new_module, updated)
+                if name == WEB:
+                    updated = re.sub(r'(?<![\w./])' + re.escape(old) + r'\b', new, updated)
         updated = drop_momentum_env(updated)
         for relative in re.findall(r'/opt/ai-invest-intraday/current/([^\s\"\']+)', updated):
             if not (release / relative).exists():
                 raise RuntimeError('Installed unit references missing release path: ' + relative)
         if updated != original:
-            unit_changes[str(unit)] = (original, updated)
+            if unit.is_symlink() or unit.parent.is_symlink():
+                raise RuntimeError('Refusing to edit a linked unit: ' + str(unit))
+            unit_changes[unit] = (original_bytes, updated.encode())
             (log_dir / (unit.parent.name + '-' + unit.name)).write_text(original)
     (log_dir / 'previous-release.txt').write_text(str(previous) + '\n')
-    (log_dir / 'active-units.json').write_text(json.dumps(enabled_before, indent=2))
+    (log_dir / 'active-units.json').write_text(json.dumps(active_before, indent=2))
+    (log_dir / 'enabled-units.json').write_text(json.dumps(enabled_before, indent=2))
     file_changes = {}
     for destination, source_path in (
-            (Path('/opt/ai-invest-ops/current/production_log_guard.py'), release / 'tools/production_log_guard.py'),):
+            (GUARD_SCRIPT, release / 'tools/production_log_guard.py'),
+            (NGINX_SITE, release / 'config/intraday_web_nginx.conf')):
         if destination.is_symlink():
             raise RuntimeError("Refusing to overwrite a symlinked entry point: " + str(destination))
-        if destination.is_file():
-            file_changes[str(destination)] = (destination.read_bytes(), source_path.read_bytes())
-            (log_dir / ('previous-' + destination.name)).write_bytes(destination.read_bytes())
-    stopped = False
+        if destination == GUARD_SCRIPT and not destination.exists():
+            if desired['ai-invest-production-guard.timer']:
+                raise RuntimeError('Missing installed guard script')
+            continue
+        before = destination.read_bytes() if destination.exists() else None
+        after = source_path.read_bytes()
+        if before != after:
+            file_changes[destination] = (before, after)
+            if before is not None:
+                (log_dir / ('previous-' + destination.name)).write_bytes(before)
+    # Keep the existing auth/revoked store. Create only a missing default runtime,
+    # without changing ownership or permissions of an existing directory.
+    if not RUNTIME.exists():
+        run('install', '-d', '-o', 'ai-invest-monitor', '-g', 'ai-invest-monitor',
+            '-m', '0750', str(RUNTIME))
+    require_maintenance_window(allow_during_market=args.allow_during_market)
+    written = []
+    enabling_web = reloading_nginx = False
+    starting_services = starting_timers = False
     try:
-        require_maintenance_window(allow_during_market=args.allow_during_market)
-        stopped = True
-        run('systemctl', 'stop', *[u for u in TIMERS if enabled_before[u]])
-        if retired_units:
-            run('systemctl', 'disable', '--now', *retired_units)
+        systemctl_units('stop', timers)
+        systemctl_units('stop', [u for u in retired_units if u.endswith('.timer')])
+        systemctl_units('stop', [u for u in retired_units if u.endswith('.service')])
+        systemctl_units('disable', [u for u in retired_units if enabled_before[u]])
         require_idle_jobs()
-        run('systemctl', 'stop', *[u for u in SERVICES if enabled_before[u]])
+        systemctl_units('stop', [u for u in services if not (u == WEB and missing_web)])
         dbp_backup = None
         if dbp_templates or DBP_RUNTIME.exists():
             dbp_backup = backup_dbp(log_dir, now.strftime('%Y%m%dT%H%M%S'), release)
@@ -399,26 +522,42 @@ def main():
                 raise RuntimeError('DBP migration failed to preserve business records')
             check_dbp_ledger(release, migration)
             (log_dir / 'dbp-migration.json').write_text(json.dumps(migration, indent=2))
-        for path, (_, content) in file_changes.items():
-            Path(path).write_bytes(content)
-        for path, (_, content) in unit_changes.items():
-            Path(path).write_text(content)
+        for path, (before, content) in (unit_changes | file_changes).items():
+            if path.is_symlink() or (path.read_bytes() if path.exists() else None) != before:
+                raise RuntimeError('Configuration changed during deployment: ' + str(path))
+            written.append((path, before))
+            path.write_bytes(content)
+            if before is None:
+                path.chmod(0o644)
+        run('nginx', '-t')
         run('systemctl', 'daemon-reload')
         check_dbp_units(dbp_templates)
         require_maintenance_window(allow_during_market=args.allow_during_market)
         require_idle_jobs()
         link_release(release)
-        run('systemctl', 'start', *[u for u in SERVICES if enabled_before[u]])
-        health(release, dbp_active=enabled_before['ai-invest-dbp-web.service'])
-        for unit in SERVICES:
-            if enabled_before[unit] and not active(unit):
+        if not enabled_before[WEB]:
+            enabling_web = True
+            run('systemctl', 'enable', WEB)
+            if not is_enabled(WEB):
+                raise RuntimeError('Login service could not be enabled')
+        starting_services = True
+        systemctl_units('start', services)
+        dbp_active = desired['ai-invest-dbp-web.service']
+        health(release, dbp_active=dbp_active)
+        if NGINX_SITE in file_changes:
+            reloading_nginx = True
+            run('systemctl', 'reload', 'nginx')
+        check_routes(release, dbp_active)
+        for unit in services:
+            if not active(unit):
                 raise RuntimeError('Service did not start: ' + unit)
         if dbp_backup:
             check_dbp_ledger(release, migration)
-        run('systemctl', 'start', *[u for u in TIMERS if enabled_before[u]])
+        starting_timers = True
+        systemctl_units('start', timers)
         result = {'commit': args.commit, 'release': str(release), 'previous': str(previous),
-                  'unit_paths_updated': list(unit_changes),
-                  'retired_units': retired_units,
+                  'unit_paths_updated': [str(path) for path in unit_changes],
+                  'retired_units': retired_units, 'nginx_updated': NGINX_SITE in file_changes,
                   'health': 'ok', 'services': {u: active(u) for u in SERVICES},
                   'dbp_backup': dbp_backup}
         result['allow_during_market'] = args.allow_during_market
@@ -434,31 +573,40 @@ def main():
             (log_dir / 'failure.json').write_text(json.dumps({'error': str(failure), 'previous': str(previous), 'release': str(release)}, indent=2))
         except OSError:
             pass
-        if stopped:
-            recovery_errors = []
-            actions = [lambda: run('systemctl', 'stop', *SERVICES),
-                       lambda: link_release(previous)]
-            for path, (content, _) in unit_changes.items():
-                actions.append(lambda path=path, content=content: Path(path).write_text(content))
-            for path, (content, _) in file_changes.items():
-                actions.append(lambda path=path, content=content: Path(path).write_bytes(content))
-            actions.append(lambda: run('systemctl', 'daemon-reload'))
-            for unit in (*SERVICES, *TIMERS):
-                if enabled_before[unit]:
-                    actions.append(lambda unit=unit: run('systemctl', 'start', unit))
-            for unit in retired_enabled:
-                actions.append(lambda unit=unit: run('systemctl', 'enable', unit))
-            for unit in retired_active:
-                actions.append(lambda unit=unit: run('systemctl', 'start', unit))
-            for action in actions:
-                try:
-                    action()
-                except Exception as error:
-                    recovery_errors.append(str(error))
+        recovery_errors = []
+
+        def recover(fn, *params, **kwargs):
             try:
-                (log_dir / 'recovery.json').write_text(json.dumps({'errors': recovery_errors}, indent=2))
-            except OSError:
-                pass
+                fn(*params, **kwargs)
+            except Exception as error:
+                recovery_errors.append(str(error))
+
+        if starting_timers:
+            recover(systemctl_units, 'stop', timers)
+        if starting_services:
+            recover(systemctl_units, 'stop', services)
+        if enabling_web:
+            recover(run, 'systemctl', 'disable', WEB)
+        recover(link_release, previous)
+        for path, before in reversed(written):
+            if before is None:
+                recover(path.unlink, missing_ok=True)
+            else:
+                recover(path.write_bytes, before)
+        recover(run, 'systemctl', 'daemon-reload')
+        if reloading_nginx:
+            recover(run, 'nginx', '-t')
+            recover(run, 'systemctl', 'reload', 'nginx')
+        for unit in retired_units:
+            if enabled_before[unit]:
+                recover(run, 'systemctl', 'enable', unit)
+        for unit in (*SERVICES, *retired_units, *TIMERS):
+            if active_before[unit]:
+                recover(run, 'systemctl', 'start', unit)
+        try:
+            (log_dir / 'recovery.json').write_text(json.dumps({'errors': recovery_errors}, indent=2))
+        except OSError:
+            pass
         raise
 
 

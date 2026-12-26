@@ -17,6 +17,46 @@ class GuardTests(unittest.TestCase):
         errors,http=g.parse_journal('\n'.join(json.dumps(x) for x in rows))
         self.assertEqual(errors['monitor'],{'Traceback':1,'PermissionError':1});self.assertEqual(http,{'web':1})
         self.assertNotIn('sk-sensitive',json.dumps(errors))
+    def test_routes_reject_wrong_backend_redirects_and_swapped_pages(self):
+        static = Path(__file__).resolve().parents[1] / "modules/etf_workspace"
+        landing = (static / "static/landing.html").read_bytes()
+        dbp = (static / "dbp/static/index.html").read_bytes()
+        health = b'{"ok":true,"service":"workspace"}'
+        with patch.object(g.http.client, "HTTPSConnection") as connect:
+            response = connect.return_value.getresponse.return_value
+            def probe(path, status, body, location=None):
+                response.status = status
+                response.read.return_value = body
+                response.getheader.return_value = location
+                g.check_route(path)
+                connect.return_value.request.assert_called_with("GET", path)
+            probe("/healthz", 200, health)
+            probe("/", 200, landing)
+            probe("/workspace", 302, b"", "/")
+            probe("/workspace", 302, b"", f"https://{g.PUBLIC_HOST}/")
+            probe("/dbp/", 200, dbp)
+            for case in [("/healthz", 200, b'{"ok":true,"service":"etf-dbp"}'),
+                         ("/", 302, b"", "/dbp/"), ("/", 200, dbp), ("/workspace", 200, landing),
+                         ("/workspace", 302, b"", "/dbp/"), ("/workspace", 302, b"", "https://other.invalid/"), ("/dbp/", 200, landing)]:
+                with self.subTest(case=case[0]), self.assertRaises(ValueError):
+                    probe(*case)
+
+    def test_guard_detects_broken_overview_even_with_healthy_backend_and_checks_dbp_disk(self):
+        def check(path, **kwargs):
+            if path == "/workspace":
+                raise ValueError()
+        units = "\n\n".join(f"Id={name}.service\nActiveState=active" for name in g.UNITS)
+        with (patch.object(g, "command", side_effect=[units, ""]),
+              patch.object(g, "check_route", side_effect=check) as route,
+              patch.dict(g.os.environ, ETF_DBP_RUNTIME="/tmp/dbp-test"),
+              patch.object(g.os, "statvfs", return_value=Mock(f_bavail=90, f_blocks=100)) as disk):
+            issues, evidence = g.collect_system(self.now)
+        self.assertEqual([i["key"] for i in issues], ["health:公网HTTPS/workspace"])
+        self.assertEqual(evidence["本机后端"], "ok")
+        disk.assert_called_once_with("/tmp/dbp-test")
+        self.assertEqual([call.args[0] for call in route.call_args_list],
+                         ["/healthz", "/healthz", "/", "/workspace", "/dbp/"])
+
     def test_data_outage_waits_five_minutes_and_deduplicates(self):
         send=Mock(return_value={'errcode':0});state={};items=[g.issue('feed:x','行情延迟','年龄过期',300)]
         for seconds in (0,60,120,180,240):g.advance(state,items,self.now+timedelta(seconds=seconds),send)
@@ -54,7 +94,8 @@ class GuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             args=SimpleNamespace(state=str(Path(d)/'guard.json'),runtime=str(Path(d)/'business'),app_root=str(Path(d)/'app'))
             system={'units':{'ai-invest-web.service':{'NRestarts':'1'},'nginx.service':{'NRestarts':'0'}}}
-            with patch.object(g,'collect_system',return_value=([],system)), \
+            with patch('feishu_notify.is_configured',return_value=True), \
+                 patch.object(g,'collect_system',return_value=([],system)), \
                  patch.object(g,'collect_dbp',return_value=([],{'ok':True})) as dbp, \
                  patch('builtins.print'):
                 g.run(args)
@@ -65,18 +106,35 @@ class GuardTests(unittest.TestCase):
             state=json.loads((Path(d)/'guard.json').read_text())
             self.assertIn('restart_counts',state)
 
+    def test_guard_drops_privileges_without_using_root_private_config(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as d:
+            args = SimpleNamespace(state=str(Path(d)/'guard.json'), runtime=d, app_root=d)
+            with (patch.dict(g.os.environ, {'HOME': '/root', 'FEISHU_WEBHOOK_URL': 'test-only'}, clear=True),
+                  patch.object(g.os, 'geteuid', return_value=0), patch.object(g.pwd, 'getpwnam'),
+                  patch.object(g.os, 'setgroups'), patch.object(g.os, 'setgid'), patch.object(g.os, 'setuid'),
+                  patch.object(g, 'collect_system', return_value=([], {})),
+                  patch.object(g, 'collect_dbp', return_value=([], {})),
+                  patch('feishu_notify.send_text') as send, patch('builtins.print')):
+                g.run(args)
+                self.assertTrue(g.os.environ['AI_INVEST_NOTIFICATION_ENV'].startswith(d + '/'))
+                send.assert_not_called()
+                self.assertEqual(json.loads((Path(d)/'health/production-monitor.json').read_text())['status'], 'ok')
+
     def test_run_surfaces_dbp_issues(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as d:
             args=SimpleNamespace(state=str(Path(d)/'guard.json'),runtime=str(Path(d)/'business'),app_root=str(Path(d)/'app'))
             issue=[g.issue('dbp:database','DBP 业务证据读取失败','sqlite3.OperationalError')]
-            with patch.object(g,'collect_system',return_value=([],{'units':{}})), \
+            with patch('feishu_notify.is_configured',return_value=False), \
+                 patch.object(g,'collect_system',return_value=([],{'units':{}})), \
                  patch.object(g,'collect_dbp',return_value=(issue,{})), \
                  patch('feishu_notify.send_text',return_value={'errcode':0}) as send, patch('builtins.print'):
                 g.run(args)
             self.assertEqual(send.call_count,1)
             health=json.loads((Path(d)/'business'/'health'/'production-monitor.json').read_text())
             self.assertEqual(health['status'],'issues')
+            self.assertEqual({entry['key'] for entry in health['issues']}, {'dbp:database','notification_config'})
 
 
 if __name__=='__main__':unittest.main()

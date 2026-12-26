@@ -45,7 +45,7 @@ class WebTests(unittest.TestCase):
         conn.request(method, path, body=json.dumps(data) if data is not None else None, headers=h)
         response = conn.getresponse()
         raw = response.read()
-        result = (response.status, dict(response.getheaders()), raw)
+        result = (response.status, response.headers, raw)
         conn.close()
         return result
 
@@ -118,6 +118,10 @@ class WebTests(unittest.TestCase):
         landing = self.request("GET", "/")[2]
         self.assertIn("DBP".encode(), landing)
         self.assertNotIn("ETF交易台".encode(), landing)
+        for page in (home, landing):
+            self.assertIn("纸面模拟".encode(), page)
+            self.assertIn("不下真实订单".encode(), page)
+            self.assertNotIn("登记".encode(), page)
 
     def test_username_required_and_landing_keeps_login(self):
         self.assertEqual(self.request("POST", "/api/login", {"password": self.password})[0], 401)

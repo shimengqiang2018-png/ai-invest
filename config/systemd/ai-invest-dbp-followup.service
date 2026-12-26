@@ -16,6 +16,7 @@ Environment=AI_INVEST_LOG_ROOT=/data/log/ai-invest
 Environment=ETF_DBP_FAILURE_ALERTS=1
 EnvironmentFile=/etc/ai-invest-web.env
 EnvironmentFile=-/etc/ai-invest-intraday.env
+EnvironmentFile=-/etc/ai-invest-notifications.env
 EnvironmentFile=-/etc/ai-invest-dbp.env
 UnsetEnvironment=ETF_DBP_NOTIFY_ENABLE ETF_DBP_NOTIFY_CHANNELS
 ExecStart=/usr/bin/python3.11 -m modules.etf_workspace.dbp.scheduler --job followup

@@ -4,7 +4,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
-import sqlite3
+from types import SimpleNamespace
 import subprocess
 import tempfile
 import unittest
@@ -82,10 +82,14 @@ class DbpDeploymentTests(unittest.TestCase):
         with (patch.object(deploy.urllib.request, 'build_opener') as opener,
               patch.object(deploy.time, 'sleep')):
             request = opener.return_value.open
+            web = {'ok': True, 'service': 'workspace'}
             request.side_effect = lambda url, timeout: io.StringIO(
-                json.dumps(dbp if ':8767' in url else {'ok': True}))
+                json.dumps(dbp if ':8767' in url else web))
             deploy.health(self.release, dbp_active=False)
             request.assert_called_once_with('http://127.0.0.1:8766/healthz', timeout=3)
+            with patch.dict(web, dbp):
+                with self.assertRaisesRegex(ValueError, '8766'):
+                    deploy.health(self.release, dbp_active=False)
             deploy.health(self.release, dbp_active=True)
             for key, wrong in [('mode', 'live'), ('version', 'dbp-paper-v1'), ('service', 'other')]:
                 with self.subTest(key=key), patch.dict(dbp, {key: wrong}):
@@ -138,7 +142,7 @@ class DeploymentGuardsTests(unittest.TestCase):
     def test_only_dbp_services_remain_and_former_units_are_retired(self):
         self.assertEqual(set(deploy.SERVICES), {'ai-invest-web.service', 'ai-invest-dbp-web.service', 'ai-invest-dbp-alerts.service'})
         self.assertEqual(set(deploy.TIMERS), {
-            'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer', 'ai-invest-dbp-open.timer',
+            'ai-invest-web-tls.timer', 'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer', 'ai-invest-dbp-open.timer',
             'ai-invest-dbp-followup.timer', 'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer',
         })
         self.assertIn('ai-invest-web.service', deploy.SERVICES)
@@ -198,3 +202,188 @@ class DeploymentGuardsTests(unittest.TestCase):
             self.assertFalse((releases / 'old-b').exists())
             self.assertTrue((outside / 'keep.txt').exists())
             self.assertTrue((releases / 'linked').is_symlink())
+
+
+class ReleaseSwitchTests(unittest.TestCase):
+    """Exercise the switch with real files and links, simulating only host services."""
+    release = Path(__file__).resolve().parents[1]
+    templates = release / 'config/systemd'
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.units = root / 'units'
+        self.previous = root / 'previous'
+        self.logs = root / 'log'
+        for folder in (self.units, self.previous, self.logs):
+            folder.mkdir()
+        (root / 'current').symlink_to(self.previous)
+        self.site = root / 'site.conf'
+        self.site.write_text('old DBP-only site')
+        self.guard = root / 'guard.py'
+        self.guard.write_text('old guard')
+        self.web = self.units / deploy.WEB
+        self.tail = {f'ai-invest-live-tail-{stage}.{suffix}' for suffix in ('timer', 'service')
+                     for stage in ('prepare', 'snapshot', 'signal', 'result')}
+        for unit in self.tail:
+            (self.units / unit).write_text('ExecStart=/opt/ai-invest-intraday/current/deleted.py')
+        self.active = {deploy.TLS_TIMER, 'ai-invest-live-tail-prepare.timer', 'ai-invest-live-tail-signal.service'}
+        self.enabled = {u for u in self.tail if u.endswith('.timer')} | {'ai-invest-production-guard.timer'}
+        self.calls = []
+        self.enterContext(patch.multiple(
+            deploy, APP=root, UNITS_ROOT=self.units, RUNTIME=root, DBP_RUNTIME=root/'dbp',
+            GUARD_SCRIPT=self.guard, NGINX_SITE=self.site, run=self.command,
+            is_enabled=self.enabled.__contains__, unit_state=lambda u: 'active' if u in self.active else 'inactive',
+        ))
+        self.enterContext(patch.object(deploy, 'require_maintenance_window'))
+        self.enterContext(patch.object(deploy, 'health'))
+        self.routes = self.enterContext(patch.object(deploy, 'check_routes'))
+        self.enterContext(patch('builtins.print'))
+
+    def command(self, *args, **kwargs):
+        self.calls.append(args)
+        if args[0] == 'nginx':
+            self.assertNotIn(deploy.TLS_TIMER, self.active)
+            self.assertEqual(args, ('nginx', '-t'))
+            return
+        if args[0] == 'runuser':
+            # Run the real backup/restore and migration CLI only against our temporary DB.
+            self.assertIn(str(deploy.DBP_RUNTIME), args)
+            return subprocess.run(args[args.index('-B')-1:], check=True, text=True, **kwargs)
+        self.assertEqual(args[0], 'systemctl')
+        action, *units = args[1:]
+        if action == 'cat':
+            return SimpleNamespace(stdout=(self.units / units[0]).read_text())
+        if action in ('daemon-reload', 'reload'):
+            return
+        self.assertTrue(units)
+        {'start': self.active.update, 'stop': self.active.difference_update,
+         'enable': self.enabled.update, 'disable': self.enabled.difference_update}[action](units)
+
+    def switch(self):
+        deploy.switch_release(self.release, self.logs, datetime(2026, 12, 26, 14),
+                              SimpleNamespace(allow_during_market=False, commit='a'*40))
+
+    def test_missing_login_and_site_installed_once_and_complete_tail_retired(self):
+        self.site.unlink()
+        self.switch()
+        self.assertTrue(deploy.WEB in self.active and deploy.WEB in self.enabled)
+        self.assertFalse(self.tail & (self.active | self.enabled))
+        self.assertEqual(self.web.read_text(), (self.templates / deploy.WEB).read_text())
+        self.assertEqual(self.site.read_text(), (self.release / 'config/intraday_web_nginx.conf').read_text())
+        self.assertLess(self.calls.index(('nginx', '-t')), self.calls.index(('systemctl', 'reload', 'nginx')))
+        self.switch()
+        self.assertEqual(self.calls.count(('systemctl', 'enable', deploy.WEB)), 1)
+        self.assertEqual(self.calls.count(('systemctl', 'reload', 'nginx')), 1)
+        self.assertEqual(self.routes.call_count, 2)
+        self.assertEqual(json.loads((self.logs / 'deployment.json').read_text())['unit_paths_updated'], [])
+
+    def test_tls_writer_blocks_switch_and_stopped_timer_stays_stopped(self):
+        self.active.add('ai-invest-web-tls.service')
+        with self.assertRaisesRegex(RuntimeError, 'web-tls'):
+            self.switch()
+        self.assertEqual(self.calls, [])
+        self.active.remove('ai-invest-web-tls.service')
+        self.active.remove(deploy.TLS_TIMER)
+        self.enabled.add(deploy.TLS_TIMER)
+        self.switch()
+        self.assertNotIn(deploy.TLS_TIMER, self.active)
+
+    def test_legacy_login_without_runtime_gets_durable_writable_revocation_path(self):
+        self.web.write_text('[Service]\nProtectSystem=strict\n'
+                            'ExecStart=/usr/bin/python3.11 tools/intraday_web.py --config=old\n')
+        self.switch()
+        migrated = self.web.read_text()
+        self.assertIn('modules/etf_workspace/intraday_web.py --runtime ' + str(deploy.RUNTIME), migrated)
+        self.assertIn('ReadWritePaths=' + str(deploy.RUNTIME), migrated)
+        self.assertEqual(deploy.web_unit_text(migrated), migrated)
+
+    def test_disabled_legacy_login_preserves_runtime_hardening_and_logging(self):
+        self.web.write_text(
+            '[Unit]\nAfter=network-online.target ai-invest-intraday.service\n'
+            'Requires=ai-invest-live-quotes.service\n[Service]\n'
+            'ExecStart=/usr/bin/python3.11 /opt/ai-invest-intraday/current/tools/intraday_web.py '
+            '--config /opt/ai-invest-intraday/current/deleted.json --runtime /custom/runtime --port 8766\n'
+            'MemoryMax=128M\nEnvironmentFile=/etc/ai-invest-web.env\n'
+            'ReadWritePaths=/custom/runtime /data/log/ai-invest\n[Install]\nWantedBy=multi-user.target\n')
+        dropin = self.units / (deploy.WEB + '.d') / '90-local.conf'
+        dropin.parent.mkdir()
+        dropin.write_text('[Service]\nExecStart=\nExecStart=/usr/bin/python3.11 -m tools.intraday_web '
+                          '--config="old file" --runtime=/custom/runtime\nProtectHome=true\n')
+        self.switch()
+        self.assertIn(deploy.WEB, self.active & self.enabled)
+        text = self.web.read_text() + dropin.read_text()
+        for value in ('--config', 'ai-invest-intraday.service', 'ai-invest-live-quotes.service'):
+            self.assertNotIn(value, text)
+        for value in ('After=network-online.target', 'current/modules/etf_workspace/intraday_web.py',
+                      '--runtime /custom/runtime --port 8766', 'MemoryMax=128M', 'ProtectHome=true',
+                      'ReadWritePaths=/custom/runtime /data/log/ai-invest', 'EnvironmentFile=/etc/ai-invest-web.env',
+                      'ExecStart=\nExecStart=/usr/bin/python3.11 -m modules.etf_workspace.intraday_web --runtime=/custom/runtime'):
+            self.assertIn(value, text)
+
+    def test_route_failure_restores_files_links_and_distinct_activity_and_enablement(self):
+        before = self.active.copy(), self.enabled.copy()
+        self.routes.side_effect = RuntimeError('bad /workspace')
+        with self.assertRaisesRegex(RuntimeError, '/workspace'):
+            self.switch()
+        self.assertEqual((self.active, self.enabled), before)
+        self.assertEqual((deploy.APP / 'current').resolve(), self.previous.resolve())
+        self.assertFalse(self.web.exists())
+        self.assertEqual(self.site.read_text(), 'old DBP-only site')
+        self.assertEqual(self.guard.read_text(), 'old guard')
+        self.assertEqual(self.calls.count(('systemctl', 'reload', 'nginx')), 2)
+        self.assertEqual(json.loads((self.logs / 'recovery.json').read_text())['errors'], [])
+
+    def test_health_failure_rolls_back_enabled_and_disabled_login_independently(self):
+        legacy = (self.templates / deploy.WEB).read_text().replace('--port', '--config old.json --port')
+        self.web.write_text(legacy)
+        for active, enabled in ((True, False), (False, True), (False, False)):
+            with self.subTest(active=active, enabled=enabled):
+                (self.active.add if active else self.active.discard)(deploy.WEB)
+                (self.enabled.add if enabled else self.enabled.discard)(deploy.WEB)
+                before = self.active.copy(), self.enabled.copy()
+                with patch.object(deploy, 'health', side_effect=ValueError('8766')), self.assertRaises(ValueError):
+                    self.switch()
+                self.assertEqual((self.active, self.enabled), before)
+                self.assertEqual(self.web.read_text(), legacy)
+                self.assertEqual(self.site.read_text(), 'old DBP-only site')
+
+    def test_nginx_validation_failure_leaves_disabled_login_disabled_and_never_reloads(self):
+        old = (self.templates / deploy.WEB).read_text().replace('--port', '--config old.json --port')
+        self.web.write_text(old)
+        def fail_validation(*args, **kwargs):
+            if args[0] == 'nginx':
+                raise subprocess.CalledProcessError(1, args)
+            return self.command(*args, **kwargs)
+        with patch.object(deploy, 'run', fail_validation), self.assertRaises(subprocess.CalledProcessError):
+            self.switch()
+        self.assertEqual(self.web.read_text(), old)
+        self.assertNotIn(deploy.WEB, self.active | self.enabled)
+        self.assertNotIn(('systemctl', 'reload', 'nginx'), self.calls)
+        self.assertEqual(self.site.read_text(), 'old DBP-only site')
+
+    def test_upgrade_preserves_dbp_ledger_and_daily_backup_job(self):
+        from modules.etf_workspace.dbp import backup
+        from modules.etf_workspace.dbp.store import Store
+        store = Store(deploy.DBP_RUNTIME)
+        store.initialize()
+        store.update_risk(paused=1)
+        before = backup.ledger(store.path)
+        for name in ('ai-invest-dbp-web.service', 'ai-invest-dbp-close.timer', 'ai-invest-dbp-close.service',
+                     'ai-invest-dbp-alerts.service', deploy.GUARD):
+            settings = (self.templates / name).read_text().replace('Environment=ETF_DBP_DAILY_BACKUP=1\n', '')
+            settings = settings.replace('EnvironmentFile=-/etc/ai-invest-notifications.env\n', '')
+            if name in (deploy.GUARD, 'ai-invest-dbp-alerts.service'):
+                settings = settings.replace('=-/etc/ai-invest-intraday.env', '=/etc/ai-invest-intraday.env')
+            if name == deploy.GUARD:
+                settings = settings.replace('ReadWritePaths=', 'ReadWritePaths=/var/lib/ai-invest-intraday ')
+            (self.units / name).write_text(settings)
+        self.enabled.update(('ai-invest-dbp-web.service', 'ai-invest-dbp-close.timer', 'ai-invest-dbp-alerts.service'))
+        self.switch()
+        self.assertEqual(before, backup.ledger(store.path))
+        self.assertEqual(before, json.loads((self.logs/'dbp-backup.json').read_text())['restore_drill']['ledger'])
+        for name in (deploy.GUARD, 'ai-invest-dbp-close.service', 'ai-invest-dbp-alerts.service'):
+            self.assertCountEqual((self.units / name).read_text().splitlines(),
+                                  (self.templates / name).read_text().splitlines())
+        self.routes.assert_called_once_with(self.release, True)
+        self.assertIn('ai-invest-dbp-close.timer', self.active)
+        self.assertNotIn('ai-invest-dbp-close.service', self.active)

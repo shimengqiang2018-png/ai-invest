@@ -17,7 +17,9 @@
 ## 数据归属
 
 - ETF 交易台、股票数据采集、ETF 动量轮动模块及网格交易已于 2026-12-26 下线；历史研究、报告、旧运行库和旧缓存保留不删，不再由新代码写入。
-- DBP 与登录入口共用工作台会话，数据库独立；生产库为 `/var/lib/ai-invest-dbp/dbp.sqlite3`，不新建或迁移账户数据。
+- DBP 纸面账户独立存放在 `/var/lib/ai-invest-dbp/dbp.sqlite3`，行情由 DBP 自行获取。收盘任务保留 `ETF_DBP_DAILY_BACKUP=1`，按日归档并验证恢复。
+- 两个入口共用 `/etc/ai-invest-web.env`。DBP 通过本机 8766 端口完成登录、校验和退出。共享模式只接受根路径的 `intraday_session`。升级前只有 `dbp_session` 的用户需重新登录一次。独立开发模式仍可使用局部会话。
+- 保留 `/var/lib/ai-invest-intraday/auth/revoked/` 或登录服务原 `--runtime` 下的撤销记录。旧环境文件仍可能提供飞书配置，勿随旧任务删除。巡检输出和通知配置见[生产巡检](production-log-monitor.md)。
 - 公共原始行情 `data/market-history/`、生产 `/var/lib/ai-invest-market-history/`，以及既有 `research/` 与日期化研究输入作为历史证据保留，不重算、不删除。
 - 缓存、运行库、凭据和本机日志不提交Git。所有生产环境文件仍在 `/etc/ai-invest-*.env`。
 
@@ -27,6 +29,8 @@
 
 ## 生产发布
 
-在服务器以root运行 `python3 scripts/deploy-production.py --commit <完整提交哈希>`，脚本从GitHub拉取指定提交到独立发布目录，先运行隔离回归，再备份 DBP 账本、更新实际安装 unit 中的路径、原子切换 `current` 并验证服务。生产路径、环境配置与 timer 时刻保持不变。仅在工作日08:15前或16:10后的维护窗口执行，并在切换前再次检查窗口与定时任务状态。
+在服务器以root运行 `python3 scripts/deploy-production.py --commit <完整提交哈希>`，脚本从GitHub拉取指定提交到独立发布目录，先运行隔离回归，再备份 DBP 账本、更新实际安装 unit 中的路径、原子切换 `current` 并验证服务。登录 unit 缺失时按模板安装，已有 unit 迁移旧路径、参数和依赖，保留本机加固、日志及运行目录。发布会启用并启动登录服务，停用旧任务，包括尾盘 prepare、snapshot、signal、result 四组 service 和 timer。仅在工作日08:15前或16:10后的维护窗口执行，并在切换前再次检查窗口与定时任务状态。
 
-发布测试使用独立systemd挂载命名空间，对生产运行库、行情档案和凭据不可见。发布证据和私有账本备份保存在 `/var/backups/ai-invest/modules-<提交>-<时刻>/`。切换失败恢复代码、unit和原活动服务；不自动覆盖数据库，避免抹除新成交。
+发布测试使用独立systemd挂载命名空间，对生产运行库、行情档案和凭据不可见。发布证据与原配置副本保存在 `/var/backups/ai-invest/modules-<提交>-<时刻>/`，DBP 发布备份与日备份分别保存在 `/var/lib/ai-invest-dbp/backups/release-*` 和 `daily-*`。
+
+切换期间暂停原本运行的证书定时器，确认续期任务空闲，结束后恢复定时器原状态。发布将本站 Nginx 配置与 `config/intraday_web_nginx.conf` 同步。通过 `nginx -t` 和本机服务身份检查后，配置有变化时重载 Nginx，再按巡检规则验证 HTTPS 路由。切换失败时恢复版本链接、unit、巡检脚本和站点配置，分别恢复原运行状态及开机启用状态。回滚不覆盖数据库。

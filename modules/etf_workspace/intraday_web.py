@@ -82,6 +82,17 @@ def read_session(token, secret, now=None):
         return None
 
 
+def shared_cookie(token, secure):
+    age = 43200 if token else 0
+    return (f"intraday_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}"
+            + ("; Secure" if secure else ""))
+
+
+def expire_dbp_cookie(secure):
+    return ("dbp_session=; Path=/dbp; HttpOnly; SameSite=Strict; Max-Age=0"
+            + ("; Secure" if secure else ""))
+
+
 def read_document(path, default=None):
     try:
         return json.loads(path.read_text())
@@ -163,6 +174,8 @@ def handler_for(app):
                 self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
                 for k, v in (extra or {}).items():
                     self.send_header(k, v)
+                    if k == "Set-Cookie":
+                        self.send_header(k, expire_dbp_cookie(app.secure_cookie))
                 self.end_headers()
                 self.wfile.write(raw)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
@@ -205,7 +218,7 @@ def handler_for(app):
                 return self.send(400, {"error": "请求Host无效"})
             path = urlsplit(self.path).path
             if path == "/healthz":
-                return self.send(200, {"ok": True})
+                return self.send(200, {"ok": True, "service": "workspace"})
             if path == "/workspace" and not self.session():
                 return self.send(302, b"", "text/plain", {"Location": "/"})
             if path in {"/", "/workspace", "/landing.js", "/theme.js", "/styles.css", "/ui-shell.js", "/ui-v2.css", "/favicon.svg"}:
@@ -256,19 +269,18 @@ def handler_for(app):
                 if not password_ok or not isinstance(username, str) or not hmac.compare_digest(username.encode(), app.username.encode()):
                     return self.send(401, {"error": "用户名或密码不正确"})
                 token, session = make_session(app.secret, username=app.username, auth_version=app.auth_version)
-                cookie = f"intraday_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200"
-                if app.secure_cookie:
-                    cookie += "; Secure"
+                cookie = shared_cookie(token, app.secure_cookie)
                 return self.send(200, {"csrf": session["csrf"], "username": app.username}, extra={"Set-Cookie": cookie})
             session = self.session()
-            if not session or not hmac.compare_digest(self.headers.get("X-CSRF-Token", ""), session["csrf"]):
+            csrf = self.headers.get("X-CSRF-Token", "")
+            if not session or not csrf.isascii() or not hmac.compare_digest(csrf, session["csrf"]):
                 return self.send(403, {"error": "登录已失效，请重新登录"})
             if path == "/api/logout":
                 try:
                     app.revoke_session(session)
                 except OSError:
                     return self.send(503, {"error": "退出状态暂不可保存，请重试"})
-                return self.send(200, {"ok": True}, extra={"Set-Cookie": "intraday_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/"})
+                return self.send(200, {"ok": True}, extra={"Set-Cookie": shared_cookie("", app.secure_cookie)})
             return self.send(404, {"error": "接口不存在"})
     return Handler
 

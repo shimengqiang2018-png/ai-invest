@@ -15,6 +15,8 @@ if __package__ in (None, ""):
 
 import argparse
 from collections import Counter
+from contextlib import closing
+import http.client
 from datetime import datetime,timedelta
 import json
 import logging
@@ -24,7 +26,6 @@ import pwd
 import re
 import subprocess
 import sys
-import urllib.request
 import uuid
 from zoneinfo import ZoneInfo
 
@@ -63,6 +64,38 @@ def parse_journal(raw):
         if re.search(r'^web \w+ \S+ 5\d\d\b',message):http[unit]=http.get(unit,0)+1
     return {u:dict(v) for u,v in counts.items()},http
 
+PUBLIC_HOST = "8.133.225.219"
+
+
+def check_route(path, *, local=False):
+    """Probe the first response without credentials, proxies or redirect following."""
+    connection = (http.client.HTTPConnection("127.0.0.1", 8766, timeout=4) if local
+                  else http.client.HTTPSConnection(PUBLIC_HOST, timeout=4))
+    with closing(connection) as conn:
+        conn.request("GET", path)
+        response = conn.getresponse()
+        if path == "/workspace":
+            # Nginx may expand a relative Location to the same HTTPS origin.
+            if response.status != 302 or response.getheader("Location") not in ("/", f"https://{PUBLIC_HOST}/"):
+                raise ValueError("Expected anonymous workspace redirect to /")
+            return
+        if response.status != 200:
+            raise ValueError("Unexpected status for " + path)
+        body = response.read(32768)
+        if path == "/healthz":
+            value = json.loads(body)
+            if value.get("ok") is not True or value.get("service") != "workspace":
+                raise ValueError("Unexpected login service")
+        else:
+            marker = {"/": b'src="/landing.js"', "/dbp/": "<title>DBP策略台".encode()}[path]
+            if marker not in body or b'id="login-form"' not in body:
+                raise ValueError("Unexpected page for " + path)
+
+
+def public_routes(dbp=True):
+    return ("/healthz", "/", "/workspace") + (("/dbp/",) if dbp else ())
+
+
 def collect_system(now):
     issues=[];evidence={}
     try:
@@ -87,14 +120,15 @@ def collect_system(now):
             issues.append(issue('log:'+unit,unit+'检测到程序异常','最近三分钟异常类型：'+json.dumps(categories,ensure_ascii=False),0,'critical'))
         for unit,count in http.items():issues.append(issue('http5xx:'+unit,unit+'返回服务端错误','最近三分钟5xx次数：'+str(count)))
     except Exception as exc:issues.append(issue('log_access','生产日志读取失败',type(exc).__name__,60,'critical'))
-    for url,label in (('http://127.0.0.1:8766/healthz','本机后端'),('https://8.133.225.219/healthz','公网HTTPS')):
+    for path, local in [("/healthz", True)] + [(p, False) for p in public_routes()]:
+        label = "本机后端" if local else "公网HTTPS" + path
         try:
-            with urllib.request.urlopen(url,timeout=4) as response:
-                value=json.loads(response.read(256));assert response.status==200 and value.get('ok') is True
-            evidence[label]='ok'
-        except Exception as exc:issues.append(issue('health:'+label,label+'健康检查失败',type(exc).__name__,60,'critical'))
+            check_route(path, local=local)
+            evidence[label] = "ok"
+        except Exception as exc:
+            issues.append(issue("health:" + label, label + " 路由检查失败", type(exc).__name__, 60, "critical"))
     try:
-        stat=os.statvfs('/var/lib/ai-invest-intraday');used=(1-stat.f_bavail/stat.f_blocks)*100
+        stat=os.statvfs(os.getenv("ETF_DBP_RUNTIME", "/var/lib/ai-invest-dbp"));used=(1-stat.f_bavail/stat.f_blocks)*100
         evidence['disk_used_percent']=round(used,1)
         if used>=85:issues.append(issue('disk','服务器磁盘空间不足',f'已使用{used:.1f}%',60,'critical' if used>=95 else 'warning'))
     except OSError as exc:issues.append(issue('disk_access','磁盘检查失败',type(exc).__name__,60))
@@ -192,6 +226,10 @@ def run(args):
     # existing unprivileged service account.
     if os.geteuid()==0:
         user=pwd.getpwnam('ai-invest-monitor');os.setgroups([]);os.setgid(user.pw_gid);os.setuid(user.pw_uid)
+        # ProtectHome can hide root's private config after the uid switch.
+        # Preserve an explicit private-file override from an installed drop-in.
+        os.environ.setdefault('AI_INVEST_NOTIFICATION_ENV',
+                              str(Path(args.state).parent / '.config/ai-invest/notifications.env'))
     sys.path[:0]=[str(Path(args.app_root).resolve()),str(Path(args.app_root).resolve()/'tools')]
     if service_logging is None:
         try:import service_logging
@@ -211,7 +249,15 @@ def run(args):
     state['restart_counts']=current_restarts
     dbp_issues,system['dbp']=collect_dbp(now)
     system_issues.extend(dbp_issues)
-    advance(state,system_issues,now,_notifier().send_text)
+    notifier = _notifier()
+    try:
+        configured = notifier.is_configured()
+    except (OSError, ValueError):
+        configured = False
+    if not configured:
+        system_issues.append(issue("notification_config", "巡检飞书通知未配置",
+                                   "请检查共享通知环境文件，告警将保留在本机", 0, "critical"))
+    advance(state,system_issues,now,notifier.send_text)
     atomic_file(state_path,state)
     health={'version':VERSION,'at':now.isoformat(),'status':'issues' if system_issues else 'ok','issues':system_issues,
             'incidents':state['incidents'],'system':system,'interval_seconds':60,'automatic_remediation':False}
@@ -237,9 +283,15 @@ def run(args):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--app-root',default='/opt/ai-invest-intraday/current')
-    parser.add_argument('--runtime',default='/var/lib/ai-invest-intraday')
+    parser.add_argument('--runtime', default='/var/lib/ai-invest-ops')
+    parser.add_argument('--check-routes', choices=('workspace', 'dbp'),
+                        help='check HTTPS routing only, without state updates or notifications')
     parser.add_argument('--state',default='/var/lib/ai-invest-ops/guard-state.json')
     args=parser.parse_args()
+    if args.check_routes:
+        for path in public_routes(dbp=args.check_routes == 'dbp'):
+            check_route(path)
+        return
     started=datetime.now(CN)
     try:run(args)
     except BaseException as exc:

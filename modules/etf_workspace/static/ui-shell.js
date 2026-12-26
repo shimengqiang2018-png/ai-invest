@@ -6,6 +6,26 @@
     const header = document.querySelector('.topbar');
     if (!nav || !header) return;
     document.body.classList.add('app-shell');
+    const logout = document.getElementById('workspace-logout');
+    logout?.addEventListener('click', async () => {
+      logout.disabled = true;
+      try {
+        const session = await fetch('/api/session', {cache: 'no-store'});
+        if (session.status !== 401) {
+          if (!session.ok) throw new Error();
+          const {csrf} = await session.json();
+          const response = await fetch('/api/logout', {
+            method: 'POST', body: '{}',
+            headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+          });
+          if (!response.ok || !(await response.json()).ok) throw new Error();
+        }
+        window.location.replace('/');
+      } catch {
+        document.getElementById('logout-error').textContent = '退出未完成，请重试。';
+        logout.disabled = false;
+      }
+    });
     const paths = {
       '/workspace': ['工作台', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
       '/dbp/': ['DBP策略台', 'M4 18c3-6 6-2 8-8s3-6 8-8 M4 21h16'],

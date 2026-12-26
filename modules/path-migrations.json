@@ -1,4 +1,5 @@
 {
+  "tools/intraday_web.py": "modules/etf_workspace/intraday_web.py",
   "tools/etf_session_notices.py": "modules/etf_workspace/etf_session_notices.py",
   "tools/etf_cross_asset_opening_validation.py": "modules/etf_workspace/research/etf_cross_asset_opening_validation.py",
   "tools/etf_daily_capital_comparison.py": "modules/etf_workspace/research/etf_daily_capital_comparison.py",

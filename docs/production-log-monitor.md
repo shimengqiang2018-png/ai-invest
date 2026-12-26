@@ -9,23 +9,16 @@
 
 | 检查 | 报告条件 |
 | --- | --- |
-| Web、盘中监控、Nginx状态 | 不正常运行持续60秒 |
+| 登录服务、Nginx 状态 | 不正常运行持续60秒 |
 | 自动重启 | NRestarts较上轮增加 |
 | 程序异常 | 最近3分钟日志包含Traceback或明确异常类型，立即报告 |
 | Web 5xx | 最近3分钟出现服务端5xx |
-| 本机后端／公网HTTPS健康 | 检查失败持续60秒 |
-| 盘前任务 | 交易日09:10后无当日完整计划 |
-| 日内重规划任务 | 检查独立任务服务的失败结果和异常日志；正常等待数据不当作故障 |
-| 盘后复盘 | 交易日15:20后未完成，持续120秒 |
-| 数据库读写 | 无法读取业务证据或写入巡检健康记录，立即报告 |
-| 监控停滞 | 交易时段采样年龄超过180秒，持续60秒 |
-| 行情缺失／过期／K线不足 | 排除开盘09:55前及午休13:10前预热，持续300秒才报告；不擅自归因，可能为停牌或源延迟 |
-| 磁盘 | 使用率达85%且持续60秒；95%升级critical |
+| 登录服务和公网 HTTPS | 本机 8766 和公网 `/healthz` 必须返回工作台身份。首页须有登录表单和入口脚本，匿名访问 `/workspace` 须以 302 跳回本站首页，`/dbp/` 须返回 DBP 登录页。持续失败 60 秒报告 |
+| DBP | 独立检查 8767 纸面服务、提醒进程、定时器、预取与交易日各阶段、账本、结算和日备份，具体规则见 `modules/etf_workspace/dbp/production_checks.py` |
+| DBP 数据盘 | 使用率达 85% 且持续 60 秒，95% 升级为严重告警 |
+| 飞书配置 | 配置缺失或无法读取时，本机健康记录标记异常 |
 
-401、404、公网探测、正常开盘预热、模型观望、价位未到、形态未确认、跳空失效等不当作程序故障。
-数据告警依同一参照去重；不为消除告警而放宽实时条件。同一持续问题30分钟最多再次提醒一次，
-连续两分钟未再检测到后报告恢复。短暂恢复会重新计算未发送数据异常的持续时间。
-“恢复”仅表示巡检窗口恢复，不证明根因永久修复。发送失败不标记成功，下轮重试。
+公网检查不携带用户凭据，不跟随重定向。一般故障每 30 分钟最多重复提醒一次。DBP 持续故障单独去重。连续两分钟未再次出现后报告恢复，发送失败保留待重试状态。
 
 ## 部署与权限
 
@@ -35,19 +28,19 @@
 业务服务继续使用 `/opt/ai-invest-intraday/current`，部署巡检不切换或重启交易服务。
 
 unit和timer源文件在 `config/systemd/ai-invest-production-guard.*`，安装位置 `/etc/systemd/system/`。
-从 `/etc/ai-invest-intraday.env` 加载 `FEISHU_WEBHOOK_URL` 和可选的 `FEISHU_SIGN_SECRET`，不包含模型密钥配置，不打印环境文件。
+巡检和 DBP 提醒、定时任务兼容原 `/etc/ai-invest-intraday.env`，并支持在 `/etc/ai-invest-notifications.env` 单独保存 `FEISHU_WEBHOOK_URL`、可选的 `FEISHU_SIGN_SECRET` 和 `FEISHU_MESSAGE_FORMAT`。两个文件均为可选加载，后者覆盖前者的同名值。DBP 另有独立环境文件。发布不移动或删除凭据。飞书提醒进程仍要求有效的通知配置。
 进程启动阶段以root只读系统服务和journal，随后永久移除附加组并切换为ai-invest-monitor；
 数据库、去重状态和网络通知均以该非root账号处理。代码目录root所有、业务账号只读。
 
 日志不保存原始异常文本，只保留服务名、异常类型及计数，避免泄露日志中的凭据。
-业务证据仅通过 `trading_storage` 读取，写入仅限health命名空间；禁止创建替代业务库。
+DBP 账本只读检查，巡检不创建业务库。
 
 ## 持久化与可观测性
 
-- 数据库健康文档：`health/production-monitor.json`，包含巡检时刻、服务状态、问题、持续时间和通知状态。
-- 通知／恢复审计：`health/production-monitor-events/<event_id>.json`。
+- 本机健康文档 `/var/lib/ai-invest-ops/health/production-monitor.json`，包含巡检时刻、服务状态、问题、持续时间和通知状态。
+- 通知／恢复审计：`/var/lib/ai-invest-ops/health/production-monitor-events/<event_id>.json`。
 - 运维备用去重状态：`/var/lib/ai-invest-ops/guard-state.json`，ai-invest-monitor所有、0600。
-- 数据库不可用时，告警状态和待回补审计保留于运维状态文件，数据库恢复后写回；不替代任何持仓、资金或信号数据。
+- 健康文档写入失败时，待回补事件保留在运维状态文件。旧运行目录中的历史文档保留。
 - 执行日志：`journalctl -u ai-invest-production-guard.service`。
 - 定时器：`systemctl list-timers ai-invest-production-guard.timer --all`。
 
@@ -60,7 +53,7 @@ systemd 单元通过 `AI_INVEST_LOG_ROOT` 和 `ReadWritePaths` 放行该目录�
 
 ```sh
 ls -lh /data/log/ai-invest
-tail -n 50 /data/log/ai-invest/overnight-$(TZ=Asia/Shanghai date +%F).log
+tail -n 50 /data/log/ai-invest/production-guard-$(TZ=Asia/Shanghai date +%F).log
 # 仅预览将被清理的文件
 cd /opt/ai-invest-intraday/current
 python3 -m tools.service_logging --root /data/log/ai-invest --keep-days 3
@@ -71,7 +64,7 @@ python3 -m tools.service_logging --root /data/log/ai-invest --keep-days 3 --appl
 服务器首次启用或调整权限时，以 root 执行
 `scripts/configure-service-logging.sh`；加 `--apply` 才会清理旧日期文件，
 加 `--vacuum-journal` 才会额外收缩 journald 到 3 天，加 `--restart` 才会重启
-Web 与实时行情常驻服务。文件日志写盘失败时进程自动退回 stderr，不阻塞业务。
+登录服务与 DBP 页面服务。文件日志写盘失败时进程自动退回 stderr，不阻塞业务。
 
 ```sh
 systemctl status ai-invest-production-guard.timer

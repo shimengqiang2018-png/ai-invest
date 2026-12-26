@@ -1,5 +1,5 @@
 [Unit]
-Description=ETF DBP strategy dashboard (signals and manual fill recording; no broker API)
+Description=ETF DBP strategy dashboard (paper simulation only; no broker API)
 After=network-online.target
 Wants=network-online.target
 

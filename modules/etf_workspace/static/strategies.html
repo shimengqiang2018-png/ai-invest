@@ -15,7 +15,7 @@
   <a class="skip" href="#main-content">跳到策略总览</a>
   <header class="topbar">
     <a class="brand" href="/workspace"><span class="brand-mark">AI</span><strong>AI INVEST</strong><span class="brand-divider"></span><span class="brand-sub">策略工作台</span></a>
-    <div class="header-tools"><div class="theme-control"><label for="theme-mode">外观</label><select id="theme-mode" data-theme-select aria-label="显示模式"><option value="auto">跟随系统</option><option value="light">日间</option><option value="dark">夜间</option></select></div><span class="topbar-note">一项独立策略 · 共用登录</span></div>
+    <div class="header-tools"><div class="theme-control"><label for="theme-mode">外观</label><select id="theme-mode" data-theme-select aria-label="显示模式"><option value="auto">跟随系统</option><option value="light">日间</option><option value="dark">夜间</option></select></div><span class="topbar-note">共用登录</span><button type="button" class="button" id="workspace-logout">退出登录</button><span role="alert" id="logout-error"></span></div>
   </header>
   <nav class="strategy-nav" aria-label="策略导航">
     <div class="strategy-nav-inner">
@@ -32,13 +32,13 @@
       <article class="strategy-card" aria-labelledby="strategy-dbp-title">
         <div class="strategy-card-head"><div class="strategy-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18c3-6 6-2 8-8s3-6 8-8"/><path d="M4 21h16"/></svg></div><span class="strategy-kicker">DYNAMIC BOND / ETF</span></div>
         <h2 id="strategy-dbp-title">DBP策略台</h2>
-        <p>跨市场 ETF 动量轮动 + 动态择债 + 盘前限价与卖款确认补单，只看推送建议并登记人工成交。</p>
-        <ul class="strategy-points"><li><span>盘前计划</span><strong>08:45 · 竞价与连续竞价清单</strong></li><li><span>资产轮动</span><strong>12 风险 ETF · 3 债券 · 逆回购</strong></li><li><span>执行边界</span><strong>仅推送建议 · 手动登记成交</strong></li></ul>
+        <p>跟踪跨市场 ETF 动量轮动与动态择债，查看盘前计划、模拟成交和收盘净值。</p>
+        <ul class="strategy-points"><li><span>盘前计划</span><strong>08:45 · 竞价与连续竞价清单</strong></li><li><span>资产轮动</span><strong>12 风险 ETF · 3 债券 · 逆回购</strong></li><li><span>执行边界</span><strong>仅纸面模拟 · 不下真实订单</strong></li></ul>
         <a class="button primary strategy-enter" href="/dbp/">进入DBP策略台 <span aria-hidden="true">→</span></a>
       </article>
     </section>
-    <div class="workspace-rhythm" aria-label="每日工作流程"><span><b>01</b>制定计划</span><i aria-hidden="true"></i><span><b>02</b>观察信号</span><i aria-hidden="true"></i><span><b>03</b>记录成交</span><i aria-hidden="true"></i><span><b>04</b>收盘复盘</span></div>
-    <footer><span>DBP策略台</span><span>不自动下单 · 观察结果需核验</span></footer>
+    <div class="workspace-rhythm" aria-label="每日工作流程"><span><b>01</b>制定计划</span><i aria-hidden="true"></i><span><b>02</b>观察信号</span><i aria-hidden="true"></i><span><b>03</b>模拟撮合</span><i aria-hidden="true"></i><span><b>04</b>收盘复盘</span></div>
+    <footer><span>DBP策略台</span><span>不连接券商 · 不接受手工录入成交</span></footer>
   </main>
 </body>
 </html>
