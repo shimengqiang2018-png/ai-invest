@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 from modules.etf_workspace import intraday_t_monitor as monitor
+from modules.etf_workspace.dbp.strategy.feeds import TENCENT_BASES
 
 from tools.trading_calendar import CALENDAR_SOURCE, HOLIDAYS, trading_day, previous_session
 
@@ -36,9 +37,21 @@ def read_url(url, timeout=12):
 def read_json(url):
     return json.loads(read_url(url))
 
+def tencent_kline(path):
+    """Rotate Tencent endpoints on transport failures only. Preserve the actual source URL."""
+    for index, base in enumerate(TENCENT_BASES):
+        url = base + '/appstock/app/' + path
+        try:
+            return read_json(url), url
+        except (OSError, HTTPException) as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code < 500:
+                raise
+            if index == len(TENCENT_BASES) - 1:
+                raise
+
 def daily_tencent(symbol):
-    url=f'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={symbol},day,,,90,'
-    data=read_json(url)['data'][symbol]['day']
+    response, url = tencent_kline(f'fqkline/get?param={symbol},day,,,90,')
+    data=response['data'][symbol]['day']
     return [{'date':r[0], 'open':float(r[1]),'close':float(r[2]),'high':float(r[3]),'low':float(r[4]),'volume':float(r[5])*100} for r in data], url
 
 def daily_sina(symbol):

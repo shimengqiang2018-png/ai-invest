@@ -138,8 +138,8 @@ class ReferenceConflict(ValueError):
 def tencent_session(symbol, expected):
     """Read a completed US cash session, never the separate after-hours field."""
     ticker = {'QQQ': 'usQQQ.OQ', 'SPY': 'usSPY.AM'}[symbol]
-    url = f'https://web.ifzq.gtimg.cn/appstock/app/usfqkline/get?param={ticker},day,,,200,qfq'
-    node = data.read_json(url)['data'][ticker]
+    response, url = data.tencent_kline(f'usfqkline/get?param={ticker},day,,,200,qfq')
+    node = response['data'][ticker]
     quote_row = node['qt'][ticker]
     bar = node['qfqday'][-1]
     close = us_session_close(expected).strftime('%H:%M')

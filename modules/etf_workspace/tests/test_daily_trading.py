@@ -75,6 +75,22 @@ class DailyTests(unittest.TestCase):
         with self.assertRaises(ValueError):data.checked_bars(bad,'2026-11-11')
         with patch.object(data,'daily_tencent',return_value=(values,'a')),patch.object(data,'daily_sina',return_value=([*values[:-1],dict(values[-1],close=3.71)],'b')):
             with self.assertRaises(ValueError):data.daily_verified('sh513310','2026-11-11')
+    def test_tencent_501_uses_another_host_and_still_checks_sina(self):
+        symbol = 'sh513310'
+        rows = bars()
+        payload = {'data': {symbol: {'day': [[r['date'],3.69,3.69,3.72,3.66,1000] for r in rows]}}}
+        error = data.urllib.error.HTTPError('https://web.ifzq.gtimg.cn', 501, 'unavailable', {}, None)
+        with patch.object(data, 'read_json', side_effect=[error, payload]), patch.object(
+                data, 'daily_sina', return_value=(rows, 'sina')):
+            result = data.daily_verified(symbol, '2026-11-11')
+        self.assertTrue(result['sources'][0]['url'].startswith(data.TENCENT_BASES[1] + '/'))
+        self.assertEqual(result['bars'], rows)
+        with patch.object(data, 'read_json', side_effect=[error, payload]) as fetch, patch.object(
+                data, 'daily_sina', return_value=([*rows[:-1], dict(rows[-1],close=3.71)], 'sina')):
+            with self.assertRaisesRegex(ValueError, 'OHLC'):
+                data.daily_verified(symbol, '2026-11-11')
+            self.assertEqual(fetch.call_count, 2)
+
     def test_indicators_use_latest_rsi_window(self):
         values=bars()
         for i,r in enumerate(values):r.update(close=3+i*.01,open=3+i*.01,high=3.1+i*.01,low=2.9+i*.01)
