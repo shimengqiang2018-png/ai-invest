@@ -8,7 +8,6 @@
     document.body.classList.add('app-shell');
     const paths = {
       '/workspace': ['工作台', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
-      '/etf': ['ETF交易台', 'M4 20V10 M10 20V4 M16 20v-7 M22 20H2'],
       '/dbp/': ['DBP策略台', 'M4 18c3-6 6-2 8-8s3-6 8-8 M4 21h16'],
       '/stocks': ['股票数据', 'M3 6c0-4 18-4 18 0s-18 4-18 0 M3 6v12c0 4 18 4 18 0V6 M3 12c0 4 18 4 18 0']
     };
@@ -22,10 +21,10 @@
     links.setAttribute('aria-label', '策略导航');
     nav.querySelectorAll('.strategy-nav-link').forEach(link => {
       const route = link.getAttribute('href');
-      if (route === '/etf' || route === '/stocks') {
+      if (route === '/dbp/' || route === '/stocks') {
         const label = document.createElement('span');
         label.className = 'nav-group-label';
-        label.textContent = route === '/etf' ? '策略' : '数据';
+        label.textContent = route === '/dbp/' ? '策略' : '数据';
         links.append(label);
       }
       const [name, path] = paths[route] || [link.textContent, 'M4 4h16v16H4z'];

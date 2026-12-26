@@ -28,7 +28,7 @@ class SessionTests(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, INTRADAY_WEB_USERNAME=self.user,
                                      INTRADAY_WEB_ALLOWED_HOSTS="127.0.0.1"))
-        self.main = self.start(workspace.DashboardHTTPServer(
+        self.main = self.start(workspace.WorkspaceHTTPServer(
             ("127.0.0.1", 0), workspace.handler_for(self.dashboard(self.encoded))
         ))
         self.dbp = self.dbp_server(self.encoded)
@@ -42,9 +42,9 @@ class SessionTests(unittest.TestCase):
         return httpd
 
     def dashboard(self, password):
-        return workspace.Dashboard(
-            workspace.monitor.DEFAULT_CONFIG, self.root / "main", self.secret,
-            password, secure_cookie=True, username=self.user,
+        return workspace.Workspace(
+            self.root / "main", self.secret, password,
+            secure_cookie=True, username=self.user,
         )
 
     def dbp_server(self, password):
@@ -106,7 +106,7 @@ class SessionTests(unittest.TestCase):
 
     def test_failed_shared_logout_is_not_reported_as_success(self):
         shared, csrf = self.login(self.main)
-        with patch.object(workspace.Dashboard, "revoke_session", side_effect=OSError("unavailable")):
+        with patch.object(workspace.Workspace, "revoke_session", side_effect=OSError("unavailable")):
             status, _, cookies = self.request(self.dbp, "logout", shared, csrf)
         self.assertEqual(status, 503)
         self.assertEqual(cookies, [])

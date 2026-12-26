@@ -4,10 +4,7 @@
 
 | 场景 | 调用入口 |
 | --- | --- |
-| 盘前计划 | `daily_plan_generator` → `intraday_t_monitor.notify` |
-| 盘中交易及风控 | `intraday_t_monitor.notify` |
-| 日内重规划 | `intraday_replan` → `intraday_t_monitor.notify` |
-| 收盘复盘 | `daily_trade_review.notification_message` |
+| DBP 策略提醒 | `modules/etf_workspace/dbp/alerts.py`、`scheduler.py`、`notify.py` |
 | 运维异常及恢复 | `production_log_guard`、`monitor_alert` |
 | 动量及轮动 | `modules/etf_momentum/dashboard/services/signal_service.py` |
 | Codex 任务通知 | `codex_notify` |

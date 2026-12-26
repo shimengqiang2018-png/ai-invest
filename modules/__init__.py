@@ -1,1 +1,1 @@
-"""Business modules for overnight selection and ETF trading strategies."""
+"""Business modules for stock market data and ETF strategies."""

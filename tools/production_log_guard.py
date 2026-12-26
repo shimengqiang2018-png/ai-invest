@@ -2,8 +2,8 @@
 """Read-only production checks; persistent, deduplicated operational alerts.
 
 Root is used only to read system status/logs, then privileges are permanently
-removed. Business writes are limited to health documents via the storage layer.
-No account, plan, order, signal or execution setting is changed.
+removed. Business writes are limited to health documents under the operations
+runtime. No account, plan, order, signal or execution setting is changed.
 """
 
 # Allow the documented direct-script CLI as well as python -m.
@@ -35,7 +35,8 @@ except ImportError:  # ops release may load service_logging from the business tr
 
 CN=ZoneInfo('Asia/Shanghai')
 VERSION='production-log-guard-v1'
-UNITS=('ai-invest-web','ai-invest-intraday','nginx','ai-invest-analysis','ai-invest-review','ai-invest-review-backup','ai-invest-web-tls','ai-invest-intraday-replan')
+UNITS=('ai-invest-web','nginx','ai-invest-web-tls')
+REQUIRED_ACTIVE=('ai-invest-web','nginx')
 ERROR=re.compile(r'^(Traceback \(most recent call last\):|(?:[A-Za-z_][\w]*\.)?(?:OperationalError|DatabaseError|IntegrityError|PermissionError|ModuleNotFoundError|SyntaxError|MemoryError|OSError|ValueError|RuntimeError|KeyError|TypeError):)')
 
 def issue(key,title,details,delay=0,level='warning'):
@@ -74,9 +75,9 @@ def collect_system(now):
         for name in UNITS:
             fields=units.get(name+'.service',{})
             if not fields:issues.append(issue('unit:'+name,name+'状态不可读取','systemctl未返回该服务',60));continue
-            if name in UNITS[:3] and fields.get('ActiveState')!='active':
+            if name in REQUIRED_ACTIVE and fields.get('ActiveState')!='active':
                 issues.append(issue('unit:'+name,name+'未正常运行','状态：'+fields.get('ActiveState','unknown'),60,'critical'))
-            elif name not in UNITS[:3] and fields.get('Result') not in ('success',None):
+            elif name not in REQUIRED_ACTIVE and fields.get('Result') not in ('success',None):
                 issues.append(issue('task:'+name,name+'上次任务失败','Result='+fields.get('Result','unknown'),0,'critical'))
     except Exception as exc:issues.append(issue('system_status','无法读取系统服务状态',type(exc).__name__,60))
     try:
@@ -98,68 +99,6 @@ def collect_system(now):
         if used>=85:issues.append(issue('disk','服务器磁盘空间不足',f'已使用{used:.1f}%',60,'critical' if used>=95 else 'warning'))
     except OSError as exc:issues.append(issue('disk_access','磁盘检查失败',type(exc).__name__,60))
     return issues,evidence
-
-def app_checks(now,workspace,report,review,snapshots,trading_day,market_open):
-    issues=[]
-    if not trading_day:return issues
-    today=now.date().isoformat()
-    if '09:10'<=now.strftime('%H:%M') and (report.get('status')!='complete' or report.get('plan_date')!=today):
-        issues.append(issue('preopen:'+today,'当日盘前计划未按时完成','09:10后仍无当日完整计划；状态：'+str(report.get('status','missing')),0,'critical'))
-    if now.strftime('%H:%M')>='15:20' and review.get('status') not in ('complete',):
-        issues.append(issue('review:'+today,'当日收盘复盘未完成','状态：'+str(review.get('status','missing')),120))
-    if not market_open:return issues
-    plans=[p for p in workspace['plans'] if p['config']['plan_date']==today and p['status']=='published']
-    if report.get('status')=='complete' and not plans:issues.append(issue('plans_missing','盘前分析完成但没有当日监控计划','计划索引与当日报告不一致',0,'critical'))
-    for plan in plans:
-        cfg=plan['config'];snap=snapshots.get(plan['id'],{});symbol=cfg['symbol'];at=snap.get('at')
-        try:age=(now-datetime.fromisoformat(at)).total_seconds() if at else 999999
-        except (ValueError,TypeError):age=999999
-        if age>180:
-            issues.append(issue('heartbeat:'+symbol,cfg.get('name',symbol)+'监控结果未更新',f'最近采样年龄{age:.0f}秒，门槛180秒',60,'critical'));continue
-        # Expected opening/lunch warmup does not count as a data outage.
-        clock=now.strftime('%H:%M')
-        if clock<'09:55' or '13:00'<=clock<'13:10':continue
-        status=snap.get('underlying_status',snap.get('status'))
-        if status in ('unavailable','etf_bars_unavailable','etf_bars_unaligned'):
-            issues.append(issue('feed:'+symbol,cfg.get('name',symbol)+'标的行情持续不可用','状态：'+status+'；缺少完整证据，继续暂停新增入场',300))
-        for role,health in snap.get('reference_health',{}).items():
-            code=health.get('code')
-            if code=='ready' or (code=='advisory_excluded' and health.get('required') is False):continue
-            ref=cfg.get('reference_ids',{}).get(role,role) if role!='etf' else symbol
-            key='feed:'+str(ref)
-            reason=health.get('reason','行情证据不足')
-            # No raw server log text, URLs or model input is used in notices.
-            issues.append(issue(key,health.get('name',ref)+'行情持续不可用于新增入场',reason+'；可能为停牌、源延迟或数据缺口，尚未归因',300))
-    return list({i['key']:i for i in issues}.values())
-
-def backup_issues(runtime, now, review, receipt):
-    from modules.etf_workspace.review_backup import current_receipt
-    if now.strftime('%H:%M') < '16:45' or current_receipt(runtime, now.date(), review, receipt):
-        return []
-    if receipt.get('status') == 'running' and receipt.get('date') == str(now.date()):
-        try:
-            if timedelta() <= now - datetime.fromisoformat(receipt['at']) < timedelta(minutes=30):
-                return []
-        except (KeyError, TypeError, ValueError):
-            pass
-    return [issue('review-backup:'+str(now.date()), '收盘备份缺失、过期或失败',
-                  '状态：'+str(receipt.get('status','missing')), 120, 'critical')]
-
-
-def collect_app(runtime,now):
-    import modules.etf_workspace.storage as storage
-    import modules.etf_workspace.daily_plan_data as data
-    import modules.etf_workspace.intraday_t_monitor as monitor
-    if not (runtime/storage.DB_NAME).is_file():raise FileNotFoundError('production_database_missing')
-    repo=storage.open_repository(runtime);workspace=repo.workspace();day=str(now.date())
-    report=repo.read_document(runtime/'analysis'/day/'report.json',{})
-    review=repo.read_document(runtime/'reviews'/f'{day}.json',{})
-    snapshots={p['id']:repo.read_document((runtime if p.get('legacy_runtime') else runtime/'plan-runs'/p['id'])/'snapshot.json',{}) for p in workspace['plans'] if p['config']['plan_date']==day}
-    trading = data.trading_day(now.date())
-    issues=app_checks(now,workspace,report,review,snapshots,trading,monitor.market_open(now))
-    if trading:
-        issues.extend(backup_issues(runtime, now, review, repo.read_document(runtime/'health/backup.json',{})))
-    return repo,issues,{'plan_status':report.get('status'),'review_status':review.get('status'),'today_plans':len(snapshots)}
 
 def collect_dbp(now):
     """After dropping root, inspect the DBP installation independently of the main DB."""
@@ -249,8 +188,8 @@ def run(args):
     global service_logging
     now=datetime.now(CN)
     system_issues,system=collect_system(now)
-    # Read privileged system logs first; all DB/state/network writes run as the
-    # existing unprivileged service account, keeping SQLite WAL ownership valid.
+    # Read privileged system logs first; all state and network writes run as the
+    # existing unprivileged service account.
     if os.geteuid()==0:
         user=pwd.getpwnam('ai-invest-monitor');os.setgroups([]);os.setgid(user.pw_gid);os.setuid(user.pw_uid)
     sys.path[:0]=[str(Path(args.app_root).resolve()),str(Path(args.app_root).resolve()/'tools')]
@@ -270,28 +209,24 @@ def run(args):
     for unit,count in current_restarts.items():
         if unit in previous_restarts and count>previous_restarts[unit]:system_issues.append(issue('restart:'+unit,unit+'发生进程自动重启',f'本轮新增重启{count-previous_restarts[unit]}次',0))
     state['restart_counts']=current_restarts
-    repo=None;app={}
-    try:
-        repo,app_issues,app=collect_app(runtime,now);system_issues.extend(app_issues)
-        repo.write_document(runtime/'health/production-monitor.json',{'version':VERSION,'at':now.isoformat(),'phase':'checking'})
-    except Exception as exc:system_issues.append(issue('database','生产数据库或应用证据无法读写',type(exc).__name__,0,'critical'))
     dbp_issues,system['dbp']=collect_dbp(now)
     system_issues.extend(dbp_issues)
     advance(state,system_issues,now,_notifier().send_text)
-    # The operational state file is a separate alarm dedup fallback if DB is
-    # unavailable. It never substitutes for account/plan/signal business data.
     atomic_file(state_path,state)
     health={'version':VERSION,'at':now.isoformat(),'status':'issues' if system_issues else 'ok','issues':system_issues,
-            'incidents':state['incidents'],'system':system,'app':app,'interval_seconds':60,'automatic_remediation':False}
-    if repo:
-        try:
-            repo.write_document(runtime/'health/production-monitor.json',health)
-            pending=state['pending_events']
-            for event in pending:repo.write_document(runtime/'health/production-monitor-events'/f"{event['id']}.json",event)
-            state['pending_events']=[];atomic_file(state_path,state)
-        except Exception as exc:
-            log.warning('health persistence failed error=%s',type(exc).__name__)
-            print(json.dumps({'health_persistence_error':type(exc).__name__}),flush=True)
+            'incidents':state['incidents'],'system':system,'interval_seconds':60,'automatic_remediation':False}
+    try:
+        health_dir=runtime/'health'
+        health_dir.mkdir(parents=True,exist_ok=True)
+        atomic_file(health_dir/'production-monitor.json',health)
+        events=health_dir/'production-monitor-events'
+        events.mkdir(parents=True,exist_ok=True)
+        pending=state['pending_events']
+        for event in pending:atomic_file(events/f"{event['id']}.json",event)
+        state['pending_events']=[];atomic_file(state_path,state)
+    except Exception as exc:
+        log.warning('health persistence failed error=%s',type(exc).__name__)
+        print(json.dumps({'health_persistence_error':type(exc).__name__}),flush=True)
     summary={'at':now.isoformat(),'version':VERSION,'status':health['status'],'issue_keys':[i['key'] for i in system_issues],
              'pending_notifications':sum(bool(i.get('send_error')) for i in state['incidents'].values())}
     log.info('done status=%s issues=%s pending_notifications=%s',health['status'],len(system_issues),

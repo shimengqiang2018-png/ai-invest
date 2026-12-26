@@ -110,30 +110,9 @@ class DeploymentGuardsTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 deploy.require_idle_jobs()
 
-    def test_review_backup_blocks_deploy_even_if_review_is_done(self):
-        self.assertIn('ai-invest-review-backup.timer', deploy.TIMERS)
-        def state(unit):
-            return 'activating' if unit == 'ai-invest-review-backup.service' else 'inactive'
-        with patch.object(deploy, 'unit_state', side_effect=state):
-            with self.assertRaisesRegex(RuntimeError, 'review-backup'):
-                deploy.require_idle_jobs()
-
     def test_idle_jobs_allow_switch(self):
         with patch.object(deploy, 'unit_state', return_value='inactive'):
             deploy.require_idle_jobs()
-
-    def test_missing_production_database_is_never_created(self):
-        with tempfile.TemporaryDirectory() as directory:
-            with patch.object(deploy, 'RUNTIME', Path(directory)):
-                with self.assertRaises(subprocess.CalledProcessError):
-                    deploy.business_snapshot()
-            self.assertFalse((Path(directory)/'trading.sqlite3').exists())
-
-    def test_root_snapshot_uses_business_user(self):
-        with patch.object(deploy.os, 'geteuid', return_value=0), patch.object(deploy, 'run') as run:
-            run.return_value.stdout = '{}'
-            self.assertEqual(deploy.business_snapshot(), {})
-            self.assertEqual(run.call_args.args[:4], ('runuser', '-u', 'ai-invest-monitor', '--'))
 
     def test_maintenance_window_leaves_preopen_analysis_buffer(self):
         deploy.require_maintenance_window(datetime(2026, 12, 11, 8, 14))
@@ -146,6 +125,13 @@ class DeploymentGuardsTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             deploy.require_maintenance_window(now)
         deploy.require_maintenance_window(now, allow_during_market=True)
+
+    def test_retired_trading_desk_units_are_not_managed_as_active_services(self):
+        self.assertNotIn('ai-invest-intraday.service', deploy.SERVICES)
+        for name in ('ai-invest-analysis.timer', 'ai-invest-review.timer',
+                     'ai-invest-review-backup.timer', 'ai-invest-intraday-replan.timer'):
+            self.assertIn(name, deploy.RETIRED_UNITS)
+            self.assertNotIn(name, deploy.TIMERS)
 
     def test_dbp_jobs_checked_for_idle_before_switch(self):
         calls = []

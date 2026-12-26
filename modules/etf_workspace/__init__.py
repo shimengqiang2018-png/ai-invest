@@ -1,1 +1,1 @@
-"""etf workspace business module."""
+"""DBP strategy and the shared strategy workspace host."""

@@ -1,3 +1,5 @@
+> 历史文档 · 2026-12-26 已下线 ETF 交易台。本页的盘前计划、盘中监控、复盘、成交登记、模型规则和旧存储说明已停用。现行功能见[模块结构](module-structure.md)。
+
 # AI Invest 每日交易工作台
 
 前端：`modules/etf_workspace/static/`，无构建依赖、无外部CDN。

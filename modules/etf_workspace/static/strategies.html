@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="AI Invest 策略工作台：ETF 交易台与 DBP 策略台的统一入口。">
+  <meta name="description" content="AI Invest 策略工作台：DBP 策略台与股票数据的统一入口。">
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
   <meta name="theme-color" content="#f6f7f9">
@@ -15,13 +15,12 @@
   <a class="skip" href="#main-content">跳到策略总览</a>
   <header class="topbar">
     <a class="brand" href="/workspace"><span class="brand-mark">AI</span><strong>AI INVEST</strong><span class="brand-divider"></span><span class="brand-sub">策略工作台</span></a>
-    <div class="header-tools"><div class="theme-control"><label for="theme-mode">外观</label><select id="theme-mode" data-theme-select aria-label="显示模式"><option value="auto">跟随系统</option><option value="light">日间</option><option value="dark">夜间</option></select></div><span class="topbar-note">两项独立策略 · 共用登录</span></div>
+    <div class="header-tools"><div class="theme-control"><label for="theme-mode">外观</label><select id="theme-mode" data-theme-select aria-label="显示模式"><option value="auto">跟随系统</option><option value="light">日间</option><option value="dark">夜间</option></select></div><span class="topbar-note">一项独立策略 · 共用登录</span></div>
   </header>
   <nav class="strategy-nav" aria-label="策略导航">
     <div class="strategy-nav-inner">
       <span class="strategy-nav-label">策略</span>
       <a class="strategy-nav-link" href="/workspace" aria-current="page">策略总览</a>
-      <a class="strategy-nav-link" href="/etf">ETF交易台</a>
       <a class="strategy-nav-link" href="/dbp/">DBP策略台</a>
       <a class="strategy-nav-link" href="/stocks">股票数据</a>
     </div>
@@ -31,13 +30,6 @@
       <div class="page-heading"><div><h1>策略工作台</h1><p class="page-note">从盘前计划到收盘复盘，保持每一步决策可追溯。</p></div><span class="workspace-status"><span class="dot"></span> 私人投资工作空间</span></div>
     </div>
     <section class="strategy-grid" aria-label="策略入口">
-      <article class="strategy-card" aria-labelledby="strategy-etf-title">
-        <div class="strategy-card-head"><div class="strategy-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20V10m6 10V4m6 16v-7m6 7H2"/></svg></div><span class="strategy-kicker">INTRADAY / ETF</span></div>
-        <h2 id="strategy-etf-title">ETF交易台</h2>
-        <p>围绕持仓与资金制定每日计划，跟踪盘中信号，记录真实成交。</p>
-        <ul class="strategy-points"><li><span>盘前计划</span><strong>每日 09:10 前</strong></li><li><span>盘中观察</span><strong>5分钟行情 · 联动评分</strong></li><li><span>成交与复盘</span><strong>手动登记 · 费用后收益</strong></li></ul>
-        <a class="button primary strategy-enter" href="/etf">进入交易台 <span aria-hidden="true">→</span></a>
-      </article>
       <article class="strategy-card" aria-labelledby="strategy-dbp-title">
         <div class="strategy-card-head"><div class="strategy-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18c3-6 6-2 8-8s3-6 8-8"/><path d="M4 21h16"/></svg></div><span class="strategy-kicker">DYNAMIC BOND / ETF</span></div>
         <h2 id="strategy-dbp-title">DBP策略台</h2>
@@ -48,7 +40,7 @@
     </section>
     <section class="workspace-data-link" aria-labelledby="workspace-data-title"><span class="strategy-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 6c0-4 18-4 18 0s-18 4-18 0m0 0v12c0 4 18 4 18 0V6M3 12c0 4 18 4 18 0"/></svg></span><div><h2 id="workspace-data-title">股票数据</h2><p>当前主板非ST股票池 · 2020年起历史行情 · 多周期K线</p></div><a href="/stocks">浏览行情数据 <span aria-hidden="true">→</span></a></section>
     <div class="workspace-rhythm" aria-label="每日工作流程"><span><b>01</b>制定计划</span><i aria-hidden="true"></i><span><b>02</b>观察信号</span><i aria-hidden="true"></i><span><b>03</b>记录成交</span><i aria-hidden="true"></i><span><b>04</b>收盘复盘</span></div>
-    <footer><span>ETF 交易台 · DBP策略台</span><span>不自动下单 · 观察结果需核验</span></footer>
+    <footer><span>DBP策略台</span><span>不自动下单 · 观察结果需核验</span></footer>
   </main>
 </body>
 </html>

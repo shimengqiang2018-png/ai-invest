@@ -1,3 +1,5 @@
+> 2026-12-26 起已下线 ETF 交易台，本页所述盘前计划、盘中监控、复盘、数据库证据检查已停用；巡检保留 Web/nginx/DBP 与系统日志检查，健康文档改为 `/var/lib/ai-invest-intraday/health/` 下的 JSON 文件。
+
 # 持续生产巡检
 
 `production-log-guard-v1`，每60秒运行一次独立巡检，不修改计划、成交和风控，不自动重启业务。

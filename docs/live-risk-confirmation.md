@@ -1,3 +1,5 @@
+> 历史文档 · 2026-12-26 已下线 ETF 交易台。本页的盘前计划、盘中监控、复盘、成交登记、模型规则和旧存储说明已停用。现行功能见[模块结构](module-structure.md)。
+
 # 模型风险提示与盘中确认
 
 策略 `model-risk-confirmation-v1`，规则标识 `wm-v7-risk-confirmation`。

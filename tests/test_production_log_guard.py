@@ -1,10 +1,11 @@
-import copy
 from datetime import datetime,timedelta
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock,patch
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import production_log_guard as g
 
 class GuardTests(unittest.TestCase):
@@ -41,32 +42,6 @@ class GuardTests(unittest.TestCase):
         send=Mock(return_value={'errcode':0});state={};items=[g.issue(str(i),'异常服务名称'*5,'错误详情'*25) for i in range(30)]
         g.advance(state,items,self.now,send);send.assert_called_once();self.assertLess(len(send.call_args.args[0].encode()),2048)
         self.assertTrue(any(x['last_sent'] is None for x in state['incidents'].values()))
-    def context(self):
-        cfg={'symbol':'sh513310','name':'中韩半导体','plan_date':'2026-11-13','reference_ids':{'samsung':'samsung'}}
-        p={'id':'plan','config':cfg,'status':'published'}
-        snap={'at':self.now.isoformat(),'status':'watching','reference_health':{'samsung':{'code':'quote_stale','name':'三星','reason':'过期'}}}
-        return {'plans':[p]},{'status':'complete','plan_date':'2026-11-13'},{'status':'complete'},{'plan':snap}
-    def test_opening_warmup_is_not_fault_and_strategy_observe_never_fault(self):
-        ws,report,review,snaps=self.context();now=self.now.replace(hour=9,minute=48);snaps['plan']['at']=now.isoformat()
-        issues=g.app_checks(now,ws,report,review,snaps,True,True);self.assertEqual(issues,[])
-        snaps['plan'].update(at=self.now.isoformat(),status='gap_invalidated',reference_health={})
-        self.assertEqual(g.app_checks(self.now,ws,report,review,snaps,True,True),[])
-    def test_data_fault_is_deferred_and_heartbeat_detected(self):
-        ws,report,review,snaps=self.context();issues=g.app_checks(self.now,ws,report,review,snaps,True,True)
-        self.assertEqual(issues[0]['delay_seconds'],300)
-        snaps['plan']['at']=(self.now-timedelta(minutes=4)).isoformat()
-        issues=g.app_checks(self.now,ws,report,review,snaps,True,True);self.assertEqual(issues[0]['key'],'heartbeat:sh513310')
-    def test_missing_etf_report_without_reference_health_is_detected(self):
-        ws,report,review,snaps=self.context();snaps['plan'].update(status='portfolio_blocked',underlying_status='unavailable',reference_health={})
-        issues=g.app_checks(self.now,ws,report,review,snaps,True,True)
-        self.assertEqual(issues[0]['key'],'feed:sh513310');self.assertEqual(issues[0]['delay_seconds'],300)
-    def test_task_deadlines_and_holidays(self):
-        ws,_,_,snaps=self.context();before=self.now.replace(hour=9,minute=5)
-        self.assertEqual(g.app_checks(before,ws,{}, {},snaps,True,False),[])
-        issues=g.app_checks(self.now,ws,{}, {},snaps,True,False);self.assertEqual(issues[0]['key'],'preopen:2026-11-13')
-        late=self.now.replace(hour=15,minute=25);issues=g.app_checks(late,ws,{'status':'complete','plan_date':'2026-11-13'}, {},snaps,True,False)
-        self.assertEqual(issues[0]['key'],'review:2026-11-13')
-        self.assertEqual(g.app_checks(late,ws,{}, {},snaps,False,False),[])
     def test_operational_fallback_state_atomic_restricted_and_reusable(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/'state.json';state={};send=Mock(return_value={'errcode':0})
@@ -74,24 +49,34 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777,0o600)
             restored=json.loads(path.read_text());g.advance(restored,[g.issue('a','异常','异常类型')],self.now+timedelta(seconds=60),send)
             self.assertEqual(send.call_count,1)
+    def test_run_checks_dbp_and_persists_health_without_trading_database(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as d:
+            args=SimpleNamespace(state=str(Path(d)/'guard.json'),runtime=str(Path(d)/'business'),app_root=str(Path(d)/'app'))
+            system={'units':{'ai-invest-web.service':{'NRestarts':'1'},'nginx.service':{'NRestarts':'0'}}}
+            with patch.object(g,'collect_system',return_value=([],system)), \
+                 patch.object(g,'collect_dbp',return_value=([],{'ok':True})) as dbp, \
+                 patch('builtins.print'):
+                g.run(args)
+            self.assertEqual(dbp.call_count,1)
+            health=json.loads((Path(d)/'business'/'health'/'production-monitor.json').read_text())
+            self.assertEqual(health['status'],'ok')
+            self.assertIn('dbp',health['system'])
+            state=json.loads((Path(d)/'guard.json').read_text())
+            self.assertIn('restart_counts',state)
 
-    def test_main_reports_database_failure_using_only_ops_fallback(self):
+    def test_run_surfaces_dbp_issues(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as d:
             args=SimpleNamespace(state=str(Path(d)/'guard.json'),runtime=str(Path(d)/'business'),app_root=str(Path(d)/'app'))
-            with patch.object(g,'collect_system',return_value=([],{})),patch.object(g,'collect_app',side_effect=OSError('private credential value')),patch('feishu_notify.send_text',return_value={'errcode':0}) as send,patch('builtins.print'):
+            issue=[g.issue('dbp:database','DBP 业务证据读取失败','sqlite3.OperationalError')]
+            with patch.object(g,'collect_system',return_value=([],{'units':{}})), \
+                 patch.object(g,'collect_dbp',return_value=(issue,{})), \
+                 patch('feishu_notify.send_text',return_value={'errcode':0}) as send, patch('builtins.print'):
                 g.run(args)
-            send.assert_called_once();self.assertNotIn('private credential',send.call_args.args[0])
-            state=json.loads(Path(args.state).read_text());self.assertIn('database',state['incidents']);self.assertTrue(state['pending_events'])
-    def test_main_writes_only_health_documents_and_detects_restart_increment(self):
-        from types import SimpleNamespace
-        with tempfile.TemporaryDirectory() as d:
-            args=SimpleNamespace(state=str(Path(d)/'guard.json'),runtime=str(Path(d)/'business'),app_root=str(Path(d)/'app'))
-            g.atomic_file(Path(args.state),{'restart_counts':{'ai-invest-web.service':0}})
-            repo=Mock();system={'units':{'ai-invest-web.service':{'NRestarts':'1'}}}
-            with patch.object(g,'collect_system',return_value=([],system)),patch.object(g,'collect_app',return_value=(repo,[],{})),patch('feishu_notify.send_text',return_value={'errcode':0}) as send,patch('builtins.print'):
-                g.run(args)
-            send.assert_called_once();self.assertIn('自动重启',send.call_args.args[0])
-            self.assertTrue(all('/health/' in str(call.args[0]) for call in repo.write_document.call_args_list))
+            self.assertEqual(send.call_count,1)
+            health=json.loads((Path(d)/'business'/'health'/'production-monitor.json').read_text())
+            self.assertEqual(health['status'],'issues')
+
 
 if __name__=='__main__':unittest.main()

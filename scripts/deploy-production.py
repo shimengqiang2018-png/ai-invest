@@ -28,15 +28,20 @@ APP = Path('/opt/ai-invest-intraday')
 REPO = Path('/opt/ai-invest-repository')
 RUNTIME = Path('/var/lib/ai-invest-intraday')
 REMOTE = 'https://github.com/shimengqiang2018-png/ai-invest.git'
-SERVICES = ('ai-invest-web.service', 'ai-invest-intraday.service', 'ai-invest-live-quotes.service',
+SERVICES = ('ai-invest-web.service', 'ai-invest-live-quotes.service',
             'ai-invest-dbp-web.service', 'ai-invest-dbp-alerts.service')
-BACKUP_TIMER = 'ai-invest-review-backup.timer'
-TIMERS = (BACKUP_TIMER, 'ai-invest-analysis.timer', 'ai-invest-review.timer', 'ai-invest-intraday-replan.timer',
-          'ai-invest-overnight-five.timer',
+TIMERS = ('ai-invest-overnight-five.timer',
           'ai-invest-overnight-update.timer', 'ai-invest-recent-one.timer',
           'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer',
           'ai-invest-dbp-open.timer', 'ai-invest-dbp-followup.timer',
           'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer')
+# ETF trading desk units retired with the workspace. They are stopped and
+# disabled before the release switches so their removed modules are never run.
+RETIRED_UNITS = ('ai-invest-intraday.service', 'ai-invest-analysis.service',
+                 'ai-invest-analysis.timer', 'ai-invest-review.service',
+                 'ai-invest-review.timer', 'ai-invest-review-backup.service',
+                 'ai-invest-review-backup.timer', 'ai-invest-intraday-replan.service',
+                 'ai-invest-intraday-replan.timer')
 
 
 def run(*args, **kwargs):
@@ -51,9 +56,13 @@ def active(unit):
     return unit_state(unit) == 'active'
 
 
+def is_enabled(unit):
+    result = subprocess.run(['systemctl', 'is-enabled', unit], capture_output=True, text=True)
+    return result.returncode == 0 and result.stdout.strip() == 'enabled'
+
+
 def require_idle_jobs():
-    for name in ('analysis', 'review', 'review-backup', 'intraday-replan',
-                 'overnight-five', 'overnight-update', 'recent-one', 'production-guard',
+    for name in ('overnight-five', 'overnight-update', 'recent-one', 'production-guard',
                  'dbp-plan', 'dbp-open', 'dbp-followup', 'dbp-close', 'dbp-prefetch'):
         unit = 'ai-invest-' + name + '.service'
         state = unit_state(unit)
@@ -67,57 +76,6 @@ def require_idle_jobs():
                 state = unit_state(unit)
         if state not in ('inactive', 'failed'):
             raise RuntimeError('A scheduled business job is not idle: ' + unit + ' (' + state + ')')
-
-
-SNAPSHOT_CODE = """
-import hashlib,json,sqlite3,sys
-runtime=sys.argv[1]
-def snapshot():
-    db = sqlite3.connect(f'file:{runtime}/trading.sqlite3?mode=ro', uri=True)
-    try:
-        result = {}
-        for table in ('account_snapshots', 'trade_fills', 'plans'):
-            rows = db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall()
-            result[table] = hashlib.sha256(repr(rows).encode()).hexdigest()
-        rows = db.execute("SELECT document_key,payload_json FROM documents WHERE document_key='strategy/active.json'").fetchall()
-        result['active_strategy'] = hashlib.sha256(repr(rows).encode()).hexdigest()
-        return result
-    finally:
-        db.close()
-
-print(json.dumps(snapshot()))
-"""
-
-def business_snapshot():
-    """Hash protected records without creating root-owned SQLite WAL files."""
-    command = [sys.executable, "-c", SNAPSHOT_CODE, str(RUNTIME)]
-    if os.geteuid() == 0:
-        command = ["runuser", "-u", "ai-invest-monitor", "--", *command]
-    return json.loads(run(*command, capture_output=True).stdout)
-
-
-def backup_database(destination, code_root=None):
-    """Back up the main database and referenced monthly archives as their owner."""
-    code_root = Path(code_root or Path(__file__).resolve().parents[1])
-    code = ('import sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); '
-            'from modules.etf_workspace.storage.backup import create_backup; '
-            'create_backup(Path(sys.argv[2])/"trading.sqlite3",Path(sys.argv[3]))')
-    run("runuser", "-u", "ai-invest-monitor", "--", sys.executable, "-c", code,
-        str(code_root), str(RUNTIME), str(destination))
-
-
-def rotate_database_backups(code_root):
-    """Rotate recognized backups only after a successful deployment.
-
-    Uses the default global retention policy (newest N across daily and release
-    backups). No separate preview pass is needed: apply builds and validates its
-    own plan inside the maintenance lock.
-    """
-    code = ('import json,sys; sys.path.insert(0,sys.argv[1]); '
-            'from modules.etf_workspace.review_backup import rotate_after_release; '
-            'print(json.dumps(rotate_after_release(sys.argv[2])))')
-    return json.loads(run('runuser', '-u', 'ai-invest-monitor', '--', sys.executable,
-                          '-c', code, str(code_root), str(RUNTIME), capture_output=True).stdout)
 
 
 DBP_RUNTIME = Path('/var/lib/ai-invest-dbp')
@@ -352,7 +310,6 @@ def main():
     log_dir = Path('/var/backups/ai-invest') / release.name
     log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(log_dir, 0o700)
-    pretest = business_snapshot()
     with (log_dir / 'tests.log').open('w') as output:
         # A separate systemd mount namespace prevents tests from opening runtime
         # databases, market archives, or credentials even as the service user.
@@ -373,8 +330,6 @@ def main():
                         '--setenv=PYTHONPATH=' + str(release),
                         '/usr/bin/python3.11', '-m', 'unittest', 'discover', '-s', 'tests'],
                        stdout=output, stderr=subprocess.STDOUT, check=True)
-    if business_snapshot() != pretest:
-        raise RuntimeError('Protected business records changed during preflight tests')
     require_idle_jobs()
     previous = (APP / 'current').resolve(strict=True)
     enabled_before = {u: active(u) for u in (*TIMERS, *SERVICES)}
@@ -382,6 +337,9 @@ def main():
     replacements = json.loads((release / 'modules/path-migrations.json').read_text())
     unit_changes = {}
     units_root = Path('/etc/systemd/system')
+    retired_units = [name for name in RETIRED_UNITS if (units_root / name).is_file()]
+    retired_active = [name for name in retired_units if active(name)]
+    retired_enabled = [name for name in retired_units if is_enabled(name)]
     dbp_templates = dbp_templates_for(release, units_root, enabled_before)
     unit_paths = set(units_root.glob('ai-invest-*.service'))
     unit_paths.update(units_root.glob('ai-invest-*.timer'))
@@ -389,6 +347,8 @@ def main():
     for unit in sorted(unit_paths):
         original = unit.read_text()
         name = unit.parent.name.removesuffix('.d') if unit.suffix == '.conf' else unit.name
+        if name in RETIRED_UNITS:
+            continue
         template = dbp_templates.get(name)
         updated = dbp_unit_text(unit, original, template) if template else original
         for old, new in sorted(replacements.items(), key=lambda item: -len(item[0])):
@@ -407,8 +367,8 @@ def main():
     (log_dir / 'previous-release.txt').write_text(str(previous) + '\n')
     (log_dir / 'active-units.json').write_text(json.dumps(enabled_before, indent=2))
     file_changes = {}
-    for destination, source_path in ((Path('/usr/local/bin/ai-invest-t'), release / 'scripts/intraday-t-server.sh'),
-                                     (Path('/opt/ai-invest-ops/current/production_log_guard.py'), release / 'tools/production_log_guard.py')):
+    for destination, source_path in (
+            (Path('/opt/ai-invest-ops/current/production_log_guard.py'), release / 'tools/production_log_guard.py'),):
         if destination.is_symlink():
             raise RuntimeError("Refusing to overwrite a symlinked entry point: " + str(destination))
         if destination.is_file():
@@ -426,12 +386,10 @@ def main():
         require_maintenance_window(allow_during_market=args.allow_during_market)
         stopped = True
         run('systemctl', 'stop', *[u for u in TIMERS if enabled_before[u]])
+        if retired_units:
+            run('systemctl', 'disable', '--now', *retired_units)
         require_idle_jobs()
         run('systemctl', 'stop', *[u for u in SERVICES if enabled_before[u]])
-        before = business_snapshot()
-        release_backup = RUNTIME / 'backups' / (
-            'release-' + now.strftime('%Y%m%dT%H%M%S') + '-' + args.commit[:12] + '.sqlite3')
-        backup_database(release_backup, code_root=release)
         dbp_backup = None
         if dbp_templates or DBP_RUNTIME.exists():
             dbp_backup = backup_dbp(log_dir, now.strftime('%Y%m%dT%H%M%S'), release)
@@ -441,8 +399,6 @@ def main():
                 raise RuntimeError('DBP migration failed to preserve business records')
             check_dbp_ledger(release, migration)
             (log_dir / 'dbp-migration.json').write_text(json.dumps(migration, indent=2))
-        (log_dir / 'database-backup.json').write_text(json.dumps({'path': str(release_backup)}))
-        (log_dir / 'before.json').write_text(json.dumps(before, indent=2))
         for path, (_, content) in file_changes.items():
             Path(path).write_bytes(content)
         for path, (_, content) in unit_changes.items():
@@ -452,44 +408,30 @@ def main():
         require_maintenance_window(allow_during_market=args.allow_during_market)
         require_idle_jobs()
         link_release(release)
-        if business_snapshot() != before:
-            raise RuntimeError('Protected business records changed during code switch')
         run('systemctl', 'start', *[u for u in SERVICES if enabled_before[u]])
         health(release, dbp_active=enabled_before['ai-invest-dbp-web.service'])
         for unit in SERVICES:
             if enabled_before[unit] and not active(unit):
                 raise RuntimeError('Service did not start: ' + unit)
-        after = business_snapshot()
-        if after != before:
-            raise RuntimeError('Business data changed unexpectedly during deployment')
         if dbp_backup:
             check_dbp_ledger(release, migration)
-        # Persistent timers can fire immediately on start. Let unrelated jobs
-        # resume now, but keep the backup timer stopped through rotation.
-        run('systemctl', 'start', *[u for u in TIMERS if u != BACKUP_TIMER and enabled_before[u]])
+        run('systemctl', 'start', *[u for u in TIMERS if enabled_before[u]])
         result = {'commit': args.commit, 'release': str(release), 'previous': str(previous),
-                  'business_unchanged': True, 'unit_paths_updated': list(unit_changes),
+                  'unit_paths_updated': list(unit_changes),
+                  'retired_units': retired_units,
                   'health': 'ok', 'services': {u: active(u) for u in SERVICES},
-                  'database_backup': str(release_backup), 'dbp_backup': dbp_backup}
+                  'dbp_backup': dbp_backup}
         result['allow_during_market'] = args.allow_during_market
         try:
             result['releases_retention'] = prune_releases(release, previous)
         except OSError as error:
             # Housekeeping cannot invalidate a healthy code deployment.
             result['releases_retention'] = {'status': 'failed', 'error': str(error)}
-        try:
-            result['backup_rotation'] = rotate_database_backups(release)
-        except (OSError, ValueError, subprocess.CalledProcessError) as error:
-            # Housekeeping cannot invalidate a healthy code deployment or erase
-            # the freshly verified backup; leave extra copies and report it.
-            result['backup_rotation'] = {'status': 'failed', 'error': str(error)}
-        if enabled_before[BACKUP_TIMER]:
-            run('systemctl', 'start', BACKUP_TIMER)
         (log_dir / 'deployment.json').write_text(json.dumps(result, indent=2))
         print(json.dumps(result))
     except BaseException as failure:
         try:
-            (log_dir / 'failure.json').write_text(json.dumps({'error': str(failure), 'previous': str(previous), 'release': str(release), 'database_restored': False}, indent=2))
+            (log_dir / 'failure.json').write_text(json.dumps({'error': str(failure), 'previous': str(previous), 'release': str(release)}, indent=2))
         except OSError:
             pass
         if stopped:
@@ -504,6 +446,10 @@ def main():
             for unit in (*SERVICES, *TIMERS):
                 if enabled_before[unit]:
                     actions.append(lambda unit=unit: run('systemctl', 'start', unit))
+            for unit in retired_enabled:
+                actions.append(lambda unit=unit: run('systemctl', 'enable', unit))
+            for unit in retired_active:
+                actions.append(lambda unit=unit: run('systemctl', 'start', unit))
             for action in actions:
                 try:
                     action()
