@@ -4,12 +4,13 @@
 
 | 服务 | 内容 |
 | --- | --- |
+| `ai-invest-web.service` | 登录入口与策略总览（127.0.0.1:8766） |
 | `ai-invest-dbp-web.service` | DBP 策略台页面与 API（127.0.0.1:8767） |
 | `ai-invest-dbp-alerts.service` | DBP 纸面事件提醒 |
 | `ai-invest-dbp-prefetch/plan/open/followup/close.timer` | DBP 盘前、开盘、跟进与收盘任务 |
 | `ai-invest-production-guard.timer`、nginx、`ai-invest-web-tls.timer` | DBP 巡检、反向代理与 HTTPS 证书 |
 
-原 ETF 交易台、股票数据页、主板行情采集服务和 ETF 动量轮动模块已于 2026-12-26 下线。旧的已安装 unit 在发布时停止并禁用。
+原 ETF 交易台、股票数据页、主板行情采集服务和 ETF 动量轮动模块已于 2026-12-26 下线；登录入口与只含 DBP 的策略总览保留。旧的已安装 unit 在发布时停止并禁用。
 
 `tools/` 保留跨模块行情、交易日历、通知、财务校验、日志和通用研究工具。新的业务逻辑应进入所属模块，不再集中堆放于 `tools/`。跨模块调用使用完整Python包名；不提供旧 `tools.*` 业务导入别名。脚本路径迁移清单为 `modules/path-migrations.json`。
 

@@ -35,8 +35,8 @@ except ImportError:  # ops release may load service_logging from the business tr
 
 CN=ZoneInfo('Asia/Shanghai')
 VERSION='production-log-guard-v1'
-UNITS=('nginx','ai-invest-web-tls')
-REQUIRED_ACTIVE=('nginx',)
+UNITS=('ai-invest-web','nginx','ai-invest-web-tls')
+REQUIRED_ACTIVE=('ai-invest-web','nginx')
 ERROR=re.compile(r'^(Traceback \(most recent call last\):|(?:[A-Za-z_][\w]*\.)?(?:OperationalError|DatabaseError|IntegrityError|PermissionError|ModuleNotFoundError|SyntaxError|MemoryError|OSError|ValueError|RuntimeError|KeyError|TypeError):)')
 
 def issue(key,title,details,delay=0,level='warning'):
@@ -87,14 +87,14 @@ def collect_system(now):
             issues.append(issue('log:'+unit,unit+'检测到程序异常','最近三分钟异常类型：'+json.dumps(categories,ensure_ascii=False),0,'critical'))
         for unit,count in http.items():issues.append(issue('http5xx:'+unit,unit+'返回服务端错误','最近三分钟5xx次数：'+str(count)))
     except Exception as exc:issues.append(issue('log_access','生产日志读取失败',type(exc).__name__,60,'critical'))
-    for url,label in (('http://127.0.0.1:8767/healthz','DBP本机后端'),('https://8.133.225.219/healthz','公网HTTPS')):
+    for url,label in (('http://127.0.0.1:8766/healthz','本机后端'),('https://8.133.225.219/healthz','公网HTTPS')):
         try:
             with urllib.request.urlopen(url,timeout=4) as response:
                 value=json.loads(response.read(256));assert response.status==200 and value.get('ok') is True
             evidence[label]='ok'
         except Exception as exc:issues.append(issue('health:'+label,label+'健康检查失败',type(exc).__name__,60,'critical'))
     try:
-        stat=os.statvfs('/var/lib/ai-invest-dbp');used=(1-stat.f_bavail/stat.f_blocks)*100
+        stat=os.statvfs('/var/lib/ai-invest-intraday');used=(1-stat.f_bavail/stat.f_blocks)*100
         evidence['disk_used_percent']=round(used,1)
         if used>=85:issues.append(issue('disk','服务器磁盘空间不足',f'已使用{used:.1f}%',60,'critical' if used>=95 else 'warning'))
     except OSError as exc:issues.append(issue('disk_access','磁盘检查失败',type(exc).__name__,60))

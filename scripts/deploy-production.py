@@ -27,7 +27,7 @@ APP = Path('/opt/ai-invest-intraday')
 REPO = Path('/opt/ai-invest-repository')
 RUNTIME = Path('/var/lib/ai-invest-intraday')
 REMOTE = 'https://github.com/shimengqiang2018-png/ai-invest.git'
-SERVICES = ('ai-invest-dbp-web.service', 'ai-invest-dbp-alerts.service')
+SERVICES = ('ai-invest-web.service', 'ai-invest-dbp-web.service', 'ai-invest-dbp-alerts.service')
 TIMERS = ('ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer',
           'ai-invest-dbp-open.timer', 'ai-invest-dbp-followup.timer',
           'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer')
@@ -107,7 +107,7 @@ def check_dbp_ledger(release, info):
 
 
 def health(release, dbp_active):
-    checks = {}
+    checks = {'http://127.0.0.1:8766/healthz': {}}
     if dbp_active:
         reference = release / 'modules/etf_workspace/dbp/config/reference_v1.json'
         version = json.loads(reference.read_text())['strategy_version']
@@ -340,7 +340,7 @@ def main():
                        stdout=output, stderr=subprocess.STDOUT, check=True)
     require_idle_jobs()
     previous = (APP / 'current').resolve(strict=True)
-    enabled_before = {u: active(u) for u in (*TIMERS, *SERVICES)}
+    enabled_before = {u: active(u) or is_enabled(u) for u in (*TIMERS, *SERVICES)}
     # Keep local hardening, runtime arguments, environment files and memory limits.
     replacements = json.loads((release / 'modules/path-migrations.json').read_text())
     unit_changes = {}

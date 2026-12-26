@@ -116,7 +116,7 @@ AI Invest 确保：**同样的输入 → 结构一致、深度一致的输出**�
 
 ## 整体架构
 
-线上只保留 DBP 策略台；原股票数据页与行情采集服务已下线。
+线上只保留 DBP 策略台及登录入口；原股票数据页与行情采集服务已下线。
 
 <p align="center">
   <img src="assets/architecture.svg" alt="AI Invest 整体架构" width="760" />
