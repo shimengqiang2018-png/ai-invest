@@ -14,7 +14,7 @@ import tests as _infrastructure_tests
 def load_tests(loader, tests, pattern):
     root = _ROOT
     suite = unittest.TestSuite()
-    for name in ('overnight', 'etf_workspace'):
+    for name in ('etf_workspace',):
         module_loader = unittest.TestLoader()
         suite.addTests(module_loader.discover(str(root / 'modules' / name / 'tests'),
                                       pattern=pattern or 'test*.py', top_level_dir=str(root)))

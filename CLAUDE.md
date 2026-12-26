@@ -6,7 +6,7 @@
 
 > 本仓库含**两套独立子系统**，代码互不依赖，改一侧不影响另一侧：
 > 1. **价值投资研究** — `skills/`、`reports/`、`codex-skills/`、`codex-prompts/`（见下文）
-> 2. **DBP 策略与股票数据工作台** — `modules/etf_workspace/`（原 ETF 交易台已下线）
+> 2. **DBP 策略台** — `modules/etf_workspace/dbp/`（独立登录、纸面验证与调度）
 
 ## 投研分析核心原则（最高优先级）
 

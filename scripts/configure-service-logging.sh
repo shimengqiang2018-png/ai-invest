@@ -49,9 +49,7 @@ systemd-tmpfiles --create /etc/tmpfiles.d/ai-invest-logs.conf
 
 # Drop-ins add only the log path, so unit bodies and existing ReadWritePaths
 # stay owned by the regular deployment process. Missing units are skipped.
-units="ai-invest-web ai-invest-live-quotes ai-invest-overnight-five \
-ai-invest-overnight-update ai-invest-recent-one ai-invest-market-history \
-ai-invest-market-history-backfill ai-invest-production-guard"
+units="ai-invest-dbp-web ai-invest-dbp-alerts ai-invest-production-guard"
 for unit in $units; do
     if ! systemctl cat "$unit.service" >/dev/null 2>&1; then
         echo "skip $unit.service: not installed"
@@ -88,7 +86,7 @@ if [ "$vacuum" -eq 1 ]; then
 fi
 
 if [ "$restart" -eq 1 ]; then
-    systemctl try-restart ai-invest-web.service ai-invest-live-quotes.service
+    systemctl try-restart ai-invest-dbp-web.service
 fi
 
 echo "log root: $log_root (retention: newest $keep_days daily files per service)"

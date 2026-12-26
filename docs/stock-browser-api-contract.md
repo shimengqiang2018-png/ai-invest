@@ -1,3 +1,5 @@
+> 历史文档 · 2026-12-26 股票数据页、主板行情采集服务与宿主页面已下线，本页接口说明不再适用于线上。现行部署见[模块结构](module-structure.md)。
+
 # 股票浏览接口契约（Stock Browser API）
 
 本文是当前股票浏览后端的维护版接口契约，依据 `modules/overnight/stock_browser.py` 与宿主页 `modules/etf_workspace/intraday_web.py` 的现行实现整理。历史研究草稿保留在本地 `research/20261122-stock-browser/api-contract.md`，不是独立接口来源；如有差异，以本文和源码为准。本轮只做代码核对与文档整理，未连接服务器、未做线上健康检查。

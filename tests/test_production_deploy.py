@@ -82,11 +82,11 @@ class DbpDeploymentTests(unittest.TestCase):
         with (patch.object(deploy.urllib.request, 'build_opener') as opener,
               patch.object(deploy.time, 'sleep')):
             request = opener.return_value.open
-            request.side_effect = lambda url, timeout: io.StringIO(
-                json.dumps(dbp if ':8767' in url else {'ok': True}))
+            request.side_effect = lambda url, timeout: io.StringIO(json.dumps(dbp))
             deploy.health(self.release, dbp_active=False)
-            request.assert_called_once_with('http://127.0.0.1:8766/healthz', timeout=3)
+            request.assert_not_called()
             deploy.health(self.release, dbp_active=True)
+            request.assert_called_with('http://127.0.0.1:8767/healthz', timeout=3)
             for key, wrong in [('mode', 'live'), ('version', 'dbp-paper-v1'), ('service', 'other')]:
                 with self.subTest(key=key), patch.dict(dbp, {key: wrong}):
                     with self.assertRaisesRegex(ValueError, '8767'):
@@ -102,21 +102,6 @@ class DeploymentGuardsTests(unittest.TestCase):
         updated = deploy.drop_momentum_env(original)
         self.assertNotIn('AI_INVEST_MOMENTUM', updated)
         self.assertIn('Environment=PYTHONUNBUFFERED=1\n', updated)
-
-    def test_web_unit_drops_retired_intraday_config_and_dependency(self):
-        original = (
-            "[Unit]\nAfter=network-online.target ai-invest-intraday.service\n"
-            "[Service]\n"
-            "ExecStart=/usr/bin/python3.11 /opt/ai-invest-intraday/current/modules/etf_workspace/intraday_web.py "
-            "--config /opt/ai-invest-intraday/current/modules/etf_workspace/config/intraday_513310.json "
-            "--runtime /var/lib/ai-invest-intraday --port 8766\n"
-        )
-        updated = deploy.web_unit_text(original)
-        self.assertNotIn('--config', updated)
-        self.assertNotIn('ai-invest-intraday.service', updated)
-        self.assertIn('After=network-online.target\n', updated)
-        self.assertIn('intraday_web.py --runtime /var/lib/ai-invest-intraday --port 8766', updated)
-
 
     def test_guard_can_finish_but_cannot_block_indefinitely(self):
         guard = 'ai-invest-production-guard.service'
@@ -150,10 +135,18 @@ class DeploymentGuardsTests(unittest.TestCase):
             deploy.require_maintenance_window(now)
         deploy.require_maintenance_window(now, allow_during_market=True)
 
-    def test_retired_trading_desk_units_are_not_managed_as_active_services(self):
-        self.assertNotIn('ai-invest-intraday.service', deploy.SERVICES)
-        for name in ('ai-invest-analysis.timer', 'ai-invest-review.timer',
-                     'ai-invest-review-backup.timer', 'ai-invest-intraday-replan.timer'):
+    def test_only_dbp_services_remain_and_former_units_are_retired(self):
+        self.assertEqual(set(deploy.SERVICES), {'ai-invest-dbp-web.service', 'ai-invest-dbp-alerts.service'})
+        self.assertEqual(set(deploy.TIMERS), {
+            'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer', 'ai-invest-dbp-open.timer',
+            'ai-invest-dbp-followup.timer', 'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer',
+        })
+        for name in ('ai-invest-intraday.service', 'ai-invest-analysis.timer', 'ai-invest-review.timer',
+                     'ai-invest-review-backup.timer', 'ai-invest-intraday-replan.timer',
+                     'ai-invest-web.service', 'ai-invest-live-quotes.service',
+                     'ai-invest-overnight-five.timer', 'ai-invest-overnight-update.timer',
+                     'ai-invest-recent-one.timer', 'ai-invest-market-history.timer',
+                     'ai-invest-market-history-backfill.service'):
             self.assertIn(name, deploy.RETIRED_UNITS)
             self.assertNotIn(name, deploy.TIMERS)
 

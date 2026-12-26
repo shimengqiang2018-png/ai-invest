@@ -1,4 +1,4 @@
-> 代码已按股票行情、DBP 策略拆分至 `modules/`，入口、数据归属与部署见[模块结构说明](docs/module-structure.md)。
+> 线上只保留 DBP 策略；入口、数据归属与部署见[模块结构说明](docs/module-structure.md)。
 
 
 
@@ -116,7 +116,7 @@ AI Invest 确保：**同样的输入 → 结构一致、深度一致的输出**�
 
 ## 整体架构
 
-交易工作台只保留 DBP 策略台，可在股票数据页查阅已采集的主板行情。
+线上只保留 DBP 策略台；原股票数据页与行情采集服务已下线。
 
 <p align="center">
   <img src="assets/architecture.svg" alt="AI Invest 整体架构" width="760" />

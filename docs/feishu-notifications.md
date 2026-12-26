@@ -5,7 +5,7 @@
 | 场景 | 调用入口 |
 | --- | --- |
 | DBP 策略提醒 | `modules/etf_workspace/dbp/alerts.py`、`scheduler.py`、`notify.py` |
-| 运维异常及恢复 | `production_log_guard`、`monitor_alert` |
+| 运维异常及恢复 | `production_log_guard` |
 | Codex 任务通知 | `codex_notify` |
 | 原企业微信兼容入口 | `wecom_notify.send_text/send_markdown` → `notification_dispatch` |
 

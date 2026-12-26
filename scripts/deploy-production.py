@@ -27,20 +27,24 @@ APP = Path('/opt/ai-invest-intraday')
 REPO = Path('/opt/ai-invest-repository')
 RUNTIME = Path('/var/lib/ai-invest-intraday')
 REMOTE = 'https://github.com/shimengqiang2018-png/ai-invest.git'
-SERVICES = ('ai-invest-web.service', 'ai-invest-live-quotes.service',
-            'ai-invest-dbp-web.service', 'ai-invest-dbp-alerts.service')
-TIMERS = ('ai-invest-overnight-five.timer',
-          'ai-invest-overnight-update.timer', 'ai-invest-recent-one.timer',
-          'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer',
+SERVICES = ('ai-invest-dbp-web.service', 'ai-invest-dbp-alerts.service')
+TIMERS = ('ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer',
           'ai-invest-dbp-open.timer', 'ai-invest-dbp-followup.timer',
           'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer')
-# ETF trading desk units retired with the workspace. They are stopped and
-# disabled before the release switches so their removed modules are never run.
-RETIRED_UNITS = ('ai-invest-intraday.service', 'ai-invest-analysis.service',
-                 'ai-invest-analysis.timer', 'ai-invest-review.service',
-                 'ai-invest-review.timer', 'ai-invest-review-backup.service',
-                 'ai-invest-review-backup.timer', 'ai-invest-intraday-replan.service',
-                 'ai-invest-intraday-replan.timer')
+# The DBP station is the only remaining application. Retire the former trading
+# desk, shared workspace, overnight and stock-data units before switching.
+RETIRED_UNITS = (
+    'ai-invest-intraday.service', 'ai-invest-analysis.service',
+    'ai-invest-analysis.timer', 'ai-invest-review.service',
+    'ai-invest-review.timer', 'ai-invest-review-backup.service',
+    'ai-invest-review-backup.timer', 'ai-invest-intraday-replan.service',
+    'ai-invest-intraday-replan.timer', 'ai-invest-web.service',
+    'ai-invest-live-quotes.service', 'ai-invest-overnight-five.service',
+    'ai-invest-overnight-five.timer', 'ai-invest-overnight-update.service',
+    'ai-invest-overnight-update.timer', 'ai-invest-recent-one.service',
+    'ai-invest-recent-one.timer', 'ai-invest-market-history.service',
+    'ai-invest-market-history.timer', 'ai-invest-market-history-backfill.service',
+)
 
 
 def run(*args, **kwargs):
@@ -61,8 +65,8 @@ def is_enabled(unit):
 
 
 def require_idle_jobs():
-    for name in ('overnight-five', 'overnight-update', 'recent-one', 'production-guard',
-                 'dbp-plan', 'dbp-open', 'dbp-followup', 'dbp-close', 'dbp-prefetch'):
+    for name in ('production-guard', 'dbp-plan', 'dbp-open', 'dbp-followup',
+                 'dbp-close', 'dbp-prefetch'):
         unit = 'ai-invest-' + name + '.service'
         state = unit_state(unit)
         # The one-minute health scan may have started just before timer stop.
@@ -103,7 +107,7 @@ def check_dbp_ledger(release, info):
 
 
 def health(release, dbp_active):
-    checks = {'http://127.0.0.1:8766/healthz': {}}
+    checks = {}
     if dbp_active:
         reference = release / 'modules/etf_workspace/dbp/config/reference_v1.json'
         version = json.loads(reference.read_text())['strategy_version']
@@ -170,20 +174,6 @@ def drop_momentum_env(original):
     return "\n".join(line for line in original.splitlines()
                      if not line.startswith('Environment=AI_INVEST_MOMENTUM_')) + (
         "\n" if original.endswith("\n") else "")
-
-
-def web_unit_text(original):
-    """Drop the retired ETF desk args from the installed workspace web unit."""
-    lines = []
-    for line in original.splitlines():
-        if line.startswith('After='):
-            parts = [part for part in line[len('After='):].split() if part != 'ai-invest-intraday.service']
-            line = 'After=' + ' '.join(parts) if parts else ''
-        if line.startswith('ExecStart='):
-            line = re.sub(r'\s+--config\s+\S+', '', line)
-        if line:
-            lines.append(line)
-    return '\n'.join(lines) + ('\n' if original.endswith('\n') else '')
 
 
 def dbp_templates_for(release, units_root, enabled_before):
@@ -374,8 +364,6 @@ def main():
         for old, new in replacements.items():
             if old.startswith('tools/'):
                 updated = updated.replace('-m ' + old.removesuffix('.py').replace('/', '.'), '-m ' + new.removesuffix('.py').replace('/', '.'))
-        if name == 'ai-invest-web.service':
-            updated = web_unit_text(updated)
         updated = drop_momentum_env(updated)
         for relative in re.findall(r'/opt/ai-invest-intraday/current/([^\s\"\']+)', updated):
             if not (release / relative).exists():
