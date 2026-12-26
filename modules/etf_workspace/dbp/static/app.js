@@ -51,14 +51,19 @@ function setPool(status) {
 async function refresh() {
   const date = $('date').value;
   try {
-    const [status, orders, portfolio, history, backtest, logs] = await Promise.all([
+    const [status, orders, portfolio, history, backtest] = await Promise.all([
       api('api/dbp/status?date=' + date), api('api/dbp/orders?date=' + date),
-      api('api/dbp/portfolio?date=' + date), api('api/dbp/history?limit=50'), api('api/dbp/backtest'),
-      api('api/dbp/logs?date=' + date + '&limit=100')
+      api('api/dbp/portfolio?date=' + date), api('api/dbp/history?limit=50'), api('api/dbp/backtest')
     ]);
     setPool(status);
     renderStatus(status, portfolio.paper?.positions); renderOrders(orders, status); renderPortfolio(portfolio); renderPool(status, portfolio);
-    renderProgress(status); renderSummary(status, portfolio); renderHistory(history); renderLogs(logs); renderBacktest(backtest);
+    renderProgress(status); renderSummary(status, portfolio); renderHistory(history); renderBacktest(backtest);
+    try {
+      const logs = await api('api/dbp/logs?date=' + date + '&limit=100');
+      if ($('date').value === date) renderLogs(logs);
+    } catch (_) {
+      if ($('date').value === date) $('logs').innerHTML = '<div class="empty">执行日志读取失败，请刷新重试</div>';
+    }
   } catch (e) {
     for (const id of ['orders','portfolio','pool','history','logs','progress','backtest','delivery']) $(id).replaceChildren();
     for (const id of ['summary-nav','summary-leader','summary-sessions','summary-risk']) $(id).textContent = '—';
@@ -302,6 +307,9 @@ function renderOrders(o, s) {
     const blocked = r.blocked || [];
     const notes = [];
     if (r.unverified) notes.push(`<div class="stage-warn">缺少竞价记录 ${esc(r.unverified)} 条</div>`);
+    if (r.phase === 'close' && blocked.includes('minute_revision')) {
+      notes.push(r.reviewed ? '<div>分钟证据变更，已完成复核</div>' : '<div class="stage-warn">分钟证据变更，需复核收盘证据</div>');
+    }
     if (r.complete === false) notes.push('<div class="stage-warn">该日不计入验证进度</div>');
     if (blocked.length) notes.push(`<div class="stage-error">风控已拦截 ${esc(blocked.length)} 项</div>`);
     return `<div class="stage">
@@ -395,6 +403,7 @@ function renderLogs(l) {
     if (s.orders != null) notes.push(`申报 ${s.orders}`);
     if (s.fills != null) notes.push(`成交 ${s.fills}`);
     if (Array.isArray(s.blocked) && s.blocked.length) notes.push(`拦截 ${s.blocked.length}`);
+    if (['close', 'reconcile'].includes(r.job) && Array.isArray(s.blocked) && s.blocked.includes('minute_revision')) notes.push('分钟证据变更，收盘时需复核');
     if (s.skipped) notes.push('非观察窗口');
     if (s.slot) notes.push(`时段 ${s.slot}`);
     if (s.channel) notes.push(`渠道 ${s.channel}`);

@@ -1,7 +1,8 @@
 from copy import deepcopy
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 import math
 import json
 import gzip
@@ -248,6 +249,91 @@ class Fixed60Tests(unittest.TestCase):
                 policy.macro(self.day, now)
             remote.assert_called()
 
+    def test_macro_uses_early_close_and_regular_availability_in_new_york(self):
+        prefetched = ({'VIX': 15.0, 'VIX3M': 16.0}, 'CBOE')
+        with patch.object(policy, 'cached_cboe_term', return_value=prefetched) as cached:
+            with self.assertRaisesRegex(ValueError, 'VIX尚未收盘'):
+                policy.macro(date(2026, 12, 25), datetime(2026, 12, 25, 2, 14, tzinfo=monitor.CN))
+            cached.assert_not_called()
+            self.assertEqual(
+                policy.macro(date(2026, 12, 25), datetime(2026, 12, 25, 2, 16, tzinfo=monitor.CN))['date'],
+                '2026-12-24')
+            for now in (datetime(2026, 7, 3, 1, 16, tzinfo=monitor.CN),   # 13:16 ET July 2
+                        datetime(2026, 7, 3, 4, 14, tzinfo=monitor.CN)):  # 16:14 ET July 2
+                with self.subTest(now=now), self.assertRaisesRegex(ValueError, 'VIX尚未收盘'):
+                    policy.macro(date(2026, 7, 6), now)
+            self.assertEqual(
+                policy.macro(date(2026, 7, 6), datetime(2026, 7, 3, 4, 16, tzinfo=monitor.CN))['date'],
+                '2026-07-02')
+
+    def test_foreign_from_seed_uses_session_availability_not_fixed_1615(self):
+        target = date(2026, 12, 28)
+        end = date(2026, 12, 23)
+        days = [str(end - timedelta(days=i)) for i in reversed(range(502))]
+        archive = {'source': 'test',
+                   'bars': [{'date': d, 'close': 100., 'raw_close': 100.} for d in days]}
+        raw = [{'d': d, 'c': '100'} for d in days] + [{'d': '2026-12-24', 'c': '100'}]
+
+        def read(url):
+            if 'getDailyK' in url:
+                return 'var x=(' + json.dumps(raw) + ');'
+            return 'var x=' + json.dumps({'data': [{'d': '2020-01-01', 'f': '1', 'c': '0'}]}) + ';'
+
+        quote = {'date': '2026-12-24', 'close': '100', 'previous': '100', 'dividend': '0'}
+        with patch.object(data, 'read_url', side_effect=read), \
+             patch.object(policy, 'tencent_session', return_value=quote) as session:
+            before = policy.foreign_from_seed(
+                'QQQ', target, datetime(2026, 12, 25, 2, 14, tzinfo=monitor.CN), archive=archive)
+            self.assertEqual(before['bars'][-1]['date'], '2026-12-23')
+            session.assert_not_called()
+            after = policy.foreign_from_seed(
+                'QQQ', target, datetime(2026, 12, 25, 2, 16, tzinfo=monitor.CN), archive=archive)
+            self.assertEqual(after['bars'][-1]['date'], '2026-12-24')
+            session.assert_called_once_with('QQQ', '2026-12-24')
+
+    def test_yahoo_history_uses_session_close_plus_fifteen_in_exchange_timezone(self):
+        ny = ZoneInfo('America/New_York')
+
+        def chart_for(end):
+            days = [end - timedelta(days=i) for i in reversed(range(502))]
+            stamps = [int(datetime.combine(d, time(12), ny).timestamp()) for d in days]
+            values = [100.0] * len(days)
+            return {'chart': {'result': [{
+                'meta': {'exchangeTimezoneName': ny.key, 'symbol': 'QQQ'},
+                'timestamp': stamps,
+                'indicators': {'adjclose': [{'adjclose': values}],
+                               'quote': [{'close': values}]}}]}}
+
+        with patch.object(data, 'read_json', return_value=chart_for(date(2026, 12, 24))):
+            before = policy.yahoo_history(
+                'QQQ', date(2026, 12, 28), datetime(2026, 12, 25, 2, 14, tzinfo=monitor.CN))
+            self.assertEqual(before['bars'][-1]['date'], '2026-12-23')
+            after = policy.yahoo_history(
+                'QQQ', date(2026, 12, 28), datetime(2026, 12, 25, 2, 16, tzinfo=monitor.CN))
+            self.assertEqual(after['bars'][-1]['date'], '2026-12-24')
+        with patch.object(data, 'read_json', return_value=chart_for(date(2026, 7, 2))):
+            before = policy.yahoo_history(
+                'QQQ', date(2026, 7, 6), datetime(2026, 7, 3, 1, 16, tzinfo=monitor.CN))
+            self.assertEqual(before['bars'][-1]['date'], '2026-07-01')
+            after = policy.yahoo_history(
+                'QQQ', date(2026, 7, 6), datetime(2026, 7, 3, 4, 16, tzinfo=monitor.CN))
+            self.assertEqual(after['bars'][-1]['date'], '2026-07-02')
+
+    def test_foreign_continuity_skips_historical_unscheduled_closure(self):
+        days = []
+        day = date(2025, 1, 10)
+        skipped = {date(2025, 1, 9), date(2025, 1, 1), date(2024, 12, 25)}
+        while len(days) < 27:
+            if day.weekday() < 5 and day not in skipped:
+                days.append(day.isoformat())
+            day -= timedelta(days=1)
+        bars = [{'date': d, 'close': 10.} for d in reversed(days)]
+        with patch.object(policy, 'foreign_from_seed', return_value={'bars': bars}), \
+             patch.object(policy, 'yahoo_history', side_effect=AssertionError('unexpected fallback')):
+            result = policy.foreign('QQQ', date(2025, 1, 13),
+                                    datetime(2025, 1, 13, 9, tzinfo=monitor.CN))
+        self.assertEqual(result['bars'][-1]['date'], '2025-01-10')
+
     def test_domestic_cash_update_requires_both_closes_adjusted_previous_and_event(self):
         now = datetime(2026, 12, 22, 8, tzinfo=monitor.CN)
         prior = {'bars': [{'date': '2026-12-17', 'close': 98., 'raw_close': 98.},
@@ -314,6 +400,27 @@ class Fixed60Tests(unittest.TestCase):
             response.read.return_value = quoted()
             with self.assertRaisesRegex(ValueError, '非目标常规收盘'):
                 refresh._sina_close('QQQ', '2026-12-24')
+
+    def test_maintenance_fallback_verifies_daily_prices_and_cash_event_independently(self):
+        now = datetime(2026, 12, 25, 8, tzinfo=monitor.CN)
+        prior = {'bars': [{'date': '2026-12-23', 'close': 100., 'raw_close': 100.}]}
+        current = {'date': '2026-12-24', 'close': '102', 'previous': '99', 'dividend': '1'}
+        bars = [dict(d='2026-12-23', l=98, h=101, c=100, v=200),
+                dict(d='2026-12-24', l=99, h=103, c=102, v=300)]
+        factors = [dict(d='2025-01-02', f=1, c=-1), dict(d='2026-12-24', f=1, c=0)]
+        def update():
+            return refresh._domestic_update('QQQ', prior, current['date'], now)
+        with patch.object(policy, 'tencent_session', return_value=current), \
+             patch.object(refresh, '_sina_close', side_effect=OSError('403')), \
+             patch.object(policy, 'sina_us_daily', return_value=(bars, 'daily')), \
+             patch.object(policy, 'sina_us_factors', return_value=(factors, 'factors')):
+            self.assertEqual(update()['bars'][0]['close'], 99.)
+            for row, changes in [(bars[1], dict(c=101)), (factors[1], dict(f=2)), (factors[1], dict(c=-1))]:
+                with patch.dict(row, changes), self.assertRaises(ValueError):
+                    update()
+            bars.pop()
+            with self.assertRaisesRegex(ValueError, '相邻交易日'):
+                update()
 
     def test_domestic_update_accepts_early_close_after_1315_et(self):
         now = datetime(2026, 12, 25, 2, 16, tzinfo=monitor.CN)  # 13:16 ET on 12-24

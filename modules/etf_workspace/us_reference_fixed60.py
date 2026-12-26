@@ -28,7 +28,8 @@ from urllib.parse import quote, urlencode
 from modules.etf_workspace import daily_plan_data as data
 from modules.etf_workspace import intraday_t_monitor as monitor
 from modules.etf_workspace.dbp.strategy.feeds import (cached_cboe_term, cboe_history,
-                                                      prior_us_session, us_session_close)
+                                                      prior_us_session, us_session_available,
+                                                      us_session_close)
 
 from modules.etf_workspace.strategy_presentation import FIXED60 as VERSION, FIXED60_NAME as NAME
 
@@ -164,6 +165,20 @@ def tencent_session(symbol, expected):
             'dividend': str(cash), 'source': url, 'timestamp': quote_row[30]}
 
 
+def sina_us_daily(symbol):
+    url = f'https://stock.finance.sina.com.cn/usstock/api/jsonp.php/var%20_data=/US_MinKService.getDailyK?symbol={symbol}'
+    body = data.read_url(url)
+    rows, _ = json.JSONDecoder().raw_decode(body[body.index('([')+1:])
+    return rows, url
+
+
+def sina_us_factors(symbol):
+    url = f'https://finance.sina.com.cn/us_stock/company/reinstatement/{symbol}_qfq.js'
+    text = data.read_url(url)
+    factors, _ = json.JSONDecoder().raw_decode(text[text.index('{'):])
+    return sorted(factors['data'], key=lambda r: r['d']), url
+
+
 def foreign_from_seed(symbol, target, now, *, archive=None):
     """Use raw closes only across action-free days after a verified snapshot."""
     if archive is None:
@@ -172,14 +187,12 @@ def foreign_from_seed(symbol, target, now, *, archive=None):
     opening = min(now,datetime.combine(target,time(9),monitor.CN))
     def usable(day):
         d = date.fromisoformat(day)
-        return d < target and datetime.combine(d,time(16,15),ZoneInfo('America/New_York')) < opening
+        return d < target and us_session_available(d) < opening
     rows = [r for r in archive['bars'] if usable(r['date'])]
     if len(rows) < 500:
         raise ValueError('海外参考历史种子不足')
     anchor = rows[-1]['date']
-    url = f'https://stock.finance.sina.com.cn/usstock/api/jsonp.php/var%20_data=/US_MinKService.getDailyK?symbol={symbol}'
-    body = data.read_url(url)
-    daily_rows, _ = json.JSONDecoder().raw_decode(body[body.index('([')+1:])
+    daily_rows, url = sina_us_daily(symbol)
     raw = {}
     for row in daily_rows:
         day = row['d']
@@ -221,10 +234,7 @@ def foreign_from_seed(symbol, target, now, *, archive=None):
     if any(not math.isfinite(raw[r['date']]) or abs(raw[r['date']]/r['raw_close']-1) > .002
            for r in overlap):
         raise ReferenceConflict('海外原始价与归档历史不一致 '+symbol)
-    factor_url = f'https://finance.sina.com.cn/us_stock/company/reinstatement/{symbol}_qfq.js'
-    text = data.read_url(factor_url)
-    factors, _ = json.JSONDecoder().raw_decode(text[text.index('{'):])
-    factors = sorted(factors['data'],key=lambda r:r['d'])
+    factors, factor_url = sina_us_factors(symbol)
     def event(day):
         eligible = [r for r in factors if r['d'] <= day]
         if not eligible:raise ValueError('海外公司行动因子缺失')
@@ -279,7 +289,7 @@ def yahoo_history(symbol, target, now):
             rows = []
             for stamp, price, close in zip(chart['timestamp'], raw, adjusted, strict=True):
                 day = datetime.fromtimestamp(stamp, ny).date()
-                if day >= target or datetime.combine(day, time(16, 15), ny) >= opening:
+                if day >= target or us_session_available(day) >= opening:
                     continue
                 if rows and str(day) <= rows[-1]['date']:
                     raise ValueError('海外日线日期重复或倒序')
@@ -347,7 +357,7 @@ def _check_known_actions(archive, candidate, expected):
 
 def macro(target, now):
     expected = prior_us_session(str(target))
-    available = datetime.combine(date.fromisoformat(expected), time(16,15), ZoneInfo('America/New_York'))
+    available = us_session_available(expected)
     if available >= now:
         raise ValueError('VIX尚未收盘')
     cached = cached_cboe_term(str(target), now)

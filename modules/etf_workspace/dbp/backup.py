@@ -11,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -170,18 +171,59 @@ def verify(folder):
     return _drill(folder, snapshot)
 
 
-def _archive(store, name, day=None):
+def _exchange(candidate, target):
+    """Atomically publish a verified directory. The old bundle moves to the temporary path."""
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    src, dst = os.fsencode(candidate), os.fsencode(target)
+    if hasattr(libc, "renameat2"):
+        result = libc.renameat2(-100, src, -100, dst, 2)  # AT_FDCWD, RENAME_EXCHANGE
+    elif hasattr(libc, "renamex_np"):
+        result = libc.renamex_np(src, dst, 2)  # macOS RENAME_SWAP
+    else:
+        raise OSError("当前平台不支持原子交换备份目录")
+    if result:
+        raise OSError(ctypes.get_errno(), "无法原子更新回执备份")
+
+
+def _check_receipts(previous, candidate, day):
+    """Never erase a prior claim or replace a terminal delivery with a retryable state."""
+    def rows(path):
+        with readonly(path) as db:
+            return {(d, slot): (state, attempts, at, payload)
+                    for d, slot, state, attempts, at, payload in db.execute("SELECT * FROM paper_alerts")}
+
+    old, new = rows(previous), rows(candidate)
+    for key in old.keys() | new.keys():
+        if old.get(key) == new.get(key):
+            continue
+        if key[0] != day or key not in new:
+            raise ValueError("日备份回执缺失或跨日变更")
+        if key in old:
+            state, attempts, at, payload = old[key]
+            if (state not in ("sending", "failed") or new[key][1] < attempts
+                    or new[key][2] < at or new[key][3] != payload):
+                raise ValueError("日备份回执倒退或冲突")
+
+
+def _archive(store, name, day=None, *, retry_receipts=True):
     root = store.runtime / "backups"
     root.mkdir(mode=0o700, exist_ok=True)
     target = root / name
-    if target.exists():
+    if target.is_symlink() or (day and name != "daily-" + day):
+        raise ValueError("DBP 备份目标不符")
+    refresh = target.exists()
+    if refresh:
         drill = verify(target)
         manifest = json.loads((target / MANIFEST).read_text())
-        # A later notification receipt must not invalidate a completed close backup.
+        # Only late delivery receipts may justify refreshing an existing day.
         current = ledger(store.path)
         if any(manifest["ledger"].get(k) != current[k] for k in LEDGER if not (day and k == "paper_alerts")):
             raise ValueError("DBP 同名备份与当前账本内容冲突")
-        return dict(path=str(target), restore_drill=drill, ledger=manifest["ledger"])
+        if not day or manifest["ledger"]["paper_alerts"] == current["paper_alerts"]:
+            return dict(path=str(target), restore_drill=drill, ledger=manifest["ledger"])
+        baseline = manifest["ledger"]
     with tempfile.TemporaryDirectory(dir=root, prefix=".building-") as tmp:
         folder = Path(tmp)
         with readonly(store.path) as src, closing(sqlite3.connect(folder / DB)) as dst:
@@ -206,9 +248,18 @@ def _archive(store, name, day=None):
         (folder / MANIFEST).write_text(json.dumps(manifest, indent=2))
         drill = verify(folder)
         current = ledger(store.path)
-        if any(snapshot[k] != current[k] for k in LEDGER if not (day and k == "paper_alerts")):
+        if snapshot != current:
+            if day and retry_receipts and all(snapshot[k] == current[k] for k in LEDGER if k != "paper_alerts"):
+                _check_receipts(folder / DB, store.path, day)
+                return _archive(store, name, day, retry_receipts=False)
             raise ValueError("DBP 备份期间账本有变化")
-        os.rename(folder, target)
+        if refresh:
+            if any(snapshot[k] != baseline[k] for k in LEDGER if k != "paper_alerts"):
+                raise ValueError("DBP 更新回执期间账本有变化")
+            _check_receipts(target / DB, folder / DB, day)
+            _exchange(folder, target)
+        else:
+            os.rename(folder, target)
         return dict(path=str(target), restore_drill=drill, ledger=snapshot)
 
 
@@ -245,6 +296,15 @@ def archive(store, name, *, day=None):
 
 
 def daily_backup(store, day):
+    # The independent observer may still be claiming a newly committed review.
+    # Bound the wait. The scheduled close retry also refreshes late receipts.
+    from .alerts import _reviews
+    for _ in range(10):
+        with readonly(store.path) as conn:
+            sending = conn.execute("SELECT 1 FROM paper_alerts WHERE day=? AND state='sending'", (day,)).fetchone()
+            if not sending and not any(notes for _, notes in _reviews(conn, day)):
+                break
+        time.sleep(.5)
     live.refresh_cache(store.runtime)
     return archive(store, "daily-" + day, day=day)
 

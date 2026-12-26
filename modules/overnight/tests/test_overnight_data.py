@@ -5,11 +5,26 @@ import sqlite3
 import struct
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
+from urllib.error import HTTPError
 import zipfile
 from modules.overnight import data, strategy
 
 
 class DataTests(TestCase):
+    def test_only_first_missing_daily_archive_defers_without_marking_complete(self):
+        with closing(sqlite3.connect(":memory:")) as conn, patch.object(data, "_http") as get:
+            data.init_db(conn)
+            get.side_effect = HTTPError("tdx", 404, "missing", {}, None)
+            result = data.update_daily(conn, "2026-12-25", awaiting_publication=True)
+            self.assertEqual(result["status"], "pending_publication")
+            self.assertFalse(conn.execute("SELECT 1 FROM sessions").fetchone())
+            with self.assertRaises(HTTPError):
+                data.update_daily(conn, "2026-12-25")
+            get.side_effect = HTTPError("tdx", 503, "unavailable", {}, None)
+            with self.assertRaises(HTTPError):
+                data.update_daily(conn, "2026-12-25", awaiting_publication=True)
+
     def test_complete_minute_import_requires_continuous_day(self):
         with closing(sqlite3.connect(":memory:")) as conn:
             data.init_db(conn)

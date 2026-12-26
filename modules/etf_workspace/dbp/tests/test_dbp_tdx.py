@@ -637,6 +637,18 @@ class QfqTests(TdxTestBase):
 
 
 class MinutesTests(TdxTestBase):
+    def test_full_tape_requires_real_morning_close_and_redundant_lunch_marker(self):
+        day = date.today()
+        def bar(hm, vol=200):
+            return dict(datetime=datetime.strptime(f"{day} {hm}", "%Y-%m-%d %H%M"), close=2., vol=vol)
+        rows = [bar(hm) for hm in tdx.SESSION_STAMPS]
+        for vol in (0, 200):
+            tape = tdx._parse_minute_kline(rows[:120] + [bar("1300", vol)] + rows[120:], day, "1500")
+            self.assertEqual(list(tape), list(tdx.SESSION_STAMPS))
+        for extra in ([bar("1300", 100)], [bar("1300"), bar("1300")], [dict(bar("1300"), close=3.)]):
+            with self.assertRaises(ValueError):
+                tdx._parse_minute_kline(rows[:120] + extra + rows[120:], day, "1500")
+
     def test_lunch_label_does_not_poison_earlier_prefix_or_substitute_for_1130(self):
         day = date.today()
         start = datetime.combine(day, datetime.min.time()).replace(hour=9, minute=31)

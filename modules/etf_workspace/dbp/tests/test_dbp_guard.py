@@ -99,13 +99,13 @@ class GuardTests(TestCase):
         day_dir.mkdir(parents=True)
         files = {}
         for name in (backup.DB, "corporate_actions_v1.json", "signal_history_v1.gz"):
-            (day_dir / name).write_bytes(b"test")
+            (day_dir / name).write_bytes(self.store.path.read_bytes() if name == backup.DB else b"test")
             files[name] = backup.digest(day_dir / name)
         manifest = dict(session=DAY, strategy=live.VERSION, ledger={"daily_plans": [0]}, files=files)
         (day_dir / "manifest.json").write_text(json.dumps(manifest))
         (day_dir / backup.DB).write_bytes(b"corrupted")
         self.assertEqual(self.keys("15:29"), {"dbp:backup", "dbp:incomplete"})
-        (day_dir / backup.DB).write_bytes(b"test")
+        (day_dir / backup.DB).write_bytes(self.store.path.read_bytes())
         self.assertEqual(self.keys("15:30"), {"dbp:incomplete"})
         self.store.event("task_failure", {"job": "daily_backup"}, DAY)
         self.assertEqual(self.keys("15:30"), {"dbp:backup", "dbp:incomplete"})
@@ -114,7 +114,7 @@ class GuardTests(TestCase):
         with self.store.tx() as c:
             c.execute("INSERT INTO paper_alerts VALUES(?,'review:close','unknown',1,?,'private')", (DAY, DAY))
             c.execute("DELETE FROM account_snapshots")
-        self.assertEqual(self.keys("15:31"), {"dbp:snapshot", "dbp:delivery", "dbp:incomplete"})
+        self.assertEqual(self.keys("15:31"), {"dbp:snapshot", "dbp:delivery", "dbp:incomplete", "dbp:backup"})
 
     def test_missing_close_when_paused_with_overnight_exposure(self):
         self.store.update_risk(paused=1)

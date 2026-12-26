@@ -610,17 +610,11 @@ def currency(s, day=None):
 
 
 def _cboe_close(day):
-    # Cboe US options holiday schedule, including Dec 24 2026 (notice 62780).
-    session = date.fromisoformat(day)
+    """Cboe US index close timestamp, using the same cash close + 15 minutes."""
+    session = _us_date(day)
     if not us_trading_day(session):
         raise ValueError("美股休市日无指数收盘")
-    thanksgiving = _nth_weekday(session.year, 11, 3, 4)
-    early = session == thanksgiving + timedelta(days=1) or (session.month, session.day) in {
-        (7, 3), (12, 24)
-    }
-    return datetime.fromisoformat(day + ("T13:15" if early else "T16:15")).replace(
-        tzinfo=ZoneInfo("America/New_York")
-    )
+    return us_session_available(session)
 
 
 def vix_close(rows, expected, *, read=None, symbol="VIX"):
@@ -740,6 +734,23 @@ def _observed(d):
     return d
 
 
+# Full-day NYSE closures outside the recurring holiday rules.
+US_UNSCHEDULED_CLOSURES = frozenset({
+    date(2001, 9, 11), date(2001, 9, 12), date(2001, 9, 13), date(2001, 9, 14),
+    date(2004, 6, 11),  # Reagan day of mourning
+    date(2007, 1, 2),  # Ford day of mourning
+    date(2012, 10, 29), date(2012, 10, 30),  # Hurricane Sandy
+    date(2018, 12, 5),  # George H.W. Bush day of mourning
+    date(2025, 1, 9),  # Jimmy Carter day of mourning
+})
+
+
+def _us_date(day):
+    if isinstance(day, date):
+        return date(day.year, day.month, day.day)
+    return date.fromisoformat(day)
+
+
 @lru_cache(maxsize=32)
 def us_holidays(year):
     """NYSE full-day holidays. New Year's Day on Saturday is not observed on Friday."""
@@ -759,16 +770,17 @@ def us_holidays(year):
     holidays.add(_nth_weekday(year, 9, 0, 1))  # Labor Day
     holidays.add(_nth_weekday(year, 11, 3, 4))  # Thanksgiving
     holidays.add(_observed(date(year, 12, 25)))
+    holidays.update(d for d in US_UNSCHEDULED_CLOSURES if d.year == year)
     return frozenset(holidays)
 
 
 def us_trading_day(day):
-    d = day if isinstance(day, date) else date.fromisoformat(day)
+    d = _us_date(day)
     return d.weekday() < 5 and d not in us_holidays(d.year)
 
 
 def prior_us_session(day):
-    d = date.fromisoformat(day) - timedelta(days=1)
+    d = _us_date(day) - timedelta(days=1)
     while not us_trading_day(d):
         d -= timedelta(days=1)
     return d.isoformat()
@@ -776,28 +788,38 @@ def prior_us_session(day):
 
 EARLY_SESSION_CLOSE = clock_time(13, 0)
 REGULAR_SESSION_CLOSE = clock_time(16, 0)
+US_SESSION_DATA_DELAY = timedelta(minutes=15)
 
 
 @lru_cache(maxsize=32)
 def us_early_closes(year):
-    """NYSE 13:00 ET early closes. Full-day holidays stay in us_holidays."""
-    days = {_nth_weekday(year, 11, 3, 4) + timedelta(days=1)}  # Friday after Thanksgiving
-    if date(year, 12, 25).weekday() < 5:  # Christmas observed on the day itself
-        days.add(date(year, 12, 24))
-    if date(year, 7, 4).weekday() != 0:  # a Monday July 4 has no early-close eve
-        day = _observed(date(year, 7, 4)) - timedelta(days=1)
-        while not us_trading_day(day):
-            day -= timedelta(days=1)
-        days.add(day)
-    return frozenset(d for d in days if us_trading_day(d))
+    """NYSE 13:00 ET early closes on trading days: Jul 3, Dec 24, day after Thanksgiving."""
+    thanksgiving = _nth_weekday(year, 11, 3, 4)
+    candidates = {
+        date(year, 7, 3),
+        date(year, 12, 24),
+        thanksgiving + timedelta(days=1),
+    }
+    return frozenset(d for d in candidates if us_trading_day(d))
 
 
 def us_session_close(day):
     """Official NYSE regular-session close time for a trading day."""
-    d = day if isinstance(day, date) else date.fromisoformat(day)
+    d = _us_date(day)
     if not us_trading_day(d):
         raise ValueError('非美股交易日 '+str(d))
     return EARLY_SESSION_CLOSE if d in us_early_closes(d.year) else REGULAR_SESSION_CLOSE
+
+
+def us_session_available(day):
+    """Uniform CBOE/cash data availability time: NYSE close + 15 minutes.
+
+    Historical bars may carry non-session dates; those fall back to the regular
+    close + 15 bound instead of raising so archived rows remain comparable.
+    """
+    d = _us_date(day)
+    close = us_session_close(d) if us_trading_day(d) else REGULAR_SESSION_CLOSE
+    return datetime.combine(d, close, ZoneInfo("America/New_York")) + US_SESSION_DATA_DELAY
 
 
 OVERSEAS_EQUITY_VOL = ("QQQ", "SPY", "VIX", "VIX3M", "VIX9D", "VXN")

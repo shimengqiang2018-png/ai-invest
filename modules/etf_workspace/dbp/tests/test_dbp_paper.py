@@ -624,13 +624,85 @@ class PaperTests(TestCase):
         self.assertNotIn("started", [r["status"] for r in legacy if r["job"] == "preopen"])
         preopen_fail = next(row for row in legacy if row["job"] == "open")
         self.assertEqual(preopen_fail["summary"]["reason"], "stale")
-        audit.task_end(self.store, DAY, "preopen", "ok", elapsed_ms=9, orders=2)
+        audit.task_end(self.store, DAY, "preopen", "ok", elapsed_ms=7, orders=2, run_id="r1")
         with self.store.connect() as conn:
             rows = audit.executions(conn, DAY, 100)
         preopen = [row for row in rows if row["job"] == "preopen"]
-        self.assertEqual(len(preopen), 1)
-        self.assertEqual(preopen[0]["status"], "ok")
-        self.assertEqual(preopen[0]["summary"]["orders"], 2)
+        self.assertEqual(sorted(row["status"] for row in preopen), ["duplicate", "holiday", "ok"])
+        canonical = next(row for row in preopen if row["status"] == "ok")
+        self.assertEqual(canonical["summary"]["orders"], 2)
+        self.assertNotIn("started", [row["status"] for row in preopen])
+
+    def test_executions_keep_alert_errors_and_other_run_failures(self):
+        audit.task_end(self.store, DAY, "alerts", "started", elapsed_ms=1, run_id="a1")
+        audit.record(self.store, DAY, "alert_error", run_id="a1", slot="0933", reason="tick failed", elapsed_ms=2)
+        audit.store_event(self.store, DAY, "phase_start", phase="open", run_id="r1")
+        audit.record(
+            self.store, DAY, "paper_fail_closed", phase="open", status="fail_closed",
+            reason="first", run_id="r1", elapsed_ms=11,
+        )
+        audit.store_event(self.store, DAY, "phase_start", phase="open", run_id="r2")
+        audit.task_end(self.store, DAY, "open", "ok", elapsed_ms=12, orders=1, run_id="r2")
+        audit.store_event(self.store, DAY, "phase_start", phase="followup", run_id="r3")
+        with self.store.connect() as conn:
+            rows = audit.executions(conn, DAY, 100)
+        alerts = [row for row in rows if row["job"] == "alerts"]
+        self.assertEqual([row["status"] for row in alerts], ["error", "started"])
+        self.assertEqual(alerts[0]["summary"]["reason"], "tick failed")
+        opens = [row for row in rows if row["job"] == "open"]
+        self.assertEqual([row["status"] for row in opens], ["ok", "fail_closed"])
+        self.assertEqual(opens[1]["summary"]["reason"], "first")
+        self.assertNotIn("started", [row["status"] for row in opens])
+        self.assertEqual(
+            [row["status"] for row in rows if row["job"] == "followup"], ["started"]
+        )
+
+    def test_executions_correlate_legacy_task_end_without_run_id(self):
+        audit.record(
+            self.store, DAY, "paper_fail_closed", phase="open", status="fail_closed",
+            reason="stale", run_id="r1", elapsed_ms=11,
+        )
+        audit.record(
+            self.store, DAY, "paper_fail_closed", phase="open", status="fail_closed",
+            reason="other", run_id="r2", elapsed_ms=12,
+        )
+        audit.task_end(self.store, DAY, "open", "fail_closed", elapsed_ms=11, reason="stale")
+        with self.store.connect() as conn:
+            rows = audit.executions(conn, DAY, 100)
+        opens = [row for row in rows if row["job"] == "open"]
+        self.assertEqual([row["status"] for row in opens], ["fail_closed", "fail_closed"])
+        self.assertEqual(
+            sorted(row["summary"]["reason"] for row in opens), ["other", "stale"]
+        )
+
+    def test_executions_mark_reconcile_and_minute_revision(self):
+        audit.store_event(
+            self.store, DAY, "phase_start", phase="close", run_id="rec1", reconcile=True
+        )
+        audit.record(
+            self.store, DAY, "paper_close", phase="close", run_id="rec1", reconcile=True,
+            blocked=["minute_revision"],
+        )
+        audit.task_end(
+            self.store, DAY, "reconcile", "ok", run_id="rec1", blocked=["minute_revision"]
+        )
+        with self.store.connect() as conn:
+            rows = audit.executions(conn, DAY, 100)
+        self.assertEqual([(row["job"], row["status"]) for row in rows], [("reconcile", "ok")])
+        self.assertIn("minute_revision", rows[0]["summary"]["blocked"])
+
+    def test_scheduler_main_reconcile_task_end_is_not_plain_close(self):
+        self.log_root()
+        audit.setup("scheduler")
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(
+            scheduler, "reconcile",
+            return_value=dict(status="ok", phase="close", orders=[], fills=0, blocked=[]),
+        ):
+            scheduler.main(["--reconcile", "--date", DAY, "--runtime", str(self.store.runtime)])
+        with self.store.connect() as conn:
+            rows = audit.executions(conn, DAY, 100)
+        self.assertEqual([(row["job"], row["status"]) for row in rows], [("reconcile", "ok")])
 
     def test_logs_api_returns_execution_history(self):
         audit.setup("web")

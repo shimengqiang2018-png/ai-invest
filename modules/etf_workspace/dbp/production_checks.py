@@ -36,11 +36,15 @@ def _units(command):
     return units
 
 
-def _backup_present(runtime, day):
+def _backup_present(runtime, day, conn):
     folder = runtime / "backups" / ("daily-" + day)
     try:
-        return backup.verify_files(folder)["session"] == day
-    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        if backup.verify_files(folder)["session"] != day:
+            return False
+        sql = "SELECT slot,state,attempts,updated_at,payload FROM paper_alerts WHERE day=? ORDER BY slot"
+        with backup.readonly(folder / backup.DB) as archived:
+            return archived.execute(sql, (day,)).fetchall() == [tuple(row) for row in conn.execute(sql, (day,))]
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, IndexError, AttributeError):
         return False
 
 
@@ -123,8 +127,8 @@ def _ledger(conn, now, runtime, issue):
                 "SELECT 1 FROM events WHERE plan_date=? AND event_type='daily_backup_ok'", (day,)
             ).fetchone()
             last_failed = (progress["error"] or {}).get("job") == "daily_backup"
-            if not ok or last_failed or not _backup_present(runtime, day):
-                report("backup", "日备份未通过", f"{day} 请核对恢复演练记录、清单和备份文件")
+            if not ok or last_failed or not _backup_present(runtime, day, conn):
+                report("backup", "日备份未通过", f"{day} 请核对恢复演练记录、归档清单和提醒回执")
     if phases and {"stale_data", "no_data_coverage"}.intersection(progress["reasons"]):
         report("coverage", "窗口行情缺失或过期", day)
     failed = conn.execute(

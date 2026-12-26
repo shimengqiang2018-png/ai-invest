@@ -430,6 +430,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def orders(self, day, q):
         with self.store.connect() as c:
+            reviewed = c.execute(
+                "SELECT resolved_at FROM paper_obligations WHERE day=? AND phase='review'", (day,)
+            ).fetchone()
             rows = c.execute(
                 "SELECT phase,payload FROM paper_windows WHERE day=? ORDER BY created_at", (day,)
             ).fetchall()
@@ -444,6 +447,7 @@ class Handler(BaseHTTPRequestHandler):
                     receipts=len(z["fills"]),
                     unverified=z.get("unverified", 0),
                     complete=z.get("complete"),
+                    reviewed=bool(phase == "close" and reviewed and reviewed[0]),
                     blocked=z.get("blocked", []),
                 )
             )

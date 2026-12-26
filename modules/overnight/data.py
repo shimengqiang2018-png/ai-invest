@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import struct
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import zipfile
 
@@ -150,7 +151,7 @@ def _baostock_daily_records(path, day):
             yield code, close, volume, amount
 
 
-def update_daily(conn, day, archive=None, baostock_csv=None):
+def update_daily(conn, day, archive=None, baostock_csv=None, *, awaiting_publication=False):
     day = date.fromisoformat(day).isoformat()
     status = conn.execute("SELECT daily_complete FROM sessions WHERE day=?", (day,)).fetchone()
     if status and status[0]:
@@ -161,8 +162,14 @@ def update_daily(conn, day, archive=None, baostock_csv=None):
         rows = [(day, *row) for row in _baostock_daily_records(baostock_csv, day)]
     else:
         source = "TDX"
-        content = (Path(archive).read_bytes() if archive else
-                   _http(TDX_URL.format(day.replace("-", "")), timeout=45))
+        try:
+            content = (Path(archive).read_bytes() if archive else
+                       _http(TDX_URL.format(day.replace("-", "")), timeout=45))
+        except HTTPError as exc:
+            if exc.code != 404 or not awaiting_publication:
+                raise
+            return {"day": day, "status": "pending_publication", "source": source,
+                    "reason": "通达信日线包尚未发布（HTTP 404），等待18:05重试"}
         rows = [(day, *row) for row in _daily_records(content, day)]
     if len(rows) < 1500:
         raise ValueError(f"{source} 主板非风险警示样本不足，取消落库")

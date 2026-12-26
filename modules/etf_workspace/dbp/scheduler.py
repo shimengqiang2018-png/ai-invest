@@ -277,7 +277,8 @@ def _plan_meta(plan):
     }
 
 
-def minute_revisions(prior, tapes, *, day=None, auction=None, equivalent=None, halts_by_symbol=None):
+def minute_revisions(prior, tapes, *, day=None, auction=None, equivalent=None, halts_by_symbol=None,
+                     unchanged_holdings=False):
     """Each window retains its own complete tape. Never compare only the portfolio NAV."""
     changes = []
     for phase, record in prior.items():
@@ -297,13 +298,21 @@ def minute_revisions(prior, tapes, *, day=None, auction=None, equivalent=None, h
                     equivalent.append(dict(phase=phase, symbol=symbol, old_source=original["source"],
                                            source=source, auction_shares=auction["prints"][symbol][1]))
                 continue
-            if (not changed and symbol in (halts_by_symbol or {})
+            if (symbol in (halts_by_symbol or {})
                     and {source, original.get("source")} == {"tdx", "tencent"}):
                 halts.verify(halts_by_symbol[symbol], symbol, day)
-                if equivalent is not None:
-                    equivalent.append(dict(phase=phase, symbol=symbol, old_source=original["source"],
-                                           source=source, reason="verified_halt_identical_bars"))
-                continue
+                # Volume can change fills. Only accept a one-lot boundary difference
+                # for a verified, entirely idle book with no possible follow-up.
+                idle_boundary = (
+                    unchanged_holdings and phase == "followup" and sorted(changed) == ["1031", "1032"]
+                    and data.reopening_equivalent(original, bars)
+                )
+                if not changed or idle_boundary:
+                    if equivalent is not None:
+                        reason = "reopening_lot_boundary" if idle_boundary else "verified_halt_identical_bars"
+                        equivalent.append(dict(phase=phase, symbol=symbol, old_source=original["source"],
+                                               source=source, reason=reason))
+                    continue
             if changed or source != original.get("source"):
                 changes.append(dict(phase=phase, symbol=symbol, minutes=changed,
                                     old_source=original.get("source"), source=source))
@@ -406,8 +415,14 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         raw = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
         record.update(sha256=hashlib.sha256(raw.encode()).hexdigest(), fetched_at=now_iso())
     equivalent = []
+    unchanged_holdings = (
+        phase == "close" and not valuation_only and not old and plan["opening"] == plan.get("wanted")
+        and all(w and w.get("orders") == [] and w.get("fills") == []
+                for w in (preopen_record, *prior.values()))
+    )
     revisions = [] if minute_fallback else minute_revisions(
-        prior, tapes, day=day, auction=opening, equivalent=equivalent, halts_by_symbol=plan.get("halts")
+        prior, tapes, day=day, auction=opening, equivalent=equivalent, halts_by_symbol=plan.get("halts"),
+        unchanged_holdings=unchanged_holdings,
     )
     for name, record in prior.items():
         if record and (record.get("revised") or "minute_revision" in (record.get("blocked") or [])):
@@ -651,16 +666,17 @@ def _commit(store, day, phase, result, reconcile=False):
 def _run(store, day, phase, do_notify=True, reconcile=False):
     started = monotonic()
     run_id = uuid4().hex[:12]
+    audit_fields = {"reconcile": True} if reconcile else {}
     context = {}
     guard_checked = False
-    audit.log("phase_start", day=day, phase=phase, run_id=run_id, status="start")
+    audit.log("phase_start", day=day, phase=phase, run_id=run_id, status="start", **audit_fields)
     audit.text("phase_start", day=day, phase=phase, run_id=run_id, status="start")
     try:
         store.initialize()
         now = now_cn() if reconcile else _guard(day, phase)
         guard_checked = True
         audit.store_event(
-            store, day, "phase_start", phase=phase, run_id=run_id, status="start"
+            store, day, "phase_start", phase=phase, run_id=run_id, status="start", **audit_fields
         )
         with store.connect() as conn:
             existing = _record(conn, day, phase)
@@ -670,10 +686,11 @@ def _run(store, day, phase, do_notify=True, reconcile=False):
                     run_id=run_id,
                     status="duplicate",
                     elapsed_ms=audit.elapsed(started),
+                    **audit_fields,
                 )
                 audit.record(store, day, "duplicate", **details)
                 audit.text("phase_duplicate", day=day, **details)
-                return {"status": "duplicate", "orders": []}
+                return dict(status="duplicate", orders=[], phase=phase, run_id=run_id)
             valuation = _available(conn, day, phase, reconcile=reconcile)
         result = (
             _start(store, day, context)
@@ -688,7 +705,7 @@ def _run(store, day, phase, do_notify=True, reconcile=False):
         ):
             audit.log("phase_skipped", day=day, phase=phase, run_id=run_id, reason=message)
             audit.text("phase_skipped", day=day, phase=phase, run_id=run_id, reason=message)
-            return {"status": "fail_closed", "error": message, "orders": [], "skipped": True}
+            return {"status": "fail_closed", "phase": phase, "run_id": run_id, "error": message, "orders": [], "skipped": True}
         details = dict(
             phase=phase,
             status="fail_closed",
@@ -697,6 +714,7 @@ def _run(store, day, phase, do_notify=True, reconcile=False):
             locked=_lock_error(exc),
             run_id=run_id,
             elapsed_ms=audit.elapsed(started),
+            **audit_fields,
         )
         for key, value in context.items():
             if value is not None:
@@ -719,7 +737,7 @@ def _run(store, day, phase, do_notify=True, reconcile=False):
             reason=message,
         )
         _failure_alert(store, day, phase, message, run_id, started, notify=do_notify)
-        return {"status": "fail_closed", "error": message, "orders": []}
+        return {"status": "fail_closed", "phase": phase, "run_id": run_id, "error": message, "orders": []}
     if out["status"] == "ok":
         if phase == "preopen" and result["plan"].get("checkpoint_version"):
             try:
@@ -727,7 +745,7 @@ def _run(store, day, phase, do_notify=True, reconcile=False):
             except Exception as exc:
                 audit.log("signal_cache_refresh_failed", day=day, run_id=run_id, reason=exception_text(exc))
         try:
-            audit.settlement(store, day, phase, result, started, run_id)
+            audit.settlement(store, day, phase, result, started, run_id, reconcile=reconcile)
         except Exception as exc:
             audit.log(
                 "audit_failure",
@@ -742,10 +760,11 @@ def _run(store, day, phase, do_notify=True, reconcile=False):
             run_id=run_id,
             status="duplicate",
             elapsed_ms=audit.elapsed(started),
+            **audit_fields,
         )
         audit.record(store, day, "duplicate", **details)
         audit.text("phase_duplicate", day=day, **details)
-    return out
+    return dict(out, phase=phase, run_id=run_id)
 
 
 def preopen(store, day, do_notify=True):
@@ -863,7 +882,7 @@ def main(argv=None):
     started = monotonic()
     day = args.date or now_cn().date().isoformat()
     audit.log("task_start", job=job, date=args.date)
-    recorded = False
+    backup_run_id = None
     try:
         if args.ack_revision:
             result = acknowledge_revision(Store(args.runtime), args.date, json.loads(args.evidence.read_text()))
@@ -872,34 +891,42 @@ def main(argv=None):
         else:
             result = run(args.job, args.date, args.runtime, do_notify=not args.no_notify)
         try:
-            task_job = result.get("phase") if result.get("phase") in PHASES + ("auction",) else job
+            task_job = (
+                result.get("phase")
+                if job != "reconcile" and result.get("phase") in PHASES + ("auction",)
+                else job
+            )
             audit.task_end(
                 Store(args.runtime), day, task_job, result.get("status", "ok"), started,
-                **_task_summary(result),
+                run_id=result.get("run_id"), **_task_summary(result),
             )
         except Exception:
             pass
-        recorded = True
         if (job in ("close", "reconcile") and result["status"] in ("ok", "duplicate")
                 and os.getenv("ETF_DBP_DAILY_BACKUP") == "1"):
             from .backup import daily_backup
 
             job = "daily_backup"
             backup_started = monotonic()
+            backup_run_id = uuid4().hex[:12]
             store = Store(args.runtime)
             day = args.date or now_cn().date().isoformat()
             try:
                 daily_backup(store, day)
             except Exception as exc:
-                audit.task_end(store, day, job, "error", backup_started, reason=exception_text(exc, 300))
+                audit.task_end(
+                    store, day, job, "error", backup_started,
+                    run_id=backup_run_id, reason=exception_text(exc, 300),
+                )
                 raise
-            audit.store_event(store, day, "daily_backup_ok", job=job)
-            audit.task_end(store, day, job, "ok", backup_started)
+            audit.store_event(store, day, "daily_backup_ok", job=job, run_id=backup_run_id)
+            audit.task_end(store, day, job, "ok", backup_started, run_id=backup_run_id)
     except Exception as exc:
         reason = exception_text(exc, 300)
         audit.log("task_failure", job=job, date=args.date, reason=reason)
         audit.text("task_failure", job=job, date=args.date, reason=reason)
         day = args.date or now_cn().date().isoformat()
+        failure_run_id = backup_run_id or uuid4().hex[:12]
         try:
             store = Store(args.runtime)
             store.initialize()
@@ -908,12 +935,13 @@ def main(argv=None):
                 day,
                 "task_failure",
                 job=job,
+                run_id=failure_run_id,
                 reason=reason,
             )
-            if not recorded:
-                audit.task_end(store, day, job, "error", started, reason=reason)
+            if not backup_run_id:
+                audit.task_end(store, day, job, "error", started, run_id=failure_run_id, reason=reason)
             _failure_alert(
-                store, day, job, reason, uuid4().hex[:12], monotonic(),
+                store, day, job, reason, failure_run_id, monotonic(),
                 notify=not args.no_notify,
             )
         except Exception:

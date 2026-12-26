@@ -1,5 +1,6 @@
 """Structured DBP execution records. Daily logs are a short-lived copy of the SQLite evidence."""
 
+from datetime import datetime
 import json
 import logging
 import socket
@@ -85,9 +86,11 @@ def record(store, day, event, **fields):
     store_event(store, day, event, **fields)
 
 
-def task_end(store, day, job, status, started=None, **fields):
+def task_end(store, day, job, status, started=None, run_id=None, **fields):
     """Record one unified task execution row (scheduled jobs and long-running services)."""
     details = dict(fields)
+    if run_id is not None:
+        details["run_id"] = run_id
     if started is not None:
         details.setdefault("elapsed_ms", elapsed(started))
     record(store, day, "task_end", job=job, status=status, **details)
@@ -114,12 +117,20 @@ def _summary(detail):
     return out
 
 
+def _time_gap(left, right):
+    try:
+        return abs((datetime.fromisoformat(left) - datetime.fromisoformat(right)).total_seconds())
+    except (TypeError, ValueError):
+        return float("inf")
+
+
 def executions(conn, day, limit=100):
     """Task execution rows for one date, normalized from task_end and legacy events.
 
-    Historical dates written before task_end existed are projected from the
-    existing paper_*/prefetch_*/task_failure events. When a job already has
-    task_end rows on the day, its legacy events are skipped to avoid duplicates.
+    A task_end replaces only the legacy terminal event of the same run: matched
+    by run_id, or matching job/status/reason and nearby timestamp for older
+    events written before task_end carried run_id. Failures, alert errors and
+    unfinished phase_start rows from other runs on the same day stay visible.
     """
     rows = []
     starts = {}
@@ -164,8 +175,11 @@ def executions(conn, day, limit=100):
             continue
         if not job:
             continue
-        if detail.get("run_id"):
-            terminal_runs.add(detail["run_id"])
+        if detail.get("reconcile") and job == "close":
+            job = "reconcile"
+        run_id = detail.get("run_id")
+        if run_id and event != "alert_error":
+            terminal_runs.add(run_id)
         rows.append(dict(
             id=row_id,
             at=created,
@@ -175,29 +189,53 @@ def executions(conn, day, limit=100):
             elapsed_ms=elapsed_ms if isinstance(elapsed_ms, (int, float)) else None,
             summary=_summary(detail),
             _new=new,
+            _event=event,
+            _run_id=run_id,
+            _reason=detail.get("reason"),
         ))
+    completed = {(r["job"], r["_run_id"]) for r in rows if r["_new"] and r["_run_id"]}
+    covered = {r["id"] for r in rows if not r["_new"] and r["_event"] != "alert_error"
+               and (r["job"], r["_run_id"]) in completed}
+    for end in (row for row in rows if row["_new"] and not row["_run_id"]):
+        candidates = [
+            (_time_gap(row["at"], end["at"]), -row["id"])
+            for row in rows
+            if not row["_new"]
+            and row["id"] not in covered
+            and row["_event"] != "alert_error"
+            and row["job"] == end["job"]
+            and row["status"] == end["status"]
+            and row["_reason"] == end["_reason"]
+            and row["id"] < end["id"]
+            and _time_gap(row["at"], end["at"]) <= 2
+        ]
+        if candidates:
+            covered.add(-min(candidates)[1])
+    rows = [row for row in rows if row["_new"] or row["id"] not in covered]
     for run_id, (row_id, created, detail) in starts.items():
         if run_id in terminal_runs:
             continue
+        job = detail.get("phase") or "phase"
+        if detail.get("reconcile") and job == "close":
+            job = "reconcile"
         rows.append(dict(
             id=row_id,
             at=created,
             day=day,
-            job=detail.get("phase") or "phase",
+            job=job,
             status="started",
             elapsed_ms=None,
             summary={},
             _new=False,
         ))
-    new_jobs = {row["job"] for row in rows if row["_new"]}
-    rows = [row for row in rows if row["_new"] or row["job"] not in new_jobs]
     rows.sort(key=lambda row: row["id"], reverse=True)
     for row in rows:
-        row.pop("_new", None)
+        for key in ("_new", "_event", "_run_id", "_reason"):
+            row.pop(key, None)
     return rows[: max(1, int(limit))]
 
 
-def settlement(store, day, phase, result, started, run_id):
+def settlement(store, day, phase, result, started, run_id, reconcile=False):
     plan = result.get("plan", {})
     details = dict(
         run_id=run_id,
@@ -235,6 +273,8 @@ def settlement(store, day, phase, result, started, run_id):
     for field in ("equivalent_auctions", "revision_details", "excluded", "minute_fallback", "valuation_only"):
         if result.get(field):
             details[field] = result[field]
+    if reconcile:
+        details["reconcile"] = True
     record(store, day, "paper_" + phase, **details)
     summary = dict(
         day=day,

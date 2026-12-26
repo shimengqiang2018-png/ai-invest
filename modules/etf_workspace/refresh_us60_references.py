@@ -1,7 +1,8 @@
 """Maintain fixed-60 close histories as a verified pair on a data host."""
 
 import argparse
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
+from http.client import HTTPException
 from decimal import Decimal
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -12,7 +13,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from . import us_reference_fixed60 as policy
-from .dbp.strategy.feeds import prior_us_session, us_session_close
+from .dbp.strategy.feeds import prior_us_session, us_session_available, us_session_close
 
 
 def _verify_history(symbol, prior, candidate, cutoff):
@@ -59,11 +60,45 @@ def _sina_close(symbol, cutoff):
             'source': url, 'timestamp': fields[25]}
 
 
+def _sina_daily_close(symbol, cutoff):
+    """Independent end-of-day proof when the live quote endpoint is unavailable."""
+    previous = prior_us_session(cutoff)
+    rows, url = policy.sina_us_daily(symbol)
+    pair = [r for r in rows if r['d'] in (previous, cutoff)]
+    if [r['d'] for r in pair] != [previous, cutoff]:
+        raise ValueError('新浪日线缺少相邻交易日或日期重复 '+symbol)
+    prices = []
+    for row in pair:
+        low, price, high, volume = (Decimal(str(row[k])) for k in ('l', 'c', 'h', 'v'))
+        if (not all(x.is_finite() for x in (low, price, high, volume))
+                or not 0 < low <= price <= high or volume <= 0):
+            raise ValueError('新浪日线价格或成交量异常 '+symbol)
+        prices.append(price)
+    factors, factor_url = policy.sina_us_factors(symbol)
+    if len({r['d'] for r in factors}) != len(factors):
+        raise ValueError('新浪复权因子日期重复 '+symbol)
+    def factor(day):
+        row = next((r for r in reversed(factors) if r['d'] <= day), None)
+        if not row:
+            raise ValueError('新浪复权因子缺失 '+symbol)
+        scale, cash = Decimal(str(row['f'])), Decimal(str(row['c']))
+        if not scale.is_finite() or scale <= 0 or not cash.is_finite():
+            raise ValueError('新浪复权因子无效 '+symbol)
+        return scale, cash
+    f0, c0 = factor(previous)
+    f1, c1 = factor(cutoff)
+    dividend = c1 - c0
+    if f0 != 1 or f1 != 1 or not 0 <= dividend < prices[0]:
+        raise ValueError('新浪日线存在未核实的拆股或分红 '+symbol)
+    return {'date': cutoff, 'close': str(prices[1]), 'previous': str(prices[0]-dividend),
+            'source': url, 'factor_source': factor_url, 'dividend': str(dividend),
+            'raw_previous': str(prices[0]), 'via': 'daily'}
+
+
 def _domestic_update(symbol, prior, cutoff, now):
     """Maintenance only. Rebase prior levels uniformly for a confirmed cash event."""
     anchor = prior['bars'][-1]
-    close = (datetime.combine(date.fromisoformat(cutoff), us_session_close(cutoff),
-                              ZoneInfo('America/New_York')) + timedelta(minutes=15))
+    close = us_session_available(cutoff)
     if now <= close or anchor['date'] >= cutoff:
         raise ValueError('国内更新要求已收盘且晚于当前快照')
     if anchor['date'] != prior_us_session(cutoff):
@@ -76,11 +111,16 @@ def _domestic_update(symbol, prior, cutoff, now):
             raise ValueError('国内更新缺少前一交易日')
         prior = {**prior, 'bars': previous_bars}
     tencent = policy.tencent_session(symbol, cutoff)
-    sina = _sina_close(symbol, cutoff)
+    try:
+        sina = _sina_close(symbol, cutoff)
+    except (OSError, HTTPException):
+        # Never bypass an inconsistent quote, only a transport failure.
+        sina = _sina_daily_close(symbol, cutoff)
     previous = Decimal(str(anchor['raw_close'])).quantize(Decimal('0.01'))
     cash = Decimal(tencent['dividend'])
     ex_price = Decimal(sina['previous'])
     if (not 0 <= cash < previous or Decimal(tencent['close']) != Decimal(sina['close'])
+            or ('dividend' in sina and abs(Decimal(sina['dividend']) - cash) > Decimal('0.0005'))
             or abs(ex_price - Decimal(tencent['previous'])) > Decimal('0.005')
             or abs(previous - cash - ex_price) > Decimal('0.0005')):
         raise ValueError('腾讯与新浪的收盘、除息前收或现金分红不符 '+symbol)
@@ -107,7 +147,9 @@ def refresh(target, now, path, *, domestic=False):
         policy._check_known_actions(previous[symbol], candidate, cutoff)
         # Enforce the same Sina overlap and factor checks as production, before
         # replacing either symbol. Domestic updates carry both original sources.
-        policy.foreign_from_seed(symbol, target, now, archive=candidate)
+        checked = policy.foreign_from_seed(symbol, target, now, archive=candidate)
+        if checked['bars'][-1]['date'] != cutoff:
+            raise ValueError('海外快照未核验至目标交易日 '+symbol)
         updated[symbol] = candidate
     if [r['date'] for r in updated['QQQ']['bars']] != [r['date'] for r in updated['SPY']['bars']]:
         raise ValueError('两份海外参考交易日不一致')

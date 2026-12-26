@@ -715,12 +715,12 @@ def _parse_minute_kline(bars, day, cutoff=None, *, halt=None):
         if stamp.date().isoformat() != day_stamp:
             continue
         hm = stamp.strftime("%H%M")
-        # During lunch some stations label the last morning row 13:00.
-        # Ignore it for a morning prefix only. Never relabel it as 11:30:
-        # an actual 11:30 row is required when that is the requested cutoff.
+        # Lunch markers cannot supply a missing 11:30. For a full tape allow
+        # only one redundant marker after an independently timestamped 11:30.
         if hm == "1300" and cutoff and cutoff <= "1130":
             continue
-        if hm not in SESSION_STAMPS:
+        lunch = hm == "1300" and last == "1130"
+        if hm not in SESSION_STAMPS and not lunch:
             raise ValueError(f"TDX 1分钟K线时间异常 {hm}")
         if last is not None and hm <= last:
             raise ValueError("TDX 1分钟K线乱序或重复")
@@ -734,7 +734,13 @@ def _parse_minute_kline(bars, day, cutoff=None, *, halt=None):
             raise ValueError("TDX 1分钟K线价格无效")
         if not math.isfinite(volume) or volume < 0:
             raise ValueError("TDX 1分钟K线成交量无效")
-        out[hm] = (round(close, 4), feeds._minute_shares(volume))
+        row = (round(close, 4), feeds._minute_shares(volume))
+        if lunch:
+            price, shares = out["1130"]
+            if row[0] != price or row[1] not in (0, shares):
+                raise ValueError("TDX 13:00 午间标记与11:30行情冲突")
+            continue
+        out[hm] = row
     if not out:
         raise ValueError(f"TDX 1分钟K线缺少 {day_stamp}")
     limit = cutoff or ("1500" if day < date.today() else last)

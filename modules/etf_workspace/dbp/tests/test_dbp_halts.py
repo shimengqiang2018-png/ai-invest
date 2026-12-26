@@ -137,6 +137,22 @@ class HaltTests(TestCase):
             self.bars["1031"] = (2., 1)
             self.assertTrue(scheduler.minute_revisions(prior, fetch("1500"), day=DAY, halts_by_symbol={S: self.proof}))
 
+    def test_one_lot_boundary_requires_verified_idle_book_and_equal_prices_and_total(self):
+        old = {k: v for k, v in self.bars.items() if k <= "1032"}
+        prior = {"followup": {"evidence": {S: {"source": "tdx", "bars": old}}}}
+        rows = feeds.MinuteTape(self.bars, source="tencent")
+        rows.update({"1031": (2., 9999900), "1032": (2., 10000100)})
+        def revisions(idle=True, proof=True):
+            return scheduler.minute_revisions(prior, {S: rows}, day=DAY, unchanged_holdings=idle,
+                                              halts_by_symbol={S: self.proof} if proof else {})
+        self.assertFalse(revisions())
+        self.assertTrue(revisions(idle=False))
+        self.assertTrue(revisions(proof=False))
+        for change in ({"1031": (2.01, 9999900)}, {"1032": (2., 10000200)},
+                       {"1031": (2., 9999800), "1032": (2., 10000200)}, {"1030": (2., 100)}):
+            with patch.dict(rows, change):
+                self.assertTrue(revisions())
+
     def test_halted_symbol_cannot_cross_before_reopening_and_changed_bars_still_block(self):
         case = scenario.SettlementTests()
         case.setUp()

@@ -118,6 +118,20 @@ def auction_equivalent(day, symbol, auction, original, tape):
     return tdx[1] == struct.unpack("<f", struct.pack("<f", combined))[0]
 
 
+def reopening_equivalent(original, tape):
+    """One lot assigned to opposite sides of the first post-halt minute boundary."""
+    old = original["bars"]
+    for stamp in ("1031", "1032"):
+        if stamp not in tape or stamp not in old:
+            return False
+        price, qty = old[stamp]
+        new_price, new_qty = tape[stamp]
+        if price != new_price or min(qty, new_qty) <= 0 or qty % 100 or new_qty % 100:
+            return False
+    delta = old["1031"][1] - tape["1031"][1]
+    return abs(delta) == 100 and tape["1032"][1] - old["1032"][1] == delta
+
+
 def closing(day, symbols=None):
     required = POOL if symbols is None else sorted(symbols)
     series = feeds.parallel({s: (feeds.tencent, s, "", (day,)) for s in required})

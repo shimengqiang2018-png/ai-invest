@@ -336,6 +336,28 @@ class DecisionTests(unittest.TestCase):
         backup.migrate(self.store)
         self.assertEqual(backup.ledger(self.store.path), info["restore_drill"]["ledger"])
 
+    def test_late_receipt_replaces_only_verified_day_backup_and_cannot_regress(self):
+        self.commit(self.start())
+        live.refresh_cache(self.store.runtime)
+        with self.store.tx() as c:
+            c.execute("INSERT INTO paper_sessions VALUES(?, '60000','0','[]',0,?)", (DAY, DAY))
+        name = "daily-" + DAY
+        first = backup.archive(self.store, name, day=DAY)
+        folder = Path(first["path"])
+        with self.store.tx() as c:
+            c.execute("INSERT INTO paper_alerts VALUES(?,'review:close','accepted',1,?,'{}')", (DAY, DAY))
+        with patch.object(backup, "_exchange", side_effect=OSError("disk failure")), self.assertRaises(OSError):
+            backup.archive(self.store, name, day=DAY)
+        self.assertEqual(backup.verify(folder)["ledger"], first["ledger"])
+        backup.archive(self.store, name, day=DAY)
+        expected = backup.ledger(self.store.path)
+        self.assertEqual(backup.verify(folder)["ledger"], expected)
+        with self.store.tx() as c:
+            c.execute("DELETE FROM paper_alerts")
+        with self.assertRaisesRegex(ValueError, "回执缺失"):
+            backup.archive(self.store, name, day=DAY)
+        self.assertEqual(backup.verify(folder)["ledger"], expected)
+
     def test_repeat_archive_detects_control_and_checkpoint_changes(self):
         self.commit(self.start())
         live.refresh_cache(self.store.runtime)

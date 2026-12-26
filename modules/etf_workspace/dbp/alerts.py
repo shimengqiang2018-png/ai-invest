@@ -8,6 +8,7 @@ from decimal import Decimal
 import json
 import os
 from time import monotonic, sleep
+from uuid import uuid4
 
 from tools import feishu_notify
 from tools.service_logging import exception_text
@@ -502,6 +503,7 @@ def tick(store):
 def main():
     audit.setup("alerts")
     started = monotonic()
+    run_id = uuid4().hex[:12]
     if os.getenv(SWITCH) != "1" or not feishu_notify.is_configured():
         reason = "DBP 纸面提醒开关或飞书配置缺失"
         audit.log(
@@ -518,14 +520,17 @@ def main():
             pass
         audit.task_end(
             store, now_cn().date().isoformat(), "alerts", "startup_failed", started,
-            reason=reason, switch=os.getenv(SWITCH),
+            run_id=run_id, reason=reason, switch=os.getenv(SWITCH),
             feishu_configured=feishu_notify.is_configured(),
         )
         raise RuntimeError(reason)
     store = Store()
     store.initialize()
     audit.log("alert_watch_start", channel="feishu")
-    audit.task_end(store, now_cn().date().isoformat(), "alerts", "started", started, channel="feishu")
+    audit.task_end(
+        store, now_cn().date().isoformat(), "alerts", "started", started,
+        run_id=run_id, channel="feishu",
+    )
     last = None
     last_error = None
     try:
@@ -548,6 +553,7 @@ def main():
                             store,
                             now.date().isoformat(),
                             "alert_error",
+                            run_id=run_id,
                             slot=slot,
                             reason=error,
                             elapsed_ms=audit.elapsed(tick_started),
@@ -560,7 +566,10 @@ def main():
         reason = exception_text(exc)
         audit.log("alert_loop_failed", reason=reason)
         audit.text("alert_loop_failed", reason=reason)
-        audit.task_end(store, now_cn().date().isoformat(), "alerts", "error", started, reason=reason)
+        audit.task_end(
+            store, now_cn().date().isoformat(), "alerts", "error",
+            run_id=run_id, reason=reason,
+        )
         raise
 
 

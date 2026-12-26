@@ -196,9 +196,13 @@ def _run():
                                 parser.error("当日盘后数据从北京时间15:30起更新")
                             else:
                                 feed = data.import_feed(conn, day)
-                                result = data.update_daily(conn, day, args.archive, args.baostock_csv)
-                                from .archive_bridge import sync_daily_history
-                                result["history_sync"] = sync_daily_history(conn, day)
+                                # Only the first scheduled attempt has a later retry.
+                                early = not args.day and now.strftime("%H:%M") < "18:05"
+                                result = data.update_daily(conn, day, args.archive, args.baostock_csv,
+                                                           awaiting_publication=early)
+                                if result["status"] != "pending_publication":
+                                    from .archive_bridge import sync_daily_history
+                                    result["history_sync"] = sync_daily_history(conn, day)
                                 if feed is not None:
                                     result["feed"] = feed
                                 runtime.save_status(conn, "update", now,

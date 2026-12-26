@@ -746,10 +746,46 @@ class OverseasHolidayTests(unittest.TestCase):
         self.assertEqual(feeds.us_session_close("2026-12-21"), time(16, 0))
         self.assertEqual(feeds.us_session_close("2026-12-24"), time(13, 0))  # Christmas Eve
         self.assertEqual(feeds.us_session_close("2026-11-27"), time(13, 0))  # Black Friday
-        self.assertEqual(feeds.us_session_close("2026-07-02"), time(13, 0))  # July 4 observed 7/3
+        self.assertEqual(feeds.us_session_close("2026-07-02"), time(16, 0))  # July 3 holiday
+        self.assertEqual(feeds.us_session_close("2027-07-02"), time(16, 0))  # July 4 observed 7/5
+        self.assertEqual(feeds.us_session_close("2028-07-03"), time(13, 0))  # July 4 on Tuesday
         self.assertEqual(feeds.us_session_close("2027-12-23"), time(16, 0))  # Christmas on Saturday
+        for holiday in ("2026-12-25", "2026-07-03", "2027-07-05", "2027-12-24"):
+            with self.subTest(holiday=holiday), self.assertRaises(ValueError):
+                feeds.us_session_close(holiday)
+
+    def test_early_closes_only_on_listed_trading_days(self):
+        from datetime import date
+        self.assertEqual(feeds.us_early_closes(2026), {date(2026, 11, 27), date(2026, 12, 24)})
+        self.assertEqual(feeds.us_early_closes(2027), {date(2027, 11, 26)})
+        self.assertEqual(feeds.us_early_closes(2028), {date(2028, 7, 3), date(2028, 11, 24)})
+
+    def test_cboe_close_uses_unified_cash_close_plus_fifteen_minutes(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        ny = ZoneInfo("America/New_York")
+        expected = {
+            "2026-07-02": datetime(2026, 7, 2, 16, 15, tzinfo=ny),
+            "2027-07-02": datetime(2027, 7, 2, 16, 15, tzinfo=ny),
+            "2026-12-24": datetime(2026, 12, 24, 13, 15, tzinfo=ny),
+            "2028-07-03": datetime(2028, 7, 3, 13, 15, tzinfo=ny),
+        }
+        for day, close in expected.items():
+            with self.subTest(day=day):
+                actual = feeds._cboe_close(day)
+                self.assertEqual(actual, close)
+                self.assertEqual(actual.utcoffset(), close.utcoffset())
+                self.assertEqual(feeds.us_session_available(day), close)
         with self.assertRaises(ValueError):
-            feeds.us_session_close("2026-12-25")
+            feeds._cboe_close("2026-07-03")
+
+    def test_historical_unscheduled_closures_are_not_trading_days(self):
+        for day in ("2001-09-11", "2012-10-29", "2012-10-30", "2018-12-05", "2025-01-09"):
+            with self.subTest(day=day):
+                self.assertFalse(feeds.us_trading_day(day))
+        self.assertEqual(feeds.prior_us_session("2025-01-10"), "2025-01-08")
+        self.assertEqual(feeds.prior_us_session("2018-12-06"), "2018-12-04")
+        self.assertTrue(feeds._us_continuous({"2025-01-08": 1.0, "2025-01-10": 1.0}))
 
     def test_validate_overseas_accepts_prior_us_session_after_holiday(self):
         day = "2026-11-27"
