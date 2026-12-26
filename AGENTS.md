@@ -5,7 +5,7 @@ validation tools. Keep compatibility with both Claude Code and Codex users.
 
 ## Project Layout
 
-- `modules/etf_workspace/`: DBP 策略台与独立登录；历史研究保留在 `research/`。
+- `modules/etf_workspace/`: DBP 策略台与共享登录入口；历史研究保留在 `research/`。
 - 模块自有配置、页面、测试、数据进入所属模块；`tools/`只保留公共能力。
 
 - `skills/*.md`: Claude Code slash-command source files.

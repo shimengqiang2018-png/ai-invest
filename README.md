@@ -1,4 +1,4 @@
-> 线上只保留 DBP 策略；入口、数据归属与部署见[模块结构说明](docs/module-structure.md)。
+> 线上只保留 DBP 策略台与登录入口；入口、数据归属与部署见[模块结构说明](docs/module-structure.md)。
 
 
 

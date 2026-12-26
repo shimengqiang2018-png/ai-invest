@@ -1,6 +1,6 @@
 # DBP 模块与部署
 
-线上只保留 DBP 策略台及其运维入口。业务代码在 `modules/etf_workspace/dbp/`；`modules/etf_workspace/etf_session_notices.py` 是 DBP 复用的基金公告核对代码；`modules/etf_workspace/research/` 是历史研究证据。底层动量计算方式保留在 `tools/momentum_calcs.py`，不参与线上服务。
+线上只保留 DBP 策略台、登录入口及其运维入口。业务代码在 `modules/etf_workspace/dbp/`；`modules/etf_workspace/etf_session_notices.py` 是 DBP 复用的基金公告核对代码；`modules/etf_workspace/research/` 是历史研究证据。底层动量计算方式保留在 `tools/momentum_calcs.py`，不参与线上服务。
 
 | 服务 | 内容 |
 | --- | --- |
@@ -17,7 +17,7 @@
 ## 数据归属
 
 - ETF 交易台、股票数据采集、ETF 动量轮动模块及网格交易已于 2026-12-26 下线；历史研究、报告、旧运行库和旧缓存保留不删，不再由新代码写入。
-- DBP 使用独立登录与独立数据库；生产库为 `/var/lib/ai-invest-dbp/dbp.sqlite3`，不新建或迁移账户数据。
+- DBP 与登录入口共用工作台会话，数据库独立；生产库为 `/var/lib/ai-invest-dbp/dbp.sqlite3`，不新建或迁移账户数据。
 - 公共原始行情 `data/market-history/`、生产 `/var/lib/ai-invest-market-history/`，以及既有 `research/` 与日期化研究输入作为历史证据保留，不重算、不删除。
 - 缓存、运行库、凭据和本机日志不提交Git。所有生产环境文件仍在 `/etc/ai-invest-*.env`。
 
