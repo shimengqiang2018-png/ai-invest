@@ -141,6 +141,8 @@ class DeploymentGuardsTests(unittest.TestCase):
             'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer', 'ai-invest-dbp-open.timer',
             'ai-invest-dbp-followup.timer', 'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer',
         })
+        self.assertIn('ai-invest-web.service', deploy.SERVICES)
+        self.assertNotIn('ai-invest-web.service', deploy.RETIRED_UNITS)
         for name in ('ai-invest-intraday.service', 'ai-invest-analysis.timer', 'ai-invest-review.timer',
                      'ai-invest-review-backup.timer', 'ai-invest-intraday-replan.timer',
                      'ai-invest-live-quotes.service',

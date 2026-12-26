@@ -38,7 +38,7 @@ RETIRED_UNITS = (
     'ai-invest-analysis.timer', 'ai-invest-review.service',
     'ai-invest-review.timer', 'ai-invest-review-backup.service',
     'ai-invest-review-backup.timer', 'ai-invest-intraday-replan.service',
-    'ai-invest-intraday-replan.timer', 'ai-invest-web.service',
+    'ai-invest-intraday-replan.timer',
     'ai-invest-live-quotes.service', 'ai-invest-overnight-five.service',
     'ai-invest-overnight-five.timer', 'ai-invest-overnight-update.service',
     'ai-invest-overnight-update.timer', 'ai-invest-recent-one.service',
