@@ -94,6 +94,21 @@ class DbpDeploymentTests(unittest.TestCase):
 
 
 class DeploymentGuardsTests(unittest.TestCase):
+    def test_web_unit_drops_retired_intraday_config_and_dependency(self):
+        original = (
+            "[Unit]\nAfter=network-online.target ai-invest-intraday.service\n"
+            "[Service]\n"
+            "ExecStart=/usr/bin/python3.11 /opt/ai-invest-intraday/current/modules/etf_workspace/intraday_web.py "
+            "--config /opt/ai-invest-intraday/current/modules/etf_workspace/config/intraday_513310.json "
+            "--runtime /var/lib/ai-invest-intraday --port 8766\n"
+        )
+        updated = deploy.web_unit_text(original)
+        self.assertNotIn('--config', updated)
+        self.assertNotIn('ai-invest-intraday.service', updated)
+        self.assertIn('After=network-online.target\n', updated)
+        self.assertIn('intraday_web.py --runtime /var/lib/ai-invest-intraday --port 8766', updated)
+
+
     def test_guard_can_finish_but_cannot_block_indefinitely(self):
         guard = 'ai-invest-production-guard.service'
         def state(unit):

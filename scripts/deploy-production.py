@@ -166,6 +166,20 @@ def dbp_unit_text(unit, original, template):
     return re.sub(r'(?m)^\[Timer\]$', '[Timer]\n' + '\n'.join(schedule), cleaned)
 
 
+def web_unit_text(original):
+    """Drop the retired ETF desk args from the installed workspace web unit."""
+    lines = []
+    for line in original.splitlines():
+        if line.startswith('After='):
+            parts = [part for part in line[len('After='):].split() if part != 'ai-invest-intraday.service']
+            line = 'After=' + ' '.join(parts) if parts else ''
+        if line.startswith('ExecStart='):
+            line = re.sub(r'\s+--config\s+\S+', '', line)
+        if line:
+            lines.append(line)
+    return '\n'.join(lines) + ('\n' if original.endswith('\n') else '')
+
+
 def dbp_templates_for(release, units_root, enabled_before):
     source = release / 'config/systemd'
     known = {n for n in (*TIMERS, *SERVICES) if n.startswith('ai-invest-dbp-')}
@@ -356,6 +370,8 @@ def main():
         for old, new in replacements.items():
             if old.startswith('tools/'):
                 updated = updated.replace('-m ' + old.removesuffix('.py').replace('/', '.'), '-m ' + new.removesuffix('.py').replace('/', '.'))
+        if name == 'ai-invest-web.service':
+            updated = web_unit_text(updated)
         if not template and '/opt/ai-invest-intraday/current' in updated and '[Service]' in updated and 'AI_INVEST_MOMENTUM_CACHE_DIR=' not in updated:
             updated = updated.replace('[Service]', '[Service]\nEnvironment=AI_INVEST_MOMENTUM_CACHE_DIR=/var/lib/ai-invest-intraday/etf-momentum/cache', 1)
         for relative in re.findall(r'/opt/ai-invest-intraday/current/([^\s\"\']+)', updated):
