@@ -8,7 +8,6 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from unittest.mock import patch
 
@@ -77,7 +76,7 @@ class WebTests(unittest.TestCase):
 
         self.assertIn(b"data-theme-select", self.request("GET", "/")[2])
         self.login()
-        for path in ("/workspace", "/etf", "/overnight"):
+        for path in ("/workspace", "/etf", "/stocks"):
             with self.subTest(path=path):
                 status, _, body = self.request("GET", path)
                 self.assertEqual(status, 200)
@@ -114,49 +113,12 @@ class WebTests(unittest.TestCase):
         self.assertNotIn(self.encoded.encode(), raw)
         self.assertNotIn(b"SESSION_SECRET", raw)
 
-    def test_overnight_versions_are_authenticated_and_independent(self):
-        for suffix in ('status', 'scan?date=2026-11-20&mode=5m'):
-            self.assertEqual(self.request('GET','/api/overnight/'+suffix)[0],401)
+    def test_removed_screen_has_no_page_asset_or_scan_endpoint(self):
         self.login()
-        with patch.object(web.overnight_five,'scan',return_value={'status':'partial','candidates':[],
-                'mode':'5m','manual_only':True}) as five:
-            code,_,body=self.request('GET','/api/overnight/scan?date=2026-11-20&mode=5m')
-            self.assertEqual(code,202)
-            for _ in range(100):
-                code,_,body=self.request('GET','/api/overnight/scan?date=2026-11-20&mode=5m')
-                if code==200:break
-                time.sleep(.01)
-            self.assertEqual(code,200)
-            self.assertTrue(json.loads(body)['manual_only'])
-            five.assert_called_once()
-            self.assertEqual(five.call_args.args[0],'2026-11-20')
-        with patch.object(web.overnight_runtime,'original_scan',return_value={
-                'status':'data_unavailable','candidates':[],'requirements':[]}) as original:
-            self.assertEqual(self.request('GET','/api/overnight/scan?date=2026-11-20&mode=1m')[0],200)
-            original.assert_called_once()
-        self.assertEqual(self.request('GET','/api/overnight/scan?date=2026-11-20&mode=bogus')[0],400)
-
-    def test_five_monitor_status_is_cached_and_not_a_market_fetch(self):
-        self.login()
-        cached={'status':'market_closed','period':5,'rows':[]}
-        recent={'status':'market_closed','period':1,'archive':{'rows':320,'stocks':1}}
-        quotes={'status':'market_closed','rows':[],'providers':{},'usable_stocks':0}
-        with patch.object(web.overnight_monitor,'read_status',return_value=cached) as read, \
-                patch.object(web.overnight_collect_one,'read_status',return_value=recent) as one, \
-                patch.object(web.overnight_live_quotes,'read_status',return_value=quotes) as realtime:
-            code,_,body=self.request('GET','/api/overnight/status')
-            self.assertEqual(code,200)
-            self.assertEqual(json.loads(body)['five_monitor'],cached)
-            self.assertEqual(json.loads(body)['recent_one'],recent)
-            self.assertEqual(json.loads(body)['live_quotes'],quotes)
-            realtime.assert_called_once_with(self.app.runtime / 'live-quotes')
-            one.assert_called_once_with(self.app.runtime / 'recent-one')
-            read.assert_called_once_with(self.app.runtime / 'overnight-monitor')
-        code,_,page=self.request('GET','/overnight')
-        self.assertEqual(code,200)
-        self.assertIn(b'id="monitor-status"',page)
-        self.assertIn(b'id="recent-one-status"',page)
-        self.assertIn(b'id="realtime-status"',page)
+        for path in ('/overnight', '/overnight.js', '/api/overnight/status',
+                     '/api/overnight/scan?mode=1m', '/api/overnight/scan?mode=5m'):
+            with self.subTest(path=path):
+                self.assertEqual(self.request('GET', path)[0], 404)
 
     def test_strategy_home_and_peer_pages_keep_authentication(self):
         self.assertEqual(self.request('GET','/etf')[0],302)
@@ -165,7 +127,9 @@ class WebTests(unittest.TestCase):
         self.assertEqual(code,200)
         self.assertIn('策略工作台'.encode(),home)
         self.assertIn(b'href="/etf"',home)
-        self.assertIn(b'href="/overnight"',home)
+        self.assertNotIn(b"/overnight", home)
+        self.assertIn(b'href="/dbp/"', home)
+        self.assertIn(b'href="/stocks"', home)
         self.assertNotIn(b'src="/app.js"',home)
         etf=self.request('GET','/etf')
         self.assertEqual(etf[0],200)
@@ -335,24 +299,6 @@ class WebTests(unittest.TestCase):
         self.assertIn("Secure", headers["Set-Cookie"])
         self.assertIn("HttpOnly", headers["Set-Cookie"])
         self.assertIn("SameSite=Strict", headers["Set-Cookie"])
-
-    def test_live_tail_is_private_and_independent_of_history_scan(self):
-        self.assertEqual(self.request('GET','/api/overnight/status')[0],401)
-        self.login()
-        directory=self.app.runtime/'live-tail'
-        directory.mkdir(parents=True)
-        directory.joinpath('status.json').write_text(json.dumps({
-            'day':datetime.now(monitor.CN).date().isoformat(), 'status':'data_unavailable',
-            'at':datetime.now(monitor.CN).isoformat(),'candidates':[],
-            'reason':'当日分钟源不足','delivery':{'status':'unknown'}}))
-        with patch.object(web.overnight_runtime,'dashboard_status',return_value={'status':{}}), \
-             patch.object(web.overnight_five,'status',return_value={}):
-            code,_,raw=self.request('GET','/api/overnight/status')
-        self.assertEqual(code,200)
-        result=json.loads(raw)['live_tail']
-        self.assertEqual(result['status'],'data_unavailable')
-        self.assertEqual(result['reason'],'当日分钟源不足')
-        self.assertEqual(result['delivery']['status'],'unknown')
 
 
 if __name__ == "__main__":

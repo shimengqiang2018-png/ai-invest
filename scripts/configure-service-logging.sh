@@ -50,8 +50,7 @@ systemd-tmpfiles --create /etc/tmpfiles.d/ai-invest-logs.conf
 # Drop-ins add only the log path, so unit bodies and existing ReadWritePaths
 # stay owned by the regular deployment process. Missing units are skipped.
 units="ai-invest-web ai-invest-intraday ai-invest-analysis ai-invest-review \
-ai-invest-live-quotes ai-invest-live-tail-prepare ai-invest-live-tail-snapshot \
-ai-invest-live-tail-signal ai-invest-overnight-five \
+ai-invest-live-quotes ai-invest-overnight-five \
 ai-invest-overnight-update ai-invest-recent-one ai-invest-market-history \
 ai-invest-market-history-backfill ai-invest-intraday-replan \
 ai-invest-production-guard"

@@ -6,7 +6,7 @@
 * 只归档已完成且带 20 秒宽限的分钟 bar；缺分钟不补造、不插值；
 * 腾讯 m1 没有成交额，amount 保持 None；备用源有成交额才写入；
 * 不同来源分目录归档（providers/<source>），绝不把两个源拼进同一天；
-* 归档只用于历史观察，不作为原尾盘策略的完整分钟数据或交易信号。
+* 归档只用于历史观察，不代表全市场分钟行情完整，也不产生交易信号。
 """
 from datetime import datetime, timedelta
 import json
@@ -17,6 +17,7 @@ import time
 import urllib.request
 
 from . import monitor_five as monitor
+from .latest_universe import SCOPE
 from .runtime import worker_lock, trading_day
 
 CN = monitor.CN
@@ -56,7 +57,7 @@ def validate_bar(row,source="tencent"):
 
 def parse_feed(payload,code,now):
     """腾讯 m1 响应 -> feed；只保留已完成 bar，并按时间严格递增校验。"""
-    if not monitor.history.SCOPE.fullmatch(code):raise ValueError('仅支持沪深主板')
+    if not SCOPE.fullmatch(code):raise ValueError('仅支持沪深主板')
     symbol=code.replace('.','');node=payload['data'][symbol];q=node['qt'][symbol]
     name=str(q[1]).strip()
     if q[2]!=code[3:] or name in {'','-','未知'}:raise ValueError('报价标的不匹配')
@@ -82,7 +83,7 @@ def parse_feed(payload,code,now):
 
 def fetch(code,now):
     """腾讯单只股票的一次请求；超时 6 秒、上限 1MB、不重试。"""
-    if not monitor.history.SCOPE.fullmatch(code):raise ValueError('仅支持沪深主板')
+    if not SCOPE.fullmatch(code):raise ValueError('仅支持沪深主板')
     url='https://ifzq.gtimg.cn/appstock/app/kline/mkline?param='+code.replace('.','')+',m1,,320'
     req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Referer':'https://gu.qq.com/'})
     with urllib.request.urlopen(req,timeout=6) as response:raw=response.read(1000001)
@@ -119,7 +120,7 @@ def archive_index(directory):
             value=load_json(part,None)
             day=part.parent.name;code=part.stem
             if (value['day']!=day or value['code']!=code or value['period']!=1
-                    or value['source'] not in {'tencent','eastmoney','sina'} or not monitor.history.SCOPE.fullmatch(code)):
+                    or value['source'] not in {'tencent','eastmoney','sina'} or not SCOPE.fullmatch(code)):
                 raise ValueError('无法从无效归档重建索引')
             datetime.strptime(day,'%Y-%m-%d')
             values=value['bars'];seen=[]
@@ -144,7 +145,7 @@ def merge_feed(directory,feed):
     * missing 只统计到本次最后观察到的分钟，不把「尚未发生」的分钟算成缺失。
     """
     code=feed['code']
-    if (not monitor.history.SCOPE.fullmatch(code) or feed['period']!=1
+    if (not SCOPE.fullmatch(code) or feed['period']!=1
             or feed.get('source') not in {'tencent','eastmoney','sina'} or feed.get('adjustment')!='raw'):
         raise ValueError('非法归档标的/周期/来源/复权口径')
     directory=Path(directory)

@@ -9,7 +9,9 @@
 * 不重试、不轮换域名；单个源异常即整体冷却，防止放大供应商压力；
 * 不产生买卖指令，也不发送任何通知。
 """
+from contextlib import closing
 from datetime import datetime, timedelta
+from decimal import Decimal
 import csv
 import json
 import sqlite3
@@ -20,14 +22,15 @@ import statistics
 import time
 import urllib.request
 
-from . import five_minute as history, latest_universe
+from . import latest_universe
+from .archive_bridge import daily_window
 from .runtime import trading_day, previous_session, worker_lock
 
-CN = history.CN
+CN = latest_universe.CN
 # 观察池上限：腾讯批量/逐只请求在 55 秒预算内能覆盖的数量。
 LIMIT = 8
 NOTE = ('仅监测历史日线预筛后的最多8只沪深主板股票，非全市场扫描。'
-        '价格与量能观察不等于原尾盘策略买卖信号；不发送交易通知。'
+        '只观察价格与量能；不发送交易通知。'
         '当前风险状态以供应商当日报价名称核验，非官方历史时点资格库。')
 
 
@@ -77,18 +80,26 @@ def in_session(now):
                                        or '13:05:20' <= now.strftime('%H:%M:%S') <= '15:01:00')
 
 
+def _daily_number(row, key, positive=False):
+    value = Decimal(row[key])
+    if not value.is_finite() or value < 0 or positive and value <= 0:
+        raise ValueError('invalid numeric value')
+    return value
+
+
 def prepare(root=None, now=None):
     """用上一交易日及之前 20 根日线预筛观察池。
 
     只做「可观察性」筛选：20 根日线齐全、上一交易日正常交易、MA5>MA10>MA20；
-    再按上一交易日成交额降序取前 LIMIT 只。这里不涉及 5 分钟尾盘规则。
+    再按上一交易日成交额降序取前 LIMIT 只。
     """
     now = now or datetime.now(CN)
-    root = Path(root) if root is not None else history.history_root()
+    root = latest_universe.root_path(root)
     cutoff = previous_session(now.date()).isoformat()
     result = {'day': now.date().isoformat(), 'as_of': cutoff, 'stocks': [], 'limit': LIMIT,
               'target_stocks': 0, 'qualified_stocks': 0, 'missing_daily': 0, 'note': NOTE}
-    with history._connection(root) as conn:
+    with closing(sqlite3.connect((root / 'manifest.sqlite').resolve().as_uri() + '?mode=ro',
+                                 uri=True, timeout=10)) as conn:
         # 日历必须先连续覆盖到上一交易日，否则今天生成的观察池没有可靠基准。
         days = [r[0] for r in conn.execute('SELECT date FROM calendar WHERE date<=? '
                 'AND is_trading_day=1 ORDER BY date DESC LIMIT 20',(cutoff,))][::-1]
@@ -103,17 +114,17 @@ def prepare(root=None, now=None):
     result['target_stocks']=len(pool)
     for code,name in pool:
         try:
-            rows=history._window(root,'d',code,set(days))
+            rows=daily_window(root, code, set(days))
             if len(rows)!=20:raise ValueError('missing daily')
             last=rows[cutoff]
             # tradestatus 只有 1/0 是可信值；缺失时宁可算缺数据，也不当作可交易。
             if last.get('tradestatus') not in {'0','1'}:
                 raise ValueError('unknown eligibility')
             if last['tradestatus']!='1':continue
-            closes=[history._number(rows[d],'close',True) for d in days]
+            closes=[_daily_number(rows[d],'close',True) for d in days]
             averages=[sum(closes[-n:])/n for n in (5,10,20)]
             if not averages[0]>averages[1]>averages[2]:continue
-            amount=history._number(last,'amount')
+            amount=_daily_number(last,'amount')
             qualified.append({'code':code,'name':name,'previous_amount':float(amount)})
         # 单只股票缺数据/坏数据只影响它自己，不能让整个观察池失败。
         except (OSError,ValueError,TypeError,KeyError,ArithmeticError,StopIteration,csv.Error):
@@ -143,7 +154,7 @@ def parse_feed(payload,code,now):
     * 时间必须严格递增，OHLC 必须满足 low<=open/close<=high；
     * 只保留已经结束超过 20 秒的 bar（发布宽限）。
     """
-    if not history.SCOPE.fullmatch(code):raise ValueError('仅支持沪深主板')
+    if not latest_universe.SCOPE.fullmatch(code):raise ValueError('仅支持沪深主板')
     symbol=code.replace('.','')
     node=payload['data'][symbol]
     quote=node['qt'][symbol]
@@ -173,7 +184,7 @@ def parse_feed(payload,code,now):
 
 def fetch(code,now):
     """单只股票的一次 HTTP 拉取；超时 6 秒、读取上限 1MB，不做重试。"""
-    if not history.SCOPE.fullmatch(code):raise ValueError('仅支持沪深主板')
+    if not latest_universe.SCOPE.fullmatch(code):raise ValueError('仅支持沪深主板')
     symbol=code.replace('.','')
     url='https://ifzq.gtimg.cn/appstock/app/kline/mkline?param='+symbol+',m5,,100'
     req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Referer':'https://gu.qq.com/'})

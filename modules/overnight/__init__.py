@@ -1,1 +1,1 @@
-"""A-share mainboard overnight strategy."""
+"""Mainboard market data collection, archives and stock browser."""

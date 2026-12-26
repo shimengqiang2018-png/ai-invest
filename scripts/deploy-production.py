@@ -32,8 +32,7 @@ SERVICES = ('ai-invest-web.service', 'ai-invest-intraday.service', 'ai-invest-li
             'ai-invest-dbp-web.service', 'ai-invest-dbp-alerts.service')
 BACKUP_TIMER = 'ai-invest-review-backup.timer'
 TIMERS = (BACKUP_TIMER, 'ai-invest-analysis.timer', 'ai-invest-review.timer', 'ai-invest-intraday-replan.timer',
-          'ai-invest-live-tail-prepare.timer', 'ai-invest-live-tail-snapshot.timer',
-          'ai-invest-live-tail-signal.timer', 'ai-invest-overnight-five.timer',
+          'ai-invest-overnight-five.timer',
           'ai-invest-overnight-update.timer', 'ai-invest-recent-one.timer',
           'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer',
           'ai-invest-dbp-open.timer', 'ai-invest-dbp-followup.timer',
@@ -53,9 +52,8 @@ def active(unit):
 
 
 def require_idle_jobs():
-    for name in ('analysis', 'review', 'review-backup', 'intraday-replan', 'live-tail-prepare',
-                 'live-tail-snapshot', 'live-tail-signal', 'overnight-five',
-                 'overnight-update', 'recent-one', 'production-guard',
+    for name in ('analysis', 'review', 'review-backup', 'intraday-replan',
+                 'overnight-five', 'overnight-update', 'recent-one', 'production-guard',
                  'dbp-plan', 'dbp-open', 'dbp-followup', 'dbp-close', 'dbp-prefetch'):
         unit = 'ai-invest-' + name + '.service'
         state = unit_state(unit)
@@ -372,7 +370,7 @@ def main():
                         '--setenv=AI_INVEST_LOG_ROOT=/tmp/ai-invest-test-logs',
                         '--setenv=AI_INVEST_MOMENTUM_LOG_ROOT=/tmp/ai-invest-test-momentum-logs',
                         '--setenv=AI_INVEST_MOMENTUM_CACHE_DIR=/tmp/ai-invest-test-momentum-cache',
-                        '--setenv=PYTHONPATH=/opt/ai-invest-live-tail-deps:' + str(release),
+                        '--setenv=PYTHONPATH=' + str(release),
                         '/usr/bin/python3.11', '-m', 'unittest', 'discover', '-s', 'tests'],
                        stdout=output, stderr=subprocess.STDOUT, check=True)
     if business_snapshot() != pretest:

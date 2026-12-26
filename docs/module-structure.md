@@ -4,7 +4,7 @@
 
 | 模块 | 内容 | 入口 |
 | --- | --- | --- |
-| `modules/overnight/` | 尾盘选股、历史研究、股票浏览、5分钟自动信号、独立观察采集 | `python3 -m modules.overnight --help` |
+| `modules/overnight/` | 股票浏览、主板行情采集与归档 | `python3 -m modules.overnight --help` |
 | `modules/etf_workspace/` | ETF交易工作台、盘前计划、盘中监控、复盘、账户成交、SQLite存储、模型规则 | `python3 -m modules.etf_workspace.intraday_web --help` |
 | `modules/etf_momentum/` | ETF动量轮动、选品、枚举回测、策略监测及其dashboard；保留在用网格功能 | `python3 -m modules.etf_momentum.momentum_signal --help` |
 
@@ -16,7 +16,7 @@
 
 - 动量模块原有4份已入库ETF元数据/回测资料移到 `modules/etf_momentum/data/`。新缓存默认写入该模块的 `data/cache/`；生产以 `AI_INVEST_MOMENTUM_CACHE_DIR` 指向 `/var/lib/ai-invest-intraday/etf-momentum/cache/`，缺失时可只读使用原 `data/cache/`；不删除旧缓存。动量数据库继续使用原配置，不新建或迁移MySQL账户数据。
 - 工作台本地新运行目录为 `modules/etf_workspace/data/runtime/`；生产仍由参数指定 `/var/lib/ai-invest-intraday/`，权威库为 `trading.sqlite3`，不因目录重构新建空账户或切换策略。
-- 尾盘本地新研究库位于 `modules/overnight/data/`；已有 `data/overnight.sqlite3` 兼容读取。生产尾盘信号仍在 `/var/lib/ai-invest-intraday/live-tail/`，观察采集目录及历史归档保持原位置。
+- 主板行情本地数据库位于 `modules/overnight/data/`；已有 `data/overnight.sqlite3` 兼容读取。2026-12-26 已下线尾盘选股与结果通知，历史记录只保留在 `/var/lib/ai-invest-intraday/live-tail/`，观察采集目录及历史归档保持原位置。
 - 公共原始行情 `data/market-history/`、生产 `/var/lib/ai-invest-market-history/`，以及既有 `research/` 与日期化研究输入均保留。它们是历史证据，不随代码迁移重算、删除或重写。
 - 缓存、运行库、凭据和本机日志不提交Git。所有生产环境文件仍在 `/etc/ai-invest-*.env`。
 
@@ -43,4 +43,4 @@ node modules/etf_workspace/tests/check_signal_review.cjs
 
 发布测试使用独立systemd挂载命名空间，对生产运行库、行情档案和凭据不可见。发布证据和私有数据库备份保存在 `/var/backups/ai-invest/modules-<提交>-<时刻>/`。切换失败恢复代码、unit和原活动服务；不自动覆盖数据库，避免抹除新成交。
 
-代码发布不等于盘中信号验收。尾盘快照、扫描和通知的实际时效仍需在交易窗口核验。
+股票数据页使用独立行情归档，保留实时快照、1 分钟采集、5 分钟观察及盘后更新。

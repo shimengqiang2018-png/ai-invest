@@ -3,7 +3,6 @@
 No network requests, historical PIT claims, or permanent completeness flag changes.
 The existing market-history updater owns the latest stock-basic discovery.
 """
-from contextlib import contextmanager
 from datetime import datetime
 import os
 from pathlib import Path
@@ -70,42 +69,3 @@ def load(root=None, now=None):
     except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
         result['reason'] = '最新股票基础信息尚未就绪：' + str(exc)
         return result, []
-
-
-@contextmanager
-def research_view(conn, stocks, days):
-    """Shadow eligibility/name in TEMP tables, retaining each day's price facts.
-
-    Missing historic prices/industry/float shares remain NULL. In particular,
-    current quotes are never copied into a historical date to unblock a scan.
-    """
-    if conn.execute("SELECT 1 FROM sqlite_temp_master WHERE name IN ('universe','sessions')").fetchone():
-        raise ValueError('当前连接已存在临时股票池')
-    try:
-        # 复制两张核心表的空结构/现有日历，确保扫描代码仍按原 SQL 工作。
-        conn.execute('CREATE TEMP TABLE universe AS SELECT * FROM main.universe WHERE 0')
-        conn.execute('CREATE UNIQUE INDEX temp.latest_universe_key ON universe(day,code)')
-        conn.execute('CREATE TEMP TABLE sessions AS SELECT * FROM main.sessions')
-        # Work per date to keep memory bounded even for a multi-year replay.
-        for day in sorted(set(days)):
-            # 只借用当天的价格/涨跌停/流通股本，不用当天旧的资格与名称。
-            prior = {r[1]: r for r in conn.execute('SELECT * FROM main.universe WHERE day=?', (day,))}
-            rows = []
-            for stock in stocks:
-                code = stock['code'][3:]
-                # Listing dates only prevent using bars before the security existed.
-                if stock['ipo_date'] and stock['ipo_date'] > day:
-                    continue
-                original = prior.get(code)
-                pricing = original[5:] if original else (None, None, None, None)
-                # 列序：day, code, name, industry, eligible, prev_close, upper, lower, float_shares
-                rows.append((day, code, stock['name'], original[3] if original else None, 1, *pricing))
-            conn.executemany('INSERT INTO temp.universe VALUES (?,?,?,?,?,?,?,?,?)', rows)
-            # 缺少该日的 session 时补一行，但只声明「股票池完整」，不伪造日线/分钟完整性。
-            conn.execute('INSERT INTO temp.sessions SELECT ?,0,0,1 WHERE NOT EXISTS '
-                         '(SELECT 1 FROM temp.sessions WHERE day=?)', (day, day))
-            conn.execute('UPDATE temp.sessions SET universe_complete=1 WHERE day=?', (day,))
-        yield
-    finally:
-        conn.execute('DROP TABLE IF EXISTS temp.universe')
-        conn.execute('DROP TABLE IF EXISTS temp.sessions')

@@ -26,6 +26,7 @@ import urllib.request
 from urllib.parse import urlencode
 
 from . import monitor_five as monitor
+from .latest_universe import SCOPE
 from .runtime import trading_day,worker_lock
 
 CN=monitor.CN
@@ -55,7 +56,7 @@ def market_active(now):
 def _codes(codes):
     """校验观察池：1..8 只、不重复、全部为主板代码；返回 symbol->code 映射。"""
     if not 1<=len(codes)<=8 or len(set(codes))!=len(codes):raise ValueError('实时观察池须为1至8只不同主板股票')
-    if not all(monitor.history.SCOPE.fullmatch(c) for c in codes):raise ValueError('仅支持沪深主板')
+    if not all(SCOPE.fullmatch(c) for c in codes):raise ValueError('仅支持沪深主板')
     return {c.replace('.',''):c for c in codes}
 
 

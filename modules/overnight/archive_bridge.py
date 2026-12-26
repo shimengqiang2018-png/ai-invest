@@ -1,13 +1,38 @@
-"""Copy only missing daily sessions from the validated archive into strategy DB.
+"""Copy only missing daily sessions from the validated archive into the local market database.
 
 Never creates minute coverage, universe metadata or synthetic price records.
 Call under the overnight worker lock, outside HTTP handlers.
 """
 from datetime import date
+import csv
+import gzip
 import math
 import sqlite3
+
 from . import latest_universe
-from .five_minute import _window
+
+
+def daily_window(root, code, wanted):
+    """Read unadjusted daily bars for the requested sessions only."""
+    rows = {}
+    for year in sorted({day[:4] for day in wanted}):
+        path = root / 'd' / code / (year + '.csv.gz')
+        if not path.is_file():
+            continue
+        with gzip.open(path, 'rt', encoding='utf-8', newline='') as handle:
+            reader = csv.reader(handle)
+            fields = next(reader)
+            date_index = fields.index('date')
+            for values in reader:
+                if len(values) <= date_index or values[date_index] not in wanted:
+                    continue
+                row = dict(zip(fields, values))
+                if row.get('code') != code or row.get('adjustflag') != '3':
+                    raise ValueError('wrong symbol or adjustment')
+                if row['date'] in rows:
+                    raise ValueError('duplicate bars')
+                rows[row['date']] = row
+    return rows
 
 
 def sync_daily_history(conn, day, root=None, now=None):
@@ -34,7 +59,7 @@ def sync_daily_history(conn, day, root=None, now=None):
         if not dates:
             continue
         try:
-            found = _window(root, 'd', stock['code'], dates)
+            found = daily_window(root, stock['code'], dates)
         except (OSError, ValueError, KeyError):
             invalid.update(dates)
             continue

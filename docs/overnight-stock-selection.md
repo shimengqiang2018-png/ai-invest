@@ -1,3 +1,5 @@
+> 历史文档 · 2026-12-26 已下线尾盘选股。本页的选股命令、定时任务和通知配置已停用。现行功能见[模块结构](module-structure.md)。
+
 # 尾盘选股与历史研究
 
 当前生产入口为[当天尾盘5分钟自动信号](overnight-live-tail.md)：自动筛选、落库、飞书通知与工作台展示。历史5分钟手动筛选见[基准版](overnight-five-minute.md)和[增强研究版](overnight-five-enhanced.md)。

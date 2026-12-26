@@ -8,7 +8,6 @@
 | 盘中交易及风控 | `intraday_t_monitor.notify` |
 | 日内重规划 | `intraday_replan` → `intraday_t_monitor.notify` |
 | 收盘复盘 | `daily_trade_review.notification_message` |
-| 尾盘隔夜选股 | `overnight.runtime` → `notification_dispatch` |
 | 运维异常及恢复 | `production_log_guard`、`monitor_alert` |
 | 动量及轮动 | `modules/etf_momentum/dashboard/services/signal_service.py` |
 | Codex 任务通知 | `codex_notify` |

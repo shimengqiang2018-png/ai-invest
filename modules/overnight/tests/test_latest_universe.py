@@ -1,11 +1,10 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
-import sqlite3
 import tempfile
 import unittest
 
 from tools import ashare_history as history
-from modules.overnight import latest_universe as latest, data, runtime
+from modules.overnight import latest_universe as latest
 
 
 class LatestUniverseTests(unittest.TestCase):
@@ -52,29 +51,6 @@ class LatestUniverseTests(unittest.TestCase):
         info, stocks=latest.load(root,self.now)
         self.assertFalse(info['available']); self.assertEqual(stocks,[])
         self.assertFalse(root.exists())
-
-    def test_original_scan_uses_latest_pool_without_forging_main_flags_or_prices(self):
-        with runtime.database(self.root/'original.sqlite') as conn:
-            day='2026-11-20'
-            dates=[(datetime.fromisoformat(day)-timedelta(days=i)).date().isoformat() for i in range(20,-1,-1)]
-            conn.executemany('INSERT INTO sessions VALUES (?,1,0,0)',[(d,) for d in dates])
-            conn.execute('INSERT INTO universe VALUES (?,?,?,?,?,?,?,?,?)',
-                         (day,'600000','旧名称','银行',0,10,11,9,600000000))
-            conn.commit()
-            before=list(conn.execute('SELECT * FROM main.sessions'))
-            result=runtime.original_scan(conn,day,now=self.now,history_root=self.root)
-            self.assertEqual(result['universe']['mode'],'latest')
-            self.assertNotIn('时点股票池',result['reason'])
-            self.assertIn('历史分钟数据',result['reason'])
-            self.assertEqual(before,list(conn.execute('SELECT * FROM sessions')))
-            self.assertEqual(conn.execute('SELECT name,eligible FROM universe').fetchone(),('旧名称',0))
-            stocks=latest.load(self.root,self.now)[1]
-            with self.assertRaisesRegex(RuntimeError,'test cleanup'):
-                with latest.research_view(conn,stocks,[day,'2026-11-19']):
-                    self.assertEqual(conn.execute('SELECT name,eligible,prev_close FROM universe WHERE day=?',(day,)).fetchone(),('浦发银行',1,10))
-                    self.assertIsNone(conn.execute("SELECT prev_close FROM universe WHERE day='2026-11-19'").fetchone()[0])
-                    raise RuntimeError('test cleanup')
-            self.assertFalse(conn.execute('SELECT name FROM sqlite_temp_master WHERE type="table"').fetchall())
 
 
 if __name__=='__main__':unittest.main()

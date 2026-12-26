@@ -8,7 +8,8 @@ from unittest import TestCase
 from unittest.mock import patch
 from urllib.error import HTTPError
 import zipfile
-from modules.overnight import data, strategy
+from modules.overnight import data
+from modules.overnight.collect_one import marks
 
 
 class DataTests(TestCase):
@@ -38,7 +39,7 @@ class DataTests(TestCase):
             with self.assertRaises(ValueError):
                 data.import_session(conn, document)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM minute").fetchone()[0], 0)
-            document["minute"] = [bar(at) for at in strategy.session_minutes()]
+            document["minute"] = [bar(at) for at in marks()]
             data.import_session(conn, document)
             self.assertEqual(conn.execute("SELECT minute_complete FROM sessions").fetchone()[0], 1)
 

@@ -31,7 +31,6 @@ import threading
 import time
 from urllib.parse import urlsplit, parse_qs
 
-from modules.overnight import runtime as overnight_runtime, strategy as overnight_strategy, five_minute as overnight_five, monitor_five as overnight_monitor, collect_one as overnight_collect_one, live_quotes as overnight_live_quotes
 
 from modules.etf_workspace import intraday_t_monitor as monitor
 from tools import service_logging
@@ -139,11 +138,6 @@ class Dashboard:
         self.stop = threading.Event()
         self.login_attempts = defaultdict(deque)
         self.revoked = {}
-        try:
-            from modules.overnight.scan_jobs import ScanJobs
-        except ModuleNotFoundError:
-            from modules.overnight.scan_jobs import ScanJobs
-        self.overnight_scans = ScanJobs()
 
     def revocation_path(self,csrf):
         return self.runtime / "auth/revoked" / (hashlib.sha256(csrf.encode()).hexdigest()+".json")
@@ -305,16 +299,12 @@ def handler_for(app):
             path = urlsplit(self.path).path
             if path == "/healthz":
                 return self.send(200, {"ok": True})
-            if path in {"/workspace", "/etf", "/overnight", "/stocks"} and not self.session():
+            if path in {"/workspace", "/etf", "/stocks"} and not self.session():
                 return self.send(302, b"", "text/plain", {"Location": "/"})
             if path in {"/stocks", "/stocks.js", "/stocks.css"}:
                 name = "stocks.html" if path == "/stocks" else path[1:]
                 mime = "text/html" if path == "/stocks" else "text/css" if path.endswith(".css") else "text/javascript"
                 return self.send(200, (OVERNIGHT_STATIC / name).read_bytes(), mime + "; charset=utf-8")
-            if path in {"/overnight", "/overnight.js"}:
-                name = "overnight.html" if path == "/overnight" else "overnight.js"
-                content_type = "text/html; charset=utf-8" if path == "/overnight" else "text/javascript; charset=utf-8"
-                return self.send(200, (OVERNIGHT_STATIC / name).read_bytes(), content_type)
             if path in {"/", "/workspace", "/etf", "/app.js", "/etf-pool.js", "/etf-pool.css", "/landing.js", "/theme.js", "/styles.css", "/ui-shell.js", "/ui-v2.css", "/favicon.svg"}:
                 name = "landing.html" if path == "/" else "strategies.html" if path == "/workspace" else "index.html" if path == "/etf" else path[1:]
                 types = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "svg": "image/svg+xml"}
@@ -335,36 +325,6 @@ def handler_for(app):
                     return self.send(400, {"error": str(exc)})
                 except (OSError, sqlite3.Error):
                     return self.send(503, {"error": "股票数据暂不可读，请稍后重试"})
-            if path in {"/api/overnight/status", "/api/overnight/scan"}:
-                try:
-                    db = overnight_runtime.db_path(app.runtime)
-                    if path.endswith("/status"):
-                        with overnight_runtime.database(db) as conn:
-                            value = overnight_runtime.dashboard_status(conn)
-                        value['five_minute'] = overnight_five.status()
-                        value['five_monitor'] = overnight_monitor.read_status(app.runtime / 'overnight-monitor')
-                        value['recent_one'] = overnight_collect_one.read_status(app.runtime / 'recent-one')
-                        value['live_quotes'] = overnight_live_quotes.read_status(app.runtime / 'live-quotes')
-                        import importlib
-                        live_tail = importlib.import_module(overnight_five.__package__ + '.live_tail')
-                        value['live_tail'] = live_tail.read_status(app.runtime / 'live-tail')
-                        return self.send(200, value)
-                    query = parse_qs(urlsplit(self.path).query)
-                    mode = query.get('mode', ['1m'])[0]
-                    if mode not in {'1m', '5m'}:
-                        raise ValueError('策略版本无效')
-                    day = query.get("date", [overnight_runtime.selection_day()])[0]
-                    day = datetime.strptime(day, "%Y-%m-%d").date().isoformat()
-                    if mode == '5m':
-                        status, value = app.overnight_scans.request(day, query.get("job", [None])[0], profile=query.get("profile", ["baseline"])[0])
-                        return self.send(status, value)
-                    with overnight_runtime.database(db) as conn:
-                        conn.execute("BEGIN")
-                        return self.send(200, overnight_runtime.original_scan(conn, day))
-                except ValueError:
-                    return self.send(400, {"error": "日期无效"})
-                except (OSError, sqlite3.Error):
-                    return self.send(503, {"error": "隔夜策略数据暂不可读"})
             if path == "/api/state":
                 try:
                     return self.send(200, app.snapshot(parse_qs(urlsplit(self.path).query).get("plan_id", [None])[0]))
