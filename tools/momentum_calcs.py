@@ -49,9 +49,9 @@ Zero external dependencies (stdlib only), Python >= 3.9.
 
 Usage::
 
-    python3 modules/etf_momentum/momentum_calcs.py example
-    python3 modules/etf_momentum/momentum_calcs.py calc --code 518880 --period 25 --type slope
-    python3 modules/etf_momentum/momentum_calcs.py calc --csv prices.csv --period 25 --type weighted_slope_v2
+    python3 tools/momentum_calcs.py example
+    python3 tools/momentum_calcs.py calc --code 518880 --period 25 --type slope
+    python3 tools/momentum_calcs.py calc --csv prices.csv --period 25 --type weighted_slope_v2
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ from __future__ import annotations
 if __package__ in (None, ""):
     import sys as _sys
     from pathlib import Path as _Path
-    _sys.path[:0] = [str(_Path(__file__).resolve().parents[2]), str(_Path(__file__).resolve().parents[2] / "tools")]
+    _sys.path[:0] = [str(_Path(__file__).resolve().parents[1]), str(_Path(__file__).resolve().parent)]
 
 
 import argparse

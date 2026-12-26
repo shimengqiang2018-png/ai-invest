@@ -1,4 +1,4 @@
-> 代码已按股票行情、DBP 策略、ETF动量轮动拆分至 `modules/`，入口、数据归属与部署见[模块结构说明](docs/module-structure.md)。
+> 代码已按股票行情、DBP 策略拆分至 `modules/`，入口、数据归属与部署见[模块结构说明](docs/module-structure.md)。
 
 
 

@@ -7,7 +7,6 @@ validation tools. Keep compatibility with both Claude Code and Codex users.
 
 - `modules/overnight/`: 尾盘选股、股票浏览与独立采集。
 - `modules/etf_workspace/`: DBP 策略台、策略工作台登录与股票数据宿主（原 ETF 交易台已下线）；历史研究保留在 `research/`。
-- `modules/etf_momentum/`: ETF动量轮动、dashboard与回测选品。
 - 模块自有配置、页面、测试、数据进入所属模块；`tools/`只保留公共能力。
 
 - `skills/*.md`: Claude Code slash-command source files.

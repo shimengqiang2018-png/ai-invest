@@ -94,6 +94,15 @@ class DbpDeploymentTests(unittest.TestCase):
 
 
 class DeploymentGuardsTests(unittest.TestCase):
+    def test_momentum_env_is_removed_from_installed_unit_text(self):
+        original = (
+            "[Service]\nEnvironment=AI_INVEST_MOMENTUM_CACHE_DIR=/var/lib/ai-invest-intraday/etf-momentum/cache\n"
+            "Environment=PYTHONUNBUFFERED=1\n"
+        )
+        updated = deploy.drop_momentum_env(original)
+        self.assertNotIn('AI_INVEST_MOMENTUM', updated)
+        self.assertIn('Environment=PYTHONUNBUFFERED=1\n', updated)
+
     def test_web_unit_drops_retired_intraday_config_and_dependency(self):
         original = (
             "[Unit]\nAfter=network-online.target ai-invest-intraday.service\n"

@@ -41,9 +41,6 @@ reports/portfolio-latest.md
 .workbuddy
 .workbuddy-ai
 data/cache
-momentum-dashboard/cache
-momentum-dashboard/server.log
-momentum-dashboard/dashboard.db
 data/positions_latest.bak-*.json
 data/ai_parse_history.json
 .pytest_cache
@@ -52,7 +49,6 @@ __pycache__/
 .venv
 .ruff_cache
 .env
-momentum-dashboard/server-*.log
 reports/ETF/
 
 # 主升浪形态验证 - 本地日线缓存（大文件，不入库）
@@ -144,6 +140,4 @@ data/**/*.pdf
 # Module-owned runtime state and caches
 /modules/*/data/cache/
 /modules/*/data/runtime/
-/modules/etf_momentum/dashboard/cache/
-/modules/etf_momentum/dashboard/dashboard.db
 !modules/etf_workspace/config/*.json.gz

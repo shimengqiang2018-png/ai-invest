@@ -1,8 +1,8 @@
-"""Tests for modules/etf_momentum/momentum_calcs.py — cifangquant momentum parity reproduction."""
+"""Tests for tools/momentum_calcs.py — cifangquant momentum parity reproduction."""
 
 import unittest
 
-from modules.etf_momentum.momentum_calcs import (
+from tools.momentum_calcs import (
     GOLD_EXAMPLE,
     apply_hfq_adjustment,
     compute_momentum,

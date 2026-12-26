@@ -11,7 +11,6 @@ import fcntl
 import hashlib
 import json
 import os
-import pwd
 import sys
 from pathlib import Path
 import re
@@ -164,6 +163,13 @@ def dbp_unit_text(unit, original, template):
         return original
     cleaned = re.sub(DBP_TIMING.pattern + r'\n?', '', original)
     return re.sub(r'(?m)^\[Timer\]$', '[Timer]\n' + '\n'.join(schedule), cleaned)
+
+
+def drop_momentum_env(original):
+    """Remove retired ETF momentum cache settings from an installed unit."""
+    return "\n".join(line for line in original.splitlines()
+                     if not line.startswith('Environment=AI_INVEST_MOMENTUM_')) + (
+        "\n" if original.endswith("\n") else "")
 
 
 def web_unit_text(original):
@@ -339,8 +345,6 @@ def main():
                         '--setenv=HOME=/tmp/ai-invest-test-home',
                         '--setenv=AI_INVEST_NOTIFICATION_ENV=/tmp/ai-invest-test-notifications.env',
                         '--setenv=AI_INVEST_LOG_ROOT=/tmp/ai-invest-test-logs',
-                        '--setenv=AI_INVEST_MOMENTUM_LOG_ROOT=/tmp/ai-invest-test-momentum-logs',
-                        '--setenv=AI_INVEST_MOMENTUM_CACHE_DIR=/tmp/ai-invest-test-momentum-cache',
                         '--setenv=PYTHONPATH=' + str(release),
                         '/usr/bin/python3.11', '-m', 'unittest', 'discover', '-s', 'tests'],
                        stdout=output, stderr=subprocess.STDOUT, check=True)
@@ -372,8 +376,7 @@ def main():
                 updated = updated.replace('-m ' + old.removesuffix('.py').replace('/', '.'), '-m ' + new.removesuffix('.py').replace('/', '.'))
         if name == 'ai-invest-web.service':
             updated = web_unit_text(updated)
-        if not template and '/opt/ai-invest-intraday/current' in updated and '[Service]' in updated and 'AI_INVEST_MOMENTUM_CACHE_DIR=' not in updated:
-            updated = updated.replace('[Service]', '[Service]\nEnvironment=AI_INVEST_MOMENTUM_CACHE_DIR=/var/lib/ai-invest-intraday/etf-momentum/cache', 1)
+        updated = drop_momentum_env(updated)
         for relative in re.findall(r'/opt/ai-invest-intraday/current/([^\s\"\']+)', updated):
             if not (release / relative).exists():
                 raise RuntimeError('Installed unit references missing release path: ' + relative)
@@ -390,13 +393,6 @@ def main():
         if destination.is_file():
             file_changes[str(destination)] = (destination.read_bytes(), source_path.read_bytes())
             (log_dir / ('previous-' + destination.name)).write_bytes(destination.read_bytes())
-    momentum_cache = RUNTIME / 'etf-momentum/cache'
-    momentum_cache.mkdir(parents=True, exist_ok=True)
-    owner = pwd.getpwnam('ai-invest-monitor')
-    os.chown(momentum_cache.parent, owner.pw_uid, owner.pw_gid)
-    os.chown(momentum_cache, owner.pw_uid, owner.pw_gid)
-    os.chmod(momentum_cache.parent, 0o750)
-    os.chmod(momentum_cache, 0o750)
     stopped = False
     try:
         require_maintenance_window(allow_during_market=args.allow_during_market)
