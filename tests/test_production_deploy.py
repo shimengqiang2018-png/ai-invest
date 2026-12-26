@@ -94,6 +94,17 @@ class DbpDeploymentTests(unittest.TestCase):
 
 
 class DeploymentGuardsTests(unittest.TestCase):
+    def test_guard_can_finish_but_cannot_block_indefinitely(self):
+        guard = 'ai-invest-production-guard.service'
+        def state(unit):
+            return next(states, 'activating') if unit == guard else 'inactive'
+        with patch.object(deploy, 'unit_state', side_effect=state), patch.object(deploy.time, 'sleep') as wait:
+            states = iter(['activating', 'inactive'])
+            deploy.require_idle_jobs()
+            wait.assert_called_once_with(0.5)
+            with self.assertRaisesRegex(RuntimeError, 'production-guard'):
+                deploy.require_idle_jobs()
+
     def test_running_oneshot_blocks_switch(self):
         with patch.object(deploy, 'unit_state', return_value='activating'):
             with self.assertRaises(RuntimeError):

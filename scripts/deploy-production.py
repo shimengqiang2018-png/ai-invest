@@ -59,6 +59,14 @@ def require_idle_jobs():
                  'dbp-plan', 'dbp-open', 'dbp-followup', 'dbp-close', 'dbp-prefetch'):
         unit = 'ai-invest-' + name + '.service'
         state = unit_state(unit)
+        # The one-minute health scan may have started just before timer stop.
+        # Let that read finish, without stopping it or relaxing the idle check.
+        if name == 'production-guard':
+            for _ in range(10):
+                if state != 'activating':
+                    break
+                time.sleep(0.5)
+                state = unit_state(unit)
         if state not in ('inactive', 'failed'):
             raise RuntimeError('A scheduled business job is not idle: ' + unit + ' (' + state + ')')
 
