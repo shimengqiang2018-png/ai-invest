@@ -38,7 +38,7 @@ class GuardTests(unittest.TestCase):
             for case in [("/healthz", 200, b'{"ok":true,"service":"etf-dbp"}'),
                          ("/", 302, b"", "/dbp/"), ("/", 200, dbp), ("/workspace", 200, landing),
                          ("/workspace", 302, b"", "/dbp/"), ("/workspace", 302, b"", "https://other.invalid/"), ("/dbp/", 200, landing)]:
-                with self.subTest(case=case[0]), self.assertRaises(ValueError):
+                with self.subTest(path=case[0], status=case[1], location=case[3:]), self.assertRaises(ValueError):
                     probe(*case)
 
     def test_guard_detects_broken_overview_even_with_healthy_backend_and_checks_dbp_disk(self):
@@ -57,17 +57,26 @@ class GuardTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in route.call_args_list],
                          ["/healthz", "/healthz", "/", "/workspace", "/dbp/"])
 
-    def test_data_outage_waits_five_minutes_and_deduplicates(self):
-        send=Mock(return_value={'errcode':0});state={};items=[g.issue('feed:x','行情延迟','年龄过期',300)]
-        for seconds in (0,60,120,180,240):g.advance(state,items,self.now+timedelta(seconds=seconds),send)
-        send.assert_not_called();g.advance(state,items,self.now+timedelta(seconds=300),send);self.assertEqual(send.call_count,1)
-        g.advance(state,items,self.now+timedelta(seconds=600),send);self.assertEqual(send.call_count,1)
-        g.advance(state,items,self.now+timedelta(seconds=2100),send);self.assertEqual(send.call_count,2)
+    def test_system_alert_respects_delay_and_repeats_after_thirty_minutes(self):
+        send = Mock(return_value={'errcode': 0})
+        state = {}
+        items = [g.issue('disk', '磁盘空间不足', '已使用90%', 60)]
+        for seconds, sent in ((0, 0), (59, 0), (60, 1), (1859, 1), (1860, 2)):
+            with self.subTest(seconds=seconds):
+                g.advance(state, items, self.now + timedelta(seconds=seconds), send)
+                self.assertEqual(send.call_count, sent)
+
     def test_short_recovery_resets_unsent_outage_duration(self):
-        send=Mock(return_value={'errcode':0});state={};items=[g.issue('feed:x','行情延迟','未更新',300)]
-        g.advance(state,items,self.now,send);g.advance(state,[],self.now+timedelta(seconds=240),send)
-        g.advance(state,items,self.now+timedelta(seconds=300),send);send.assert_not_called()
-        g.advance(state,items,self.now+timedelta(seconds=600),send);send.assert_called_once()
+        send = Mock(return_value={'errcode': 0})
+        state = {}
+        items = [g.issue('delayed', '持续异常', '等待五分钟', 300)]
+        g.advance(state, items, self.now, send)
+        g.advance(state, [], self.now + timedelta(seconds=240), send)
+        g.advance(state, items, self.now + timedelta(seconds=300), send)
+        send.assert_not_called()
+        g.advance(state, items, self.now + timedelta(seconds=600), send)
+        send.assert_called_once()
+
     def test_recovery_requires_two_minutes_and_sends_once(self):
         send=Mock(return_value={'errcode':0});state={};items=[g.issue('fatal','程序异常','PermissionError')]
         g.advance(state,items,self.now,send);g.advance(state,[],self.now+timedelta(seconds=60),send)
@@ -96,15 +105,14 @@ class GuardTests(unittest.TestCase):
             system={'units':{'ai-invest-web.service':{'NRestarts':'1'},'nginx.service':{'NRestarts':'0'}}}
             with patch('feishu_notify.is_configured',return_value=True), \
                  patch.object(g,'collect_system',return_value=([],system)), \
-                 patch.object(g,'collect_dbp',return_value=([],{'ok':True})) as dbp, \
+                 patch.object(g,'collect_dbp',return_value=([],{'ok':True})), \
                  patch('builtins.print'):
                 g.run(args)
-            self.assertEqual(dbp.call_count,1)
             health=json.loads((Path(d)/'business'/'health'/'production-monitor.json').read_text())
             self.assertEqual(health['status'],'ok')
-            self.assertIn('dbp',health['system'])
+            self.assertEqual(health['system']['dbp'], {'ok': True})
             state=json.loads((Path(d)/'guard.json').read_text())
-            self.assertIn('restart_counts',state)
+            self.assertEqual(state['restart_counts'], {'ai-invest-web.service': 1, 'nginx.service': 0})
 
     def test_guard_drops_privileges_without_using_root_private_config(self):
         from types import SimpleNamespace

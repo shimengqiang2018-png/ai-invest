@@ -43,16 +43,6 @@ class CompatibilityTests(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertLessEqual(D(out[0]["limit_price"]) * out[0]["shares"], D("10000"))
 
-    def test_sell_before_buy_and_lot_rules(self):
-        prices = {"510300": 4.0, "510500": 6.0}
-        out = orders.plan_orders(
-            {"510500": 0.5}, NAV, prices, {"510300": 2000}, window="continuous", cash=D("50000")
-        )
-        self.assertEqual(out[0]["side"], "sell")
-        self.assertEqual(out[0]["shares"], 2000)
-        self.assertNotEqual(out[0]["window"], "followup")
-        self.assertEqual(out[1]["side"], "buy")
-
     def test_invalid_window_rejected(self):
         with self.assertRaises(ValueError):
             orders.plan_orders({}, NAV, {}, {}, window="closing")
@@ -181,6 +171,8 @@ class ContinuousTests(unittest.TestCase):
         self.assertEqual(no_cash[0]["limit_price"], "3.980")  # ceil(4.0 * 0.995)
         with_cash = orders.plan_orders(**args, cash=D("50000"))
         self.assertEqual([o["side"] for o in with_cash], ["sell", "buy"])
+        self.assertEqual(with_cash[0]["shares"], 2000)
+        self.assertEqual(with_cash[0]["window"], "continuous")
 
     def test_missing_price_never_creates_sell(self):
         out = orders.plan_orders(

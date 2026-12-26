@@ -1,7 +1,6 @@
 """Unit tests for the multi-station TDX adapter. No real network or sockets."""
 
 import json
-import math
 import os
 import threading
 import time
@@ -13,8 +12,6 @@ from unittest.mock import patch
 from urllib.request import Request
 
 from modules.etf_workspace.dbp.strategy import tdx
-
-HOST = "probe-host"
 
 
 class FakeResponse:

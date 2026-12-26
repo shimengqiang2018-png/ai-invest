@@ -7,10 +7,7 @@ network.  Run with::
     python3 -m unittest discover -s tests -p 'test_ashare_history.py' -v
 """
 
-import csv
-import gzip
 import hashlib
-import os
 import sys
 import tempfile
 import unittest

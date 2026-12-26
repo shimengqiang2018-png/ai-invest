@@ -161,9 +161,9 @@ class RegisterValidationTests(unittest.TestCase):
     def test_manual_paper_separation_and_dedup(self):
         with tempfile.TemporaryDirectory() as d:
             store = _store(d)
-            r1 = _buy(store, "manual", n=1000, px="4", key="same-key")
+            r1 = _buy(store, "manual", n=1000, px="4", fee=None, key="same-key")
             self.assertFalse(r1["duplicate"])
-            r2 = _buy(store, "manual", n=1000, px="4", key="same-key")
+            r2 = _buy(store, "manual", n=1000, px="4", fee=None, key="same-key")
             self.assertTrue(r2["duplicate"])
             self.assertEqual(r2["id"], r1["id"])
 
@@ -178,9 +178,10 @@ class RegisterValidationTests(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM fills").fetchone()[0], 1)
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM paper_fills").fetchone()[0], 1)
 
-            manual = account.portfolio(store, "manual", {"510300": "4"})
+            manual = account.portfolio(store, "manual", {"510300": 4.0})
             paper = account.portfolio(store, "paper", {"510300": "4"})
             self.assertEqual(manual["positions"]["510300"], 1000)
+            self.assertEqual(D(manual["cash"]), D("55999.80"))
             self.assertEqual(paper["positions"]["510300"], 200)
 
     def test_invalid_kind_rejected(self):

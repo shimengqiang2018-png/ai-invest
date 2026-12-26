@@ -1,5 +1,4 @@
 """Incremental ordering, complete-period derivation and resumable checkpoints."""
-import unittest
 from collections import Counter
 from datetime import date
 from decimal import Decimal

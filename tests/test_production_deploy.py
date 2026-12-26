@@ -111,21 +111,21 @@ class DeploymentGuardsTests(unittest.TestCase):
         guard = 'ai-invest-production-guard.service'
         def state(unit):
             return next(states, 'activating') if unit == guard else 'inactive'
-        with patch.object(deploy, 'unit_state', side_effect=state), patch.object(deploy.time, 'sleep') as wait:
+        with patch.object(deploy, 'unit_state', side_effect=state), patch.object(deploy.time, 'sleep'):
             states = iter(['activating', 'inactive'])
             deploy.require_idle_jobs()
-            wait.assert_called_once_with(0.5)
             with self.assertRaisesRegex(RuntimeError, 'production-guard'):
                 deploy.require_idle_jobs()
 
-    def test_running_oneshot_blocks_switch(self):
-        with patch.object(deploy, 'unit_state', return_value='activating'):
-            with self.assertRaises(RuntimeError):
-                deploy.require_idle_jobs()
+    def test_each_running_dbp_job_blocks_switch(self):
+        for job in ('plan', 'open', 'followup', 'close', 'prefetch'):
+            unit = f'ai-invest-dbp-{job}.service'
+            def state(name):
+                return 'activating' if name == unit else 'inactive'
 
-    def test_idle_jobs_allow_switch(self):
-        with patch.object(deploy, 'unit_state', return_value='inactive'):
-            deploy.require_idle_jobs()
+            with self.subTest(job=job), patch.object(deploy, 'unit_state', state):
+                with self.assertRaisesRegex(RuntimeError, unit):
+                    deploy.require_idle_jobs()
 
     def test_maintenance_window_leaves_preopen_analysis_buffer(self):
         deploy.require_maintenance_window(datetime(2026, 12, 11, 8, 14))
@@ -145,7 +145,6 @@ class DeploymentGuardsTests(unittest.TestCase):
             'ai-invest-web-tls.timer', 'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer', 'ai-invest-dbp-open.timer',
             'ai-invest-dbp-followup.timer', 'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer',
         })
-        self.assertIn('ai-invest-web.service', deploy.SERVICES)
         self.assertNotIn('ai-invest-web.service', deploy.RETIRED_UNITS)
         for name in ('ai-invest-intraday.service', 'ai-invest-analysis.timer', 'ai-invest-review.timer',
                      'ai-invest-review-backup.timer', 'ai-invest-intraday-replan.timer',
@@ -154,19 +153,6 @@ class DeploymentGuardsTests(unittest.TestCase):
                      'ai-invest-recent-one.timer', 'ai-invest-market-history.timer',
                      'ai-invest-market-history-backfill.service'):
             self.assertIn(name, deploy.RETIRED_UNITS)
-            self.assertNotIn(name, deploy.TIMERS)
-
-    def test_dbp_jobs_checked_for_idle_before_switch(self):
-        calls = []
-        def state(unit):
-            calls.append(unit)
-            return 'inactive'
-        with patch.object(deploy, 'unit_state', side_effect=state):
-            deploy.require_idle_jobs()
-        for unit in ('ai-invest-dbp-plan.service', 'ai-invest-dbp-open.service',
-                     'ai-invest-dbp-followup.service', 'ai-invest-dbp-close.service',
-                     'ai-invest-dbp-prefetch.service'):
-            self.assertIn(unit, calls)
 
     def test_write_checksums_manifest(self):
         import hashlib

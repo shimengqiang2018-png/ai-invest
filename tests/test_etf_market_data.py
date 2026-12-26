@@ -19,7 +19,6 @@ from tools.etf_market_data import (
     _parse_sina,
     _parse_ths,
     _should_refresh_online,
-    _throttle,
     load_etf_series,
     truncate_series,
     validate_market_data,

@@ -1,4 +1,4 @@
-"""Workspace host regression tests: shared login, overview and stock browser.
+"""Workspace host regression tests: shared login and DBP overview.
 
 The ETF trading desk routes, APIs and assets must stay gone.
 """
@@ -24,7 +24,7 @@ class WebTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.app = web.Workspace(self.root / "state", "x" * 48, self.encoded, False)
         self.server = web.WorkspaceHTTPServer(("127.0.0.1", 0), web.handler_for(self.app))
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True)
         self.thread.start()
         self.cookie = ""
         self.csrf = ""
@@ -55,7 +55,7 @@ class WebTests(unittest.TestCase):
         self.cookie = headers["Set-Cookie"].split(";")[0]
         self.csrf = json.loads(raw)["csrf"]
 
-    def test_theme_script_is_public_and_pages_keep_theme_control(self):
+    def test_theme_assets_are_public_and_landing_keeps_theme_control(self):
         status, headers, body = self.request("GET", "/theme.js")
         self.assertEqual(status, 200)
         self.assertIn("javascript", headers["Content-Type"])
@@ -67,16 +67,6 @@ class WebTests(unittest.TestCase):
             self.assertTrue(data)
 
         self.assertIn(b"data-theme-select", self.request("GET", "/")[2])
-        self.login()
-        for path in ("/workspace",):
-            with self.subTest(path=path):
-                status, _, body = self.request("GET", path)
-                self.assertEqual(status, 200)
-                self.assertIn(b'data-theme-select', body)
-                self.assertIn(b'src="/theme.js"', body)
-                self.assertIn(b'src="/ui-shell.js"', body)
-                self.assertIn(b'href="/ui-v2.css"', body)
-                self.assertIn(b'href="/dbp/"', body)
 
     def test_private_api_requires_auth_and_static_does_not_expose_config(self):
         self.assertEqual(self.request("GET", "/api/session")[0], 401)
@@ -99,10 +89,6 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/fills", {}, {"X-CSRF-Token": self.csrf})[0], 404)
         self.assertEqual(self.request("POST", "/api/account", {}, {"X-CSRF-Token": self.csrf})[0], 404)
         self.assertEqual(self.request("POST", "/api/plans", {})[0], 404)
-        page = self.request("GET", "/workspace")[2]
-        self.assertNotIn(b"/etf", page)
-        self.assertNotIn("ETF交易台".encode(), page)
-        self.assertNotIn(b"src=\"/app.js\"", page)
 
     def test_strategy_home_keeps_only_dbp_entry(self):
         self.login()
@@ -111,10 +97,14 @@ class WebTests(unittest.TestCase):
         self.assertIn("策略工作台".encode(), home)
         self.assertIn(b'href="/dbp/"', home)
         self.assertNotIn(b'href="/stocks"', home)
-        self.assertNotIn(b'href="/etf"', home)
+        self.assertNotIn(b"/etf", home)
+        self.assertNotIn("ETF交易台".encode(), home)
+        self.assertNotIn(b'src="/app.js"', home)
         self.assertNotIn(b"/overnight", home)
-        self.assertIn(b'id="strategy-dbp-title"', home)
-        self.assertNotIn(b'id="strategy-etf-title"', home)
+        self.assertIn(b'data-theme-select', home)
+        self.assertIn(b'src="/theme.js"', home)
+        self.assertIn(b'src="/ui-shell.js"', home)
+        self.assertIn(b'href="/ui-v2.css"', home)
         landing = self.request("GET", "/")[2]
         self.assertIn("DBP".encode(), landing)
         self.assertNotIn("ETF交易台".encode(), landing)
@@ -131,7 +121,6 @@ class WebTests(unittest.TestCase):
         self.assertEqual(headers["Location"], "/")
         self.assertIn('用户名'.encode(), self.request("GET", "/")[2])
         self.login()
-        self.assertEqual(self.request("GET", "/workspace")[0], 200)
 
     def test_logout_persists_across_restart_and_password_change_invalidates(self):
         self.login()
@@ -144,19 +133,16 @@ class WebTests(unittest.TestCase):
         self.server.RequestHandlerClass = web.handler_for(changed)
         self.assertEqual(self.request("GET", "/api/session")[0], 401)
 
-    def test_origin_and_host_restrictions(self):
+    def test_session_rejects_invalid_csrf_origin_and_host(self):
         self.login()
-        for headers in ({"Origin": ""}, {"Origin": "null"}, {"Sec-Fetch-Site": "cross-site"}):
-            self.assertEqual(self.request("POST", "/api/logout", {}, {"X-CSRF-Token": self.csrf, **headers})[0], 403)
+        for headers in ({"Origin": ""}, {"Origin": "null"}, {"Origin": "https://attacker.example"},
+                        {"Sec-Fetch-Site": "cross-site"}):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.request("POST", "/api/logout", {}, {"X-CSRF-Token": self.csrf, **headers})[0], 403)
+        self.assertEqual(self.request("POST", "/api/logout", {})[0], 403)
+        self.assertEqual(self.request("GET", "/api/session")[0], 200)
         self.app.allowed_hosts = {"127.0.0.1"}
         self.assertEqual(self.request("GET", "/api/session", headers={"Host": "attacker.example"})[0], 400)
-
-    def test_csrf_and_cross_origin_block_writes(self):
-        self.login()
-        self.assertEqual(self.request("POST", "/api/logout", {})[0], 403)
-        self.assertEqual(self.request("POST", "/api/logout", {}, {"X-CSRF-Token": self.csrf,
-                                                                    "Origin": "https://attacker.example"})[0], 403)
-        self.assertEqual(self.request("GET", "/api/session")[0], 200)
 
     def test_bad_password_rate_limit(self):
         for _ in range(5):
