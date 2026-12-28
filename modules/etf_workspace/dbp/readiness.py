@@ -85,14 +85,27 @@ def readiness(conn, day, now):
     if error:
         reasons.append("unresolved_failure")
 
+    review = None
     required = next((p for p in reversed(START) if START[p] <= clock), "prefetch") if session else None
     if not session:
         stage = "holiday" if session is False else "unverified"
     elif "close" in windows:
         stage = "settled"
         required = "close"
-        if not conn.execute("SELECT 1 FROM paper_sessions WHERE day=? AND complete=1", (day,)).fetchone():
-            reasons.append("incomplete_session")
+        session_row = conn.execute("SELECT complete FROM paper_sessions WHERE day=?", (day,)).fetchone()
+        if not session_row or not session_row[0]:
+            close = settlement.window(conn, day, "close")
+            if (session_row and close.get("revised") and not close.get("valuation_only")
+                    and not close.get("excluded") and not close.get("review_required")):
+                if close.get("minute_review"):
+                    review = "automatic"
+                elif conn.execute(
+                    "SELECT 1 FROM paper_obligations WHERE day=? AND phase='review' AND resolved_at IS NOT NULL",
+                    (day,),
+                ).fetchone():
+                    review = "manual"
+            if not review:
+                reasons.append("incomplete_session")
     elif status == "cancelled":
         stage = "cancelled"
         reasons.append("plan_cancelled")
@@ -132,7 +145,7 @@ def readiness(conn, day, now):
     ready = not reasons and (stage in ("running", "settled") or bool(prefetch and session))
     return dict(
         day=day, service_alive=True, business_ready=ready, ready=ready, stage=stage,
-        expected_window=required, reasons=reasons, current_plan_status=status,
+        expected_window=required, reasons=reasons, current_plan_status=status, minute_review=review,
         latest_window=latest, phases=list(windows), prefetch=prefetch, error=error,
         unclosed_plans=list(historical), historical_unsettled=list(historical),
         unsettled_reasons=historical, manual_paused=manual, breaker_active=breaker,

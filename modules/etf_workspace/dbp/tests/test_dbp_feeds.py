@@ -344,6 +344,49 @@ class DomesticWindowTests(unittest.TestCase):
                 else:
                     self.assertFalse(prints)
 
+    def test_lagging_endpoint_retries_same_provider_without_splicing_bars(self):
+        def quote(rows):
+            return json.dumps({"data": {"sh510300": {"data": {"date": "20261216", "data": rows}}}})
+
+        with (
+            patch.object(feeds, "_fetch_single", side_effect=[
+                quote(["0931 3.9 12"]), quote(["0931 4.1 5", "0932 4.2 8"]),
+            ]) as request,
+            patch.object(feeds, "_tdx_minutes") as tdx,
+        ):
+            tape = feeds.minutes(self.symbol, self.day, "0932")
+        self.assertEqual(tape.source, "tencent")
+        self.assertEqual(tape, {"0931": (4.1, 500), "0932": (4.2, 300)})
+        self.assertEqual(request.call_count, 2)
+        tdx.assert_not_called()
+
+    def test_minute_preference_is_independent_and_last_accepted_window_wins(self):
+        full = {k: (4., 100) for k in feeds.SESSION_MINUTES}
+        with (
+            patch.dict(os.environ, {feeds.SOURCE_ORDER_ENV: "tdx,sina,tencent",
+                                    feeds.MINUTE_ORDER_ENV: "tencent,tdx,sina"}),
+            patch.object(feeds, "_tdx_minutes", return_value=full) as tdx,
+            patch.object(feeds, "_tencent_minutes", return_value=full) as qq,
+        ):
+            def read(stamp, **prior):
+                return data.minute_tapes(self.day, {self.symbol}, stamp, prior=prior)[self.symbol].source
+
+            self.assertEqual(feeds.source_order(), ("tdx", "sina", "tencent"))
+            self.assertEqual(read("0932"), "tencent")
+            tdx.assert_not_called()
+            opening = {"evidence": {self.symbol: {"source": "tdx"}}}
+            tdx.side_effect = TimeoutError()
+            self.assertEqual(read("1032", open=opening), "tencent")
+            tdx.side_effect = None
+            follow = {"evidence": {self.symbol: {"source": "tencent"}}}
+            self.assertEqual(read("1500", open=opening, followup=follow), "tencent")
+            tdx.assert_called_once()
+            follow["revised"] = True
+            self.assertEqual(read("1500", open=opening, followup=follow), "tdx")
+            with patch.dict(os.environ, {feeds.SOURCE_ORDER_ENV: "tdx"}):
+                self.assertEqual(read("1500", followup=follow), "tdx")
+            self.assertEqual(qq.call_count, 3)
+
     def test_tdx_timeout_keeps_full_day_fallback_across_windows(self):
         full = {t: (4, 100) for t in feeds.SESSION_MINUTES}
         with (

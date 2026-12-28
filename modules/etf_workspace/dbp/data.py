@@ -58,7 +58,10 @@ def minute_tapes(day, symbols, stamp, *, prior=None, halts=None, optional=(), ex
             if (halt and stamp > halt["resume"] and bars and max(bars) <= halt["resume"]
                     and all(volume == 0 for _, volume in bars.values())):
                 continue
-            sources.setdefault(symbol, original.get("source"))
+            # Once a fallback passes the longer window, keep it for the next
+            # request. A rejected observation must never pin a new provider.
+            if original.get("source") and not window.get("revised"):
+                sources[symbol] = original["source"]
     required = {k for k in feeds.SESSION_MINUTES if k <= stamp}
 
     def fetch(s):
@@ -90,7 +93,7 @@ def minute_tapes(day, symbols, stamp, *, prior=None, halts=None, optional=(), ex
 
 
 def auction_equivalent(day, symbol, auction, original, tape):
-    """Check a sole 09:31 difference in the TDX wire format, without editing either tape."""
+    """Check the 09:31 difference in the TDX wire format, without editing either tape."""
     previous = original.get("source")
     if {previous, getattr(tape, "source", None)} != {"tdx", "tencent"} or "0931" not in tape:
         return False

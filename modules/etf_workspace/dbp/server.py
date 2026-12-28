@@ -420,7 +420,8 @@ class Handler(BaseHTTPRequestHandler):
                     receipts=len(z["fills"]),
                     unverified=z.get("unverified", 0),
                     complete=z.get("complete"),
-                    reviewed=bool(phase == "close" and reviewed and reviewed[0]),
+                    reviewed=bool(phase == "close" and (z.get("minute_review") or (reviewed and reviewed[0]))),
+                    minute_review=z.get("minute_review"),
                     blocked=z.get("blocked", []),
                 )
             )

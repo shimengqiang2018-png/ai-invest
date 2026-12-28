@@ -16,7 +16,7 @@ from pathlib import Path
 
 from tools.trading_calendar import previous_session, trading_day
 from math import isfinite
-from . import account, audit, data, paper, risk, settlement
+from . import account, audit, data, minute_review, paper, risk, settlement
 from .settlement import window as _record
 from .store import Store, now_cn, now_iso
 from tools import feishu_notify
@@ -293,11 +293,20 @@ def minute_revisions(prior, tapes, *, day=None, auction=None, equivalent=None, h
                 t for t, bar in original["bars"].items()
                 if t not in bars or tuple(bars[t]) != tuple(bar)
             ]
-            if changed == ["0931"] and data.auction_equivalent(day, symbol, auction or {}, original, bars):
+            if (source == original.get("source") == "tencent" and original.get("auction")
+                    and tuple(original["auction"]) != tuple(getattr(bars, "auction", None) or ())):
+                changed.insert(0, "0930")
+            if "sha256" in original and minute_review.digest(original) != original["sha256"]:
+                changes.append(dict(phase=phase, symbol=symbol, minutes=changed,
+                                    old_source=original.get("source"), source=source, reason="digest_mismatch"))
+                continue
+            if "0931" in changed and data.auction_equivalent(day, symbol, auction or {}, original, bars):
                 if equivalent is not None:
                     equivalent.append(dict(phase=phase, symbol=symbol, old_source=original["source"],
                                            source=source, auction_shares=auction["prints"][symbol][1]))
-                continue
+                changed.remove("0931")
+                if not changed:
+                    continue
             if (symbol in (halts_by_symbol or {})
                     and {source, original.get("source")} == {"tdx", "tencent"}):
                 halts.verify(halts_by_symbol[symbol], symbol, day)
@@ -412,8 +421,7 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         anchor = getattr(tapes[symbol], "auction", None)
         if anchor is not None:
             record["auction"] = anchor
-        raw = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        record.update(sha256=hashlib.sha256(raw.encode()).hexdigest(), fetched_at=now_iso())
+        record.update(sha256=minute_review.digest(record), fetched_at=now_iso())
     equivalent = []
     unchanged_holdings = (
         phase == "close" and not valuation_only and not old and plan["opening"] == plan.get("wanted")
@@ -507,6 +515,17 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
     result["version_worst"] = str(max(D(result["version_worst"]), final_dd))
     if dd >= risk.DRAWDOWN_LIMIT:
         result["blocked"] = list(dict.fromkeys([*(result.get("blocked") or []), risk.BREAKER]))
+    # Matching stays blocked on any actual revision. Only a proven no-op may
+    # settle without a manual obligation. Never alter earlier windows or credit.
+    if (revisions and result.get("blocked") == ["minute_revision"] and not valuation_only
+            and not excluded and not state["paused"] and not state["breaker_active"]
+            and (not state["pending_reconcile"] or (
+                state["pending_reconcile_day"] == day and state["pending_reconcile_window"] == "close"
+            ))):
+        review = minute_review.review_close(day, preopen_record, opening, prior, tapes, revisions)
+        if review:
+            result["minute_review"] = review
+            result["blocked"] = []
     result.update(
         prices=prices,
         nav=str(nav),
@@ -619,9 +638,11 @@ def _commit(store, day, phase, result, reconcile=False):
                 (result["peak"], result["drawdown"], result["paused"], now_iso()),
             )
             result["paused"] = conn.execute("SELECT paused FROM risk_state WHERE id=1").fetchone()[0]
-            settlement.finish(conn, day, now_iso(), revised=result["revised"],
-                              incomplete_path=result.get("review_required", False),
-                              resolution="valuation" if valuation else "settled")
+            settlement.finish(
+                conn, day, now_iso(), revised=result["revised"] and not result.get("minute_review"),
+                incomplete_path=result.get("review_required", False),
+                resolution="valuation" if valuation else "settled",
+            )
         elif result.get("revised"):
             settlement.remember(conn, {day: settlement.REVISION}, "review", now_iso())
         elif phase in ("auction", "open", "followup") and not result.get("blocked"):

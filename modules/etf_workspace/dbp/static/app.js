@@ -206,7 +206,8 @@ function riskDisplay(s) {
   if (s.error) warnings.push(s.error.job === 'daily_backup' ? '日备份失败' : '任务失败');
   const stages = {holiday:'休市', waiting:'待执行', running:'纸面运行', settled:'已结算',
     cancelled:'已取消', overdue:'已逾期', unverified:'待核验'};
-  const stage = stages[r.stage] || '仅纸面运行';
+  const stage = r.stage === 'settled' && r.minute_review
+    ? '已结算 · 已复核（不计入验证）' : stages[r.stage] || '仅纸面运行';
   const pending = r.expected_window === 'prefetch' ? '预取' : phases[r.expected_window];
   if (r.stage === 'overdue') warnings.push('窗口逾期');
   if (r.reasons?.some(x => ['no_data_coverage','stale_data','incomplete_auction','incomplete_session',
@@ -307,11 +308,14 @@ function renderOrders(o, s) {
     const blocked = r.blocked || [];
     const notes = [];
     if (r.unverified) notes.push(`<div class="stage-warn">缺少竞价记录 ${esc(r.unverified)} 条</div>`);
-    if (r.phase === 'close' && blocked.includes('minute_revision')) {
+    if (r.minute_review) {
+      notes.push(`<div>分钟数据已自动复核，净值最大差额 ${esc(r.minute_review.max_nav_delta)} 元</div>`);
+    } else if (r.phase === 'close' && blocked.includes('minute_revision')) {
       notes.push(r.reviewed ? '<div>分钟证据变更，已完成复核</div>' : '<div class="stage-warn">分钟证据变更，需复核收盘证据</div>');
     }
     if (r.complete === false) notes.push('<div class="stage-warn">该日不计入验证进度</div>');
-    if (blocked.length) notes.push(`<div class="stage-error">风控已拦截 ${esc(blocked.length)} 项</div>`);
+    const unresolved = blocked.filter(x => x !== 'minute_revision' || !r.reviewed);
+    if (unresolved.length) notes.push(`<div class="stage-error">风控已拦截 ${esc(unresolved.length)} 项</div>`);
     return `<div class="stage">
       <div class="stage-head"><span class="phase">${esc(phases[r.phase] || r.phase)}</span><span class="stage-time">${esc(fmtTime(r.at))}</span></div>
       <div class="stage-stats"><span>模拟申报 <b>${esc(r.attempts)}</b></span><span>模拟成交 <b>${esc(r.receipts)}</b></span></div>

@@ -175,7 +175,11 @@ def reconciliation(conn, day, phase, settled):
             f"漏报或变更 {missing.total()} 笔，撤销或修正 {extra.total()} 笔。以策略台账本为准。",
             "原成交时间及标的 · " + "、".join(times),
         ])
-    if settled.get("revised"):
+    if review := settled.get("minute_review"):
+        symbols = "、".join(sorted({item["symbol"] for item in settled["revision_details"]}))
+        notes.append(f"{day} {symbols} 分钟数据已自动复核，申报、成交及回撤一致，"
+                     f"分钟净值最大差额 {review['max_nav_delta']} 元。该日不计入验证进度。")
+    elif settled.get("revised"):
         for change in settled.get("revision_details", []):
             if "symbol" in change:
                 stamps = change["minutes"]

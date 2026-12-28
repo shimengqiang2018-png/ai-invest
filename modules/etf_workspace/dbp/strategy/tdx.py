@@ -720,6 +720,13 @@ def _parse_minute_kline(bars, day, cutoff=None, *, halt=None):
         if hm == "1300" and cutoff and cutoff <= "1130":
             continue
         lunch = hm == "1300" and last == "1130"
+        if hm == "1300" and not lunch:
+            # Some stations publish a provisional noon label instead of 11:30.
+            # Never move a later print into the morning matching window.
+            raise ValueError(
+                f"TDX 1分钟K线时间异常 1300 前序={last} 1130已见={'1130' in out} "
+                f"价格={bar.get('close')} 成交量={bar.get('vol')}"
+            )
         if hm not in SESSION_STAMPS and not lunch:
             raise ValueError(f"TDX 1分钟K线时间异常 {hm}")
         if last is not None and hm <= last:

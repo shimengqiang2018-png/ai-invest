@@ -46,6 +46,7 @@ TENCENT_BASES = (
     "https://proxy.finance.qq.com/ifzqgtimg",
 )
 SOURCE_ORDER_ENV = "ETF_DBP_SOURCE_ORDER"
+MINUTE_ORDER_ENV = "ETF_DBP_MINUTE_SOURCE_ORDER"
 DEFAULT_SOURCE_ORDER = ("tencent", "sina", "tdx")
 VALID_SOURCES = frozenset(DEFAULT_SOURCE_ORDER)
 
@@ -1102,7 +1103,7 @@ def _sina_minutes_source(symbol, day):
         raise RuntimeError(f"新浪失败 {_describe('https://quotes.sina.cn', error)}") from error
 
 
-def _tencent_minutes(symbol, day):
+def _tencent_minutes(symbol, day, cutoff=None, *, halt=None):
     name = code(symbol)
     urls = [
         f"{base}/appstock/app/minute/query?code={name}"
@@ -1125,6 +1126,10 @@ def _tencent_minutes(symbol, day):
                 raise ValueError("分时成交量异常")
             bars[stamp] = (positive(px), shares - previous)
             previous, last_stamp = shares, stamp
+        # One Tencent endpoint may lag the others at the minute boundary.
+        # Try the next complete response before changing providers.
+        if cutoff:
+            require_minutes(bars, cutoff, halt=halt)
         return bars
 
     return read_first(urls, parse)
@@ -1135,7 +1140,11 @@ def minutes(symbol, day, cutoff=None, *, preferred=None, halt=None):
     if halt:
         from .halts import verify
         verify(halt, symbol, day)
-    order = list(source_order())
+    # Minute preference only reorders enabled providers. It cannot reactivate a
+    # disabled provider or change the order for daily bars and adjustments.
+    enabled = source_order()
+    priority = [item.strip() for item in os.getenv(MINUTE_ORDER_ENV, "").lower().split(",")]
+    order = list(dict.fromkeys(name for name in (*priority, *enabled) if name in enabled))
     # Sina can lack 14:58/14:59. For a TDX outage prefer a full-session
     # fallback before committing the first evidence for this symbol.
     if cutoff and order[0] == "tdx" and "sina" in order:
@@ -1146,7 +1155,7 @@ def minutes(symbol, day, cutoff=None, *, preferred=None, halt=None):
         order.insert(0, preferred)
     return _with_fallback(
         {
-            "tencent": lambda: _tencent_minutes(symbol, day),
+            "tencent": lambda: _tencent_minutes(symbol, day, cutoff, halt=halt),
             "sina": lambda: _sina_minutes_source(symbol, day),
             "tdx": lambda: _tdx_minutes(symbol, day, cutoff, **({"halt": halt} if halt else {})),
         },

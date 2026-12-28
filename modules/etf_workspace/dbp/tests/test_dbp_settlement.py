@@ -9,6 +9,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from modules.etf_workspace.dbp import account, alerts, data, scheduler, settlement
+from modules.etf_workspace.dbp.readiness import readiness
 from modules.etf_workspace.dbp.store import CN, Store
 from modules.etf_workspace.dbp.strategy import feeds, live
 from modules.etf_workspace.dbp.tests.test_dbp_paper import sample
@@ -207,6 +208,10 @@ class SettlementTests(TestCase):
         scheduler.acknowledge_revision(self.store, D2, evidence)
         self.assertFalse(self.store.get_risk()["pending_reconcile"])
         self.assertFalse(self.row(D2, "close")["complete"])
+        with self.store.connect() as conn:
+            progress = readiness(conn, D2, datetime.fromisoformat(D2 + "T15:30").replace(tzinfo=CN))
+            self.assertEqual(progress["minute_review"], "manual")
+            self.assertTrue(progress["business_ready"])
 
     def test_source_change_blocks_matching_before_first_fill_and_survives_reversion(self):
         self.start(D1, {S: .6})
@@ -275,6 +280,96 @@ class SettlementTests(TestCase):
         ):
             with self.subTest(change=change):
                 self.assertTrue(conflicts(**change))
+
+    def test_close_separates_auction_from_boundary_revision_and_preserves_credit(self):
+        self.start(D1, {S: .1})
+        prints = data.AuctionPrints()
+        prints[S] = (2., 1000000)
+        prints.timestamps[S] = "20261216092521"
+        self.bars[S] = {"0931": (2., 11000000), "0940": (1.98, 10000000)}
+        with patch.object(data, "opening_prints", return_value=prints):
+            self.finish(3)
+        before = self.row(D1, "followup")
+        self.source = "tencent"
+        self.bars[S].update({"0930": prints[S], "0931": (2., 10000000),
+                             "1027": (1.999, 10001000), "1028": (2., 9999000)})
+        self.stage(4)
+        self.stage(4, "duplicate")
+        close = self.row(D1, "close")
+        self.assertEqual(close["revision_details"][0]["minutes"], ["1027", "1028"])
+        self.assertEqual(len(close["equivalent_auctions"]), 2)
+        self.assertEqual(D(close["minute_review"]["max_nav_delta"]), 3)
+        self.assertFalse(close["complete"] or close["blocked"] or close["fills"])
+        self.assertEqual(self.row(D1, "followup"), before)
+        with self.store.connect() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM paper_fills").fetchone()[0], 1)
+            self.assertIn("已自动复核", " ".join(alerts.reconciliation(conn, D1, "close", close)))
+            progress = readiness(conn, D1, datetime.fromisoformat(D1 + "T15:30").replace(tzinfo=CN))
+            self.assertEqual(progress["minute_review"], "automatic")
+            self.assertTrue(progress["business_ready"])
+            self.assertEqual(progress["complete_sessions"], 0)
+            self.assertFalse(scheduler._available(conn, D2, "preopen"))
+
+    def test_close_keeps_review_for_changed_execution_risk_or_unverified_boundary(self):
+        self.start(D1, {S: .1})
+        self.bars[S] = {"0940": (1.98, 10000000)}
+        self.finish(3)
+        now = datetime.fromisoformat(D1 + "T15:10").replace(tzinfo=CN)
+        for reason, change in {
+            "different fill": {"0934": (1.999, 10001000), "0935": (2., 9999000)},
+            "different drawdown": {"0940": (1.9805, 10001000), "0941": (2., 9999000)},
+            "excess price move": {"1027": (1.998, 10001000), "1028": (2., 9999000)},
+            "unbalanced volume": {"1027": (1.999, 10001000), "1028": (2., 9999100)},
+            "not adjacent": {"1027": (1.999, 10001000), "1029": (2., 9999000)},
+        }.items():
+            with self.subTest(reason=reason), patch.dict(self.bars[S], change):
+                close = scheduler._advance(self.store, D1, "close", now)
+                self.assertEqual(close["blocked"], ["minute_revision"])
+                self.assertNotIn("minute_review", close)
+        with self.store.tx() as c:
+            follow = settlement.window(c, D1, "followup")
+            follow["evidence"][S]["sha256"] = "0" * 64
+            c.execute("UPDATE paper_windows SET payload=? WHERE day=? AND phase='followup'",
+                      (json.dumps(follow), D1))
+        self.stage(4)
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])
+        self.assertEqual(self.row(D1, "close")["revision_details"][0]["reason"], "digest_mismatch")
+
+    def test_boundary_review_cannot_mask_later_breaker_or_missing_auction_anchor(self):
+        self.buy()
+        self.start(D2)
+        self.source = "tencent"
+        self.bars[S] = {"0930": (2., 10000000)}
+        self.finish(3)
+        now = datetime.fromisoformat(D2 + "T15:10").replace(tzinfo=CN)
+        with patch.dict(self.bars[S], {"0930": (2., 9900000)}):
+            close = scheduler._advance(self.store, D2, "close", now)
+            self.assertEqual(close["revision_details"][0]["minutes"], ["0930"])
+            self.assertNotIn("minute_review", close)
+        self.bars[S].update({"1027": (2., 10001000), "1028": (2., 9999000)})
+        self.assertIn("minute_review", scheduler._advance(self.store, D2, "close", now))
+        self.bars[S]["1430"] = (1.60, 10000000)
+        self.stage(4)
+        close = self.row(D2, "close")
+        self.assertNotIn("minute_review", close)
+        self.assertIn(scheduler.risk.BREAKER, close["blocked"])
+        self.assertTrue(self.store.get_risk()["breaker_active"])
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])
+
+    def test_boundary_review_must_not_waive_unmatched_second_window(self):
+        self.buy()
+        self.start(D2, {B: .6})
+        self.finish(3)
+        self.assertTrue(self.row(D2, "followup")["fills"])
+        now = datetime.fromisoformat(D2 + "T15:10").replace(tzinfo=CN)
+        baseline = scheduler._advance(self.store, D2, "close", now)
+        self.assertTrue(baseline["orders"])
+        self.bars[S] = {"1027": (2., 10001000), "1028": (2., 9999000)}
+        self.stage(4)
+        close = self.row(D2, "close")
+        self.assertFalse(close["orders"] or close["fills"])
+        self.assertNotIn("minute_review", close)
+        self.assertTrue(self.store.get_risk()["pending_reconcile"])
 
     def test_volume_revision_preserves_committed_receipts_and_marks_incomplete(self):
         self.start(D1, {S: .6})

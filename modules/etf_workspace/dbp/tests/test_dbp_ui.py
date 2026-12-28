@@ -77,12 +77,18 @@ ctx.renderOrders({stages: [
 ]});
 const orders = els.orders.innerHTML;
 ctx.renderOrders({stages: [{phase: 'close', blocked: ['minute_revision'], reviewed: true}]});
-process.stdout.write(JSON.stringify({logs: els.logs.innerHTML, orders, reviewed: els.orders.innerHTML}));
+const reviewed = els.orders.innerHTML;
+ctx.renderOrders({stages: [{phase: 'close', complete: false, minute_review: {max_nav_delta: '0.20'}}]});
+process.stdout.write(JSON.stringify({logs: els.logs.innerHTML, orders, reviewed, auto: els.orders.innerHTML}));
 """)
         for text in ("收盘补账", "收盘核验", "需复核", "时段 0933", "tick failed"):
             self.assertIn(text, out["logs"])
         self.assertIn("需复核收盘证据", out["orders"])
         self.assertIn("已完成复核", out["reviewed"])
+        self.assertNotIn("风控已拦截", out["reviewed"])
+        self.assertIn("自动复核", out["auto"])
+        self.assertIn("0.20 元", out["auto"])
+        self.assertIn("不计入验证", out["auto"])
 
     def test_logs_failure_does_not_blank_main_panel(self):
         out = self.run_js(r"""
