@@ -24,6 +24,7 @@ class AuditTests(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.inspect = self.enterContext(patch.object(audit, "inspect"))
         self.send = Mock(return_value={"errcode": 0})
+        self.delay = self.enterContext(patch.object(audit, "sleep"))
         self.bad = {"issues": ["159941 tdx 未通过"]}
         self.good = dict(issues=[], comparisons={"159941": {}}, marks=241, nav="60000", complete=False)
 
@@ -47,11 +48,24 @@ class AuditTests(unittest.TestCase):
 
     def test_rejected_recovery_retries_after_rechecking(self):
         self.inspect.side_effect = [self.bad, self.good, self.good]
-        self.send.side_effect = [{"errcode": 0}, RuntimeError("rejected"), {"errcode": 0}]
+        self.send.side_effect = [{"errcode": 0}] + [RuntimeError("rejected")] * 3 + [{"errcode": 0}]
         self.run_at("15:30")
         with self.assertRaises(RuntimeError):
             self.run_at("16:00")
         self.assertEqual(self.run_at("17:00"), "verified")
+        self.assertEqual(self.send.call_count, 5)
+
+    def test_fast_retry_preserves_evidence_without_repeating_accepted_delivery(self):
+        self.inspect.side_effect = [self.bad, self.good]
+        self.send.side_effect = [{"errcode": 0}, {"errcode": 123}, {"errcode": 0}]
+        self.run_at("15:30")
+        self.assertEqual(self.run_at("15:45"), "verified")
+        self.delay.assert_called_once_with(8)
+        state = json.loads((self.root/DAY/"state.json").read_text())
+        log = json.loads((self.root/DAY/state["attempt"]/"delivery.json").read_text())
+        self.assertEqual([a["status"] for a in log["attempts"]], ["rejected", "accepted"])
+        self.assertIn("123", log["attempts"][0]["reason"])
+        self.assertEqual(self.run_at("16:00"), "already_verified")
         self.assertEqual(self.send.call_count, 3)
 
     def test_unknown_alert_is_not_resent_or_reported_as_recovered(self):

@@ -5,6 +5,7 @@ import fcntl
 import json
 from pathlib import Path
 import sqlite3
+from time import sleep
 from uuid import uuid4
 
 from tools import feishu_notify
@@ -177,21 +178,36 @@ def inspect(rt, day, folder):
 
 def _notify(state, path, kind, message, send):
     # Persist intent first. An interrupted send has unknown delivery, never retry it blindly.
-    state[kind] = "sending"
-    evidence.save(path, state)
-    try:
-        response = send(message)
-        if response.get("errcode") != 0:
-            raise RuntimeError("notification rejected")
-    except feishu_notify.DeliveryUnknown:
-        state[kind] = "unknown"
-    except Exception:
-        state[kind] = "rejected"
-    else:
-        state[kind] = "accepted"
-    evidence.save(path, state)
-    evidence.save(path.parent / state["attempt"] / "delivery.json",
-                  dict(kind=kind, status=state[kind], at=now_cn().isoformat()))
+    delivery = path.parent / state["attempt"] / "delivery.json"
+    attempts = []
+    for delay in (0, 8, 20):
+        if delay:
+            sleep(delay)
+        state[kind] = "sending"
+        evidence.save(path, state)
+        detail = dict(at=now_cn().isoformat())
+        try:
+            response = send(message)
+            if not isinstance(response, dict) or type(response.get("errcode")) is not int:
+                raise feishu_notify.DeliveryUnknown("飞书回执格式异常")
+            if response["errcode"]:
+                raise RuntimeError(f"飞书返回码 {response['errcode']}")
+        except feishu_notify.DeliveryUnknown as error:
+            state[kind] = "unknown"
+            detail["reason"] = exception_text(error)
+        except (RuntimeError, ValueError) as error:
+            state[kind] = "rejected"
+            detail["reason"] = exception_text(error)
+        except Exception as error:
+            state[kind] = "unknown"
+            detail["reason"] = type(error).__name__
+        else:
+            state[kind] = "accepted"
+        evidence.save(path, state)
+        attempts.append(dict(detail, status=state[kind]))
+        evidence.save(delivery, dict(kind=kind, status=state[kind], attempts=attempts))
+        if state[kind] != "rejected":
+            return
 
 
 def run(rt, root, now, send):
