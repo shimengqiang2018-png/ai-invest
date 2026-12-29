@@ -173,3 +173,99 @@ class HaltTests(TestCase):
             case.stage(4)
             self.assertTrue(case.row(DAY, "close")["revised"])
             self.assertTrue(case.store.get_risk()["pending_reconcile"])
+
+    def test_empty_identity_needs_exact_independent_text_and_never_overrides_conflict(self):
+        from modules.etf_workspace.dbp.strategy import issuer
+
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        title = issuer.TITLES[S]
+        text = title + "。交易代码：513100。本基金将于2026年12月16日开市起至当日10:30停牌。"
+        listing = {"Data": [
+            dict(FUNDCODE=S, TITLE="关于调整费率并修订基金合同等法律文件的公告", PUBLISHDATE=DAY),
+            dict(FUNDCODE=S, TITLE=title, PUBLISHDATE=DAY, ID=ID),
+        ]}
+        body = dict(notice("body")["data"], notice_date=DAY, notice_title=title,
+                    notice_content=text, security=[])
+        self.read.side_effect = lambda url, **kw: listing if "JJGG" in url else {"data": body}
+        row = dict(SECURITY_CODE=S, SSEDATE=DAY, TITLE=title,
+                   URL="/disclosure/fund/announcement/c/new/2026-12-16/513100_20261216_1234.pdf")
+        def get(url):
+            if url.startswith(issuer.SSE + "/"):
+                return b"%PDF-test"
+            return json.dumps({"pageHelp": {"data": [row]}}).encode()
+        def check():
+            return halts.opening_halts(DAY, [S], {S: 2.}, runtime=runtime, strict=True)
+        with patch.object(issuer, "_read", side_effect=get), patch.object(issuer, "_extract", return_value=text) as extract:
+            self.assertEqual(check()[S]["evidence"]["issuer"]["symbol"], S)
+            extract.return_value = text.replace("10:30", "11:30")
+            with self.assertRaisesRegex(ValueError, "issuer_content_mismatch"):
+                check()
+            extract.return_value = text
+            body["security"] = [{"stock": "159941"}]
+            with self.assertRaisesRegex(ValueError, "announcement_symbol_mismatch"):
+                check()
+            self.assertEqual(extract.call_count, 2)
+            listing["Data"][0]["TITLE"] = "关于修订基金合同及延长停牌的公告"
+            with self.assertRaisesRegex(ValueError, "存在变更"):
+                check()
+        records = [json.loads(p.read_text()) for p in (runtime / "notice-evidence" / DAY).glob("*.json")]
+        self.assertTrue(all(r["sha256"] == notices.content_hash(r["record"]) for r in records))
+        self.assertIn("issuer_content_mismatch", [r["record"].get("reason") for r in records])
+
+    def test_unavailable_notice_does_not_freeze_decision_before_retry(self):
+        case = scenario.SettlementTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.start(DAY, {S: .6}, auction={S: 200})
+        self.read.side_effect = TimeoutError()
+        self.assertIn("公告未核验", case.stage(0, "fail_closed")["error"])
+        self.assertIsNone(case.row(DAY, "preopen"))
+        self.read.side_effect = notice
+        case.stage(0)
+        case.stage(0, "duplicate")
+        self.assertIn(S, case.row(DAY, "preopen")["plan"]["halts"])
+        self.assertFalse(case.row(DAY, "preopen")["orders"])
+
+    def test_late_notice_values_idle_book_only_with_complete_path_and_preserves_gaps(self):
+        case = scenario.SettlementTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        day = scenario.D3
+        self.clock.return_value = datetime.fromisoformat(day + "T15:10").replace(tzinfo=CN)
+        case.start(DAY, {S: .6})
+        case.finish()
+        case.start(scenario.D2)
+        case.finish()
+        case.start(day)
+        self.read.side_effect = lambda *a, **kw: {"Data": [dict(FUNDCODE=S, TITLE="净值公告")]}
+        with patch.object(data, "opening_prints", return_value={}):
+            case.finish(1)
+        start = case.row(day, "preopen")
+        self.assertEqual(start["plan"]["kind"], "hold")
+        with patch.object(feeds, "minutes", side_effect=TimeoutError()):
+            case.stage(2, "fail_closed")
+        case.stage(3, "fail_closed")
+        case.stage(4, "fail_closed")
+
+        def late(url, **kw):
+            result = notice(url)
+            if "data" in result:
+                result["data"].update(eitime=day + "T08:20",
+                    notice_content="交易代码：513100。本基金将于2026年12月18日开市起至当日10:30停牌。")
+            return result
+        self.read.side_effect = late
+        with patch.object(feeds, "minutes", return_value=feeds.MinuteTape(self.bars, source="tdx")) as fetch:
+            with patch.dict(fetch.return_value, {"1030": (2., 100)}):
+                case.stage(4, "fail_closed")
+            self.assertTrue(case.store.get_risk()["pending_reconcile"])
+            case.stage(4)
+            case.stage(4, "duplicate")
+        result = case.row(day, "close")
+        self.assertTrue(result["valuation_only"])
+        self.assertEqual(result["valuation_halts"], [S])
+        self.assertFalse(result["complete"] or result["orders"] or result["fills"])
+        self.assertEqual(start, case.row(day, "preopen"))
+        self.assertIsNone(case.row(day, "open"))
+        self.assertIsNone(case.row(day, "followup"))
+        with case.store.connect() as conn:
+            self.assertFalse(scheduler._available(conn, scenario.D4, "preopen"))

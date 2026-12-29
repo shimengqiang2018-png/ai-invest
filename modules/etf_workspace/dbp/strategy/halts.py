@@ -7,14 +7,24 @@ import json
 import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
 from modules.etf_workspace import etf_session_notices as notices
 from ..store import CN, now_cn
-from . import feeds
+from . import feeds, issuer
 
 # Only products whose issuer notice format has been checked against captured quotes.
-SUPPORTED = frozenset({"513100", "513500", "159941"})
+SUPPORTED = frozenset(issuer.TITLES)
 CHANGE = re.compile(r"取消|撤销|更正|修订|延长|变更|提前恢复|撤回|作废")
+
+
+def _change(title):
+    # A contract amendment is unrelated only when its scope is explicit.
+    # Ambiguous corrections and any mention of a session change still veto.
+    if not CHANGE.search(title):
+        return False
+    return bool(CHANGE.search(title.replace("修订基金合同", ""))
+                or re.search(r"停牌|复牌|停复|交易时间|溢价|临时交易", title))
 
 
 def _cached(path, day, listing, url):
@@ -50,25 +60,42 @@ def _collect(symbol, day, runtime, warm):
     path = runtime / "cache" / f"opening-{symbol}.json" if runtime else None
     listing = None
     records = {}
+    trace = dict(symbol=symbol, day=day, at=now_cn().isoformat(), bodies=records)
+    candidates = []
+
+    archive = runtime / "notice-evidence" / day if runtime else None
+
+    def confirm(*args):
+        try:
+            return issuer.confirm(*args, archive=archive)
+        except Exception as exc:
+            trace["reason"] = str(exc)[:120] if isinstance(exc, ValueError) else type(exc).__name__
+            raise
 
     def fetch(url):
-        nonlocal listing
+        nonlocal listing, candidates
         if url.startswith(notices.LIST_URL.split("?")[0]):
             payload = notices.read_json(url, timeout=feeds.remaining(2))
+            trace["listing"] = payload
+            if not isinstance(payload.get("Data"), list) or not any(
+                    row.get("FUNDCODE") == symbol for row in payload["Data"]):
+                raise ValueError("公告列表缺少基金")
             # Don't fall through to an old notice when a correction withdraws its
             # original assertion without repeating the exact suspension wording.
             since = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
             for row in payload["Data"]:
                 title = str(row.get("TITLE", ""))
                 stamp = str(row.get("PUBLISHDATE") or "")[:10]
-                if (row.get("FUNDCODE") == symbol and CHANGE.search(title)
+                if (row.get("FUNDCODE") == symbol and _change(title)
                         and (not stamp or stamp >= since)):
-                    raise ValueError("停复牌公告存在变更")
+                    trace.update(reason="停复牌公告存在变更", conflict=row.get("ID"))
+                    raise ValueError(trace["reason"])
             # These funds use the effective session as the nominal notice date.
             # A stale notice must not block the dated one when its body is unavailable.
             candidates = [r for r in payload["Data"] if r.get("FUNDCODE") == symbol
                           and str(r.get("PUBLISHDATE", day))[:10] == day
                           and re.search(r"停牌|停复牌", str(r.get("TITLE", "")))]
+            trace["candidates"] = [row.get("ID") for row in candidates]
             listing = notices.content_hash(candidates)
             return {"Data": candidates}
         # The live listing above is mandatory. Replay only the matching body,
@@ -81,18 +108,28 @@ def _collect(symbol, day, runtime, warm):
         return record["payload"]
 
     try:
-        with feeds.time_budget(5):
-            notice = notices.fetch_session_notice(feeds.code(symbol), day, now_cn(), fetch)
+        with feeds.time_budget(10):
+            notice = notices.fetch_session_notice(
+                feeds.code(symbol), day, now_cn(), fetch, confirm_issuer=confirm
+            )
         collected = now_cn()
+        trace["notice"] = notice
+        if not candidates and notice["status"] == "no_matching_evidence":
+            if path and path.exists() and json.loads(path.read_text())["record"]["day"] == day:
+                raise ValueError("已预取的停复牌公告从列表消失")
+            trace["status"] = "no_candidate"
+            return None
         proof = notices.verified_opening_resume(
             {"symbol": feeds.code(symbol), "session_notice": notice}, day, collected
         )
-        # A correction need not repeat the original session clause.
-        changed = any(CHANGE.search(str(r["payload"]["data"].get("notice_title", "")))
+        attempts = notice["attempts"]
+        changed = any(_change(str(r["payload"]["data"].get("notice_title", "")))
                       for r in records.values())
-        if changed or not proof or any(a["status"] == "unavailable" for a in notice["attempts"]):
-            audit.log("opening_notice_unverified", symbol=symbol, day=day, status=notice["status"])
-            return None
+        if (changed or not proof or len(attempts) != len(candidates)
+                or len(candidates) != 1 or any(a["status"] != "verified" for a in attempts)):
+            detail = next((a.get("reason") or a.get("error") for a in attempts
+                           if a["status"] != "verified"), None)
+            raise ValueError(trace.get("reason") or detail or notice.get("error") or "公告冲突或不完整")
         proof = dict(proof, collected_at=collected.isoformat(), list_sha256=notice["list_sha256"],
                      verified_session_source=proof["text_source_url"])
         record = records[proof["text_source_url"]]
@@ -101,13 +138,25 @@ def _collect(symbol, day, runtime, warm):
         verify(halt, symbol, day)
         if warm and path:
             _save(path, record)
+        trace.update(status="verified", proof=proof)
         return halt
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError) as exc:
-        audit.log("opening_notice_unavailable", symbol=symbol, day=day, error_type=type(exc).__name__)
-        return None
+        trace.update(status="unverified", reason=str(exc)[:120] if isinstance(exc, ValueError)
+                     else type(exc).__name__)
+        return ValueError(trace["reason"])
+    finally:
+        if archive:
+            file = archive / f"{symbol}-{trace['at'].replace(':', '')}-{uuid4().hex[:12]}.json"
+            try:
+                _save(file, trace)
+            except OSError as exc:
+                audit.log("opening_notice_archive_error", day=day, symbol=symbol, error_type=type(exc).__name__)
+        audit.log("opening_notice_check", symbol=symbol, day=day, status=trace.get("status", "error"),
+                  reason=trace.get("reason"), candidates=trace.get("candidates"),
+                  identity=trace.get("proof", {}).get("identity_source"))
 
 
-def _lookup(day, symbols, runtime, warm=False):
+def _lookup(day, symbols, runtime, warm=False, *, failures=None):
     """Bound the entire lookup; never backdate a newly discovered publication."""
     if day < now_cn().date().isoformat():
         return {}
@@ -115,32 +164,40 @@ def _lookup(day, symbols, runtime, warm=False):
     if not jobs:
         return {}
     try:
-        with feeds.time_budget(6):
+        with feeds.time_budget(12):
             results = feeds.parallel(jobs, optional=jobs)
-    except TimeoutError:
+    except TimeoutError as exc:
+        results = dict.fromkeys(jobs, exc)
+    errors = {s: str(proof)[:120] for s, proof in results.items() if isinstance(proof, Exception)}
+    if errors:
         from .. import audit
-        audit.log("opening_notice_timeout", day=day, symbols=sorted(jobs))
-        return {}
-    timed_out = [s for s, proof in results.items() if isinstance(proof, TimeoutError)]
-    if timed_out:
-        from .. import audit
-        audit.log("opening_notice_timeout", day=day, symbols=sorted(timed_out))
-    return {s: proof for s, proof in results.items() if proof and s not in timed_out}
+        audit.log("opening_notice_unverified", day=day, failures=errors)
+        if failures is not None:
+            failures.update(errors)
+    return {s: proof for s, proof in results.items() if proof and s not in errors}
 
 
-def prefetch(day, runtime):
+def prefetch(day, runtime, *, failures=None):
     """Warm the three dated issuer notices independently from account positions."""
-    return {s: v["evidence"]["announcement_id"] for s, v in _lookup(day, SUPPORTED, runtime, True).items()}
+    found = _lookup(day, SUPPORTED, runtime, True, failures=failures)
+    return {s: v["evidence"]["announcement_id"] for s, v in found.items()}
 
 
-def opening_halts(day, symbols, prices, *, runtime=None):
-    return {s: dict(v, previous_close=feeds.positive(prices[s]))
-            for s, v in _lookup(day, set(symbols).intersection(prices), runtime).items()}
+def opening_halts(day, symbols, prices, *, runtime=None, strict=False):
+    errors = {}
+    found = _lookup(day, set(symbols).intersection(prices), runtime, failures=errors)
+    if strict and errors:
+        raise ValueError("停复牌公告未核验 " + ", ".join(f"{s} {err}" for s, err in sorted(errors.items())))
+    return {s: dict(v, previous_close=feeds.positive(prices[s])) for s, v in found.items()}
 
 
 def verify(halt, symbol, day):
     """Recheck the dated, symbol-specific envelope after reading the paper ledger."""
     proof = halt["evidence"]
+    if "identity_source" in proof or "issuer" in proof:
+        if proof.get("identity_source") != "issuer_pdf":
+            raise ValueError("停牌来源不符")
+        issuer.verify(proof["issuer"], symbol, day)
     cutoff = datetime.fromisoformat(day + "T09:25").replace(tzinfo=CN)
     published = datetime.fromisoformat(proof["published_at"])
     collected = datetime.fromisoformat(proof["collected_at"])

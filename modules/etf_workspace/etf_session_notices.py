@@ -43,11 +43,12 @@ def content_hash(value):
     return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
 
 
-def extract_evidence(symbol,target,now,payload,identifier):
+def extract_evidence(symbol,target,now,payload,identifier,*,confirm_issuer=None):
     """Return explicit evidence and a machine-readable rejection reason."""
     body=payload.get('data',{})
     if body.get('art_code')!=identifier:return None,'announcement_identifier_mismatch'
-    if symbol[2:] not in {str(row.get('stock','')) for row in body.get('security',[])}:
+    missing_identity = body.get('security') == [] and confirm_issuer is not None
+    if not missing_identity and symbol[2:] not in {str(row.get('stock','')) for row in body.get('security',[])}:
         return None,'announcement_symbol_mismatch'
     published=body.get('eitime')
     if not published:return None,'publication_timestamp_unavailable'
@@ -74,10 +75,16 @@ def extract_evidence(symbol,target,now,payload,identifier):
         if CONDITIONAL.search(prefix):continue
         proofs.append(match.group(0))
     if not proofs:return None,'no_unconditional_matching_session_clause'
+    identity = {}
+    if missing_identity:
+        issuer = confirm_issuer(symbol, target, body, text)
+        if not issuer:
+            return None, 'issuer_identity_unverified'
+        identity = {'identity_source': 'issuer_pdf', 'issuer': issuer}
     attachment=body.get('attach_url')
     if not isinstance(attachment,str) or not attachment.startswith(('https://pdf.dfcfw.com/','https://www.sse.com.cn/','https://disc.static.szse.cn/')):
         attachment=f'https://pdf.dfcfw.com/pdf/H2_{identifier}_1.pdf'
-    return {'verified_session_start':'10:30','verified_session_date':str(target),
+    return {**identity,'verified_session_start':'10:30','verified_session_date':str(target),
             'verified_session_source':attachment,'evidence_clause':proofs[0],
             'published_at':published.astimezone(CN).isoformat(),'publication_time_basis':'vendor_eitime_ingestion_timestamp',
             'collected_at':now.astimezone(CN).isoformat(),'content_sha256':hashlib.sha256(text.encode()).hexdigest(),
@@ -120,7 +127,7 @@ def _notice_content(fetch, identifier, attempt, *, fund_only):
             attempt['primary_error'] = type(exc).__name__
 
 
-def fetch_session_notice(symbol,target,now,fetch_json=None):
+def fetch_session_notice(symbol,target,now,fetch_json=None,*,confirm_issuer=None):
     if symbol not in SYMBOLS:raise ValueError('unsupported_fund_symbol')
     target=date.fromisoformat(target) if isinstance(target,str) else target
     if now.tzinfo is None:raise ValueError('collection_time_timezone_required')
@@ -160,7 +167,7 @@ def fetch_session_notice(symbol,target,now,fetch_json=None):
             # Avoid repeating a failed stock request for every older notice.
             fund_only = fund_only or 'primary_error' in attempt
             attempt['payload_sha256']=content_hash(payload)
-            proof,reason=extract_evidence(symbol,target,now,payload,identifier)
+            proof,reason=extract_evidence(symbol,target,now,payload,identifier,confirm_issuer=confirm_issuer)
             attempt['status']='verified' if proof else 'rejected'
             if reason:attempt['reason']=reason
             if reason=='session_notice_cancelled_or_corrected':conflicts.append(identifier)

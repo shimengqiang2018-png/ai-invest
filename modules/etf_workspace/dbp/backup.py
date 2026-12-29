@@ -237,6 +237,12 @@ def _archive(store, name, day=None, *, retry_receipts=True):
             cache = store.runtime / "cache" / f"overseas-{row[0]}.json"
             if cache.is_file():
                 shutil.copyfile(cache, folder / cache.name)
+        evidence = store.runtime / "notice-evidence" / (day or row[0] or "none")
+        if evidence.is_dir() and not evidence.is_symlink():
+            for source in evidence.iterdir():
+                if (source.is_file() and not source.is_symlink()
+                        and re.fullmatch(r"\d{6}-[\w.+-]+\.(json|pdf)", source.name)):
+                    shutil.copyfile(source, folder / source.name)
         for file in ("corporate_actions_v1.json", "signal_history_v1.gz"):
             shutil.copyfile(live.CONFIG / file, folder / file)
         snapshot = ledger(folder / DB)

@@ -176,3 +176,19 @@ class GuardTests(TestCase):
         self.assertEqual(send.call_count, 2)
         self.assertIn("恢复", send.call_args.args[0])
         self.assertEqual([e["event"] for e in state["pending_events"]], ["alert", "recovery"])
+
+    def test_notice_outage_and_downstream_waiting_are_visible_without_duplicate_plan_alarm(self):
+        self.store.event("prefetch_ok", {"notice_failures": {"159941": "private"}}, DAY)
+        with patch.object(checks.settlement, "opening_balance", return_value={"opening": {"159941": 100}}):
+            self.assertEqual(self.keys("08:38"), {"dbp:opening_notice"})
+        self.window("preopen")
+        self.window("auction")
+        with self.store.tx() as conn:
+            conn.executemany("INSERT INTO alert_checks VALUES(?,?,?,'waiting',NULL)",
+                             [(DAY, slot, DAY) for slot in MINUTES[:63]])
+        issues, evidence = guard.collect_dbp(at("10:35"))
+        self.assertEqual({i["key"] for i in issues}, {"dbp:open", "dbp:followup", "dbp:observer"})
+        self.assertEqual(evidence["ledger"]["observer"]["waiting"], 63)
+        self.assertEqual(evidence["ledger"]["overdue"], ["open", "followup"])
+        self.assertNotIn("private", json.dumps((issues, evidence)))
+        self.assertIn("dbp:observer_gaps", self.keys("11:32"))

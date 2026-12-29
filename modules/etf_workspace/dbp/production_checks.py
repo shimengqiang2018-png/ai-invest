@@ -77,29 +77,46 @@ def _ledger(conn, now, runtime, issue):
     if stage in ("holiday", "unverified"):
         return issues, evidence
 
+    if "preopen" in phases and clock >= "0933":
+        counts = dict(conn.execute(
+            "SELECT status,count(*) FROM alert_checks WHERE day=? GROUP BY status", (day,)
+        ))
+        evidence["observer"] = {k: counts.get(k, 0) for k in ("checked", "waiting", "missed", "failed")}
+
     if not closed and not paused and not historical and stage != "cancelled":
         if "0838" <= clock < "0858" and not phases and (progress["prefetch"] or {}).get("status") != "prefetch_ok":
             report("prefetch", "海外预取未完成", f"{day} 末次预取后缺少有效数据，关注盘前决策", "warning")
+        if "0838" <= clock < "0858" and not phases:
+            failures = (progress["prefetch"] or {}).get("notice_failures") or {}
+            if failures:
+                held = settlement.opening_balance(conn, day)["opening"]
+                unresolved = sorted(set(held).intersection(failures))
+                if unresolved:
+                    report("opening_notice", "持仓停复牌公告未核验", f"{day} {','.join(unresolved)}，盘前将重试", "warning")
+        evidence["overdue"] = []
         for phase, label in (("preopen", "盘前决策"), ("auction", "竞价采集"),
                              ("open", "开盘核验"), ("followup", "跟进核验")):
             if clock >= DEADLINES[phase] and phase not in phases:
-                report(phase, label + "缺失", f"{day} 重试后仍无窗口记录")
-                break
+                evidence["overdue"].append(phase)
+                # Without a plan none of the downstream jobs can start.
+                if phase == "preopen" or "preopen" in phases:
+                    report(phase, label + "缺失", f"{day} 重试后仍无窗口记录")
         if "preopen" in phases and (progress["current_plan_status"] != "paper" or
                                     "strategy_version_mismatch" in progress["reasons"]):
             report("plan", "计划状态异常", f"{day} 决策与计划不一致")
         if clock >= DEADLINES["auction"] and "incomplete_auction" in progress["reasons"]:
             report("auction_evidence", "竞价记录不完整", day, "warning")
-        if "open" in phases and "0937" <= clock <= "1132":
+        if "preopen" in phases and "0937" <= clock <= "1132":
             cutoff = (now - timedelta(minutes=1)).strftime("%H%M")
             expected = [slot for slot in MINUTES if slot <= cutoff][-3:]
             if not conn.execute(
                 "SELECT 1 FROM alert_checks WHERE day=? AND slot BETWEEN ? AND ? AND status='checked'",
                 (day, expected[0], expected[-1]),
             ).fetchone():
-                report("observer", "盘中提醒检查停滞", f"{day} 最近三个完整分钟无成功检查")
+                waiting = evidence["observer"]["waiting"]
+                report("observer", "盘中提醒检查停滞", f"{day} 最近三个完整分钟无成功检查，累计等待 {waiting} 次")
 
-    if clock >= "1132" and "open" in phases and "followup" in phases and not paused:
+    if clock >= "1132" and "preopen" in phases and not paused and stage != "cancelled":
         checked = {r[0] for r in conn.execute(
             "SELECT slot FROM alert_checks WHERE day=? AND status='checked'", (day,)
         )}

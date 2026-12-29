@@ -72,8 +72,9 @@ def main(argv=None):
             return 0
         store = Store()
         store.initialize()
-        notices = halts.prefetch(day, store.runtime)
-        details = dict(fetch(store, day), opening_notices=notices)
+        failures = {}
+        notices = halts.prefetch(day, store.runtime, failures=failures)
+        details = dict(fetch(store, day), opening_notices=notices, notice_failures=failures)
     except Exception as exc:
         reason = exception_text(exc, 240)
         audit.record(

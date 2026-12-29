@@ -195,6 +195,8 @@ def reconciliation(conn, day, phase, settled):
         notes.append("分钟行情不足，今日不再模拟买入 " + "、".join(sorted(settled["excluded"])))
     blocked = set(settled.get("blocked") or ())
     if "valuation_only" in blocked:
+        if settled.get("valuation_halts"):
+            notes.append("收盘补验停复牌公告 " + "、".join(settled["valuation_halts"]) + "，仅用于估值。")
         notes.append("本次仅按已确认的账务估值，未新增模拟成交，不计入完整交易日。")
     if risk.BREAKER in blocked:
         notes.append("8% 回撤熔断已触发，后续模拟申报暂停。")

@@ -45,6 +45,21 @@ def _guard(day, phase):
     return now
 
 
+def _idle_halt_gap(conn, day):
+    """Only a wholly idle book may attempt a full-path valuation on the first close."""
+    start = _record(conn, day, "preopen")
+    auction = _record(conn, day, "auction")
+    if not start or not auction or _record(conn, day, "open") or _record(conn, day, "followup"):
+        return set()
+    plan = start["plan"]
+    if (plan.get("kind") != "hold" or plan["opening"] != plan["wanted"] or plan.get("buy_active")
+            or any(w.get("orders") or w.get("fills") for w in (start, auction))
+            or conn.execute("SELECT 1 FROM paper_fills WHERE trade_date=?", (day,)).fetchone()):
+        return set()
+    missing = data.auction_symbols(start) - auction["prints"].keys()
+    return missing if missing <= halts.SUPPORTED else set()
+
+
 def _available(conn, day, phase, *, reconcile=False):
     """Return True only for a close restricted to valuation of confirmed fills."""
     state = conn.execute("SELECT * FROM risk_state WHERE id=1").fetchone()
@@ -96,8 +111,8 @@ def _available(conn, day, phase, *, reconcile=False):
         raise ValueError("回撤熔断未解除")
     prior = "preopen" if phase == "auction" else PHASES[PHASES.index(phase) - 1]
     if not _record(conn, day, prior):
-        if (phase == "close" and now_cn().strftime("%H%M") >= FINAL_CLOSE
-                and _record(conn, day, "preopen")):
+        if (phase == "close" and _record(conn, day, "preopen")
+                and (now_cn().strftime("%H%M") >= FINAL_CLOSE or _idle_halt_gap(conn, day))):
             # No look-back orders. Replay verified receipts and the full risk path.
             return True
         raise ValueError("上一窗口未正常完成")
@@ -256,7 +271,10 @@ def _start(store, day, context=None):
     ok, reasons = risk.check_plan(plan["weights"], risk_state, True, drawdown)
     if not ok:
         raise ValueError(",".join(reasons))
-    plan["halts"] = halts.opening_halts(day, data.tracked(plan), plan["prices"], runtime=store.runtime)
+    # Do not freeze a plan on an unavailable notice. The scheduled retry will
+    # revalidate inputs and commit one plan/checkpoint only after success.
+    plan["halts"] = halts.opening_halts(day, data.tracked(plan), plan["prices"],
+                                       runtime=store.runtime, strict=True)
     orders = [o for o in execution.auction(plan) if o["symbol"] not in plan["halts"]]
     return dict(
         plan=plan, orders=orders, prices=view["prices"], asof=view["asof"] + "T15:00:00+08:00",
@@ -339,6 +357,7 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         }
         previous = next((v for v in reversed(prior.values()) if v), preopen_record)
         old = account._rows(conn, "paper_fills", day)
+        idle_gap = _idle_halt_gap(conn, day) if valuation_only else set()
         if valuation_only:
             balance = settlement.opening_balance(conn, day)
             if plan:
@@ -369,7 +388,15 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         )
     if plan["signal_source"] != live.SOURCE:
         raise ValueError("禁止使用冻结计划")
-    if valuation_only and not preopen_record:
+    late_halts = {}
+    first_valuation = bool(idle_gap and now.date().isoformat() == day and now.strftime("%H%M") < FINAL_CLOSE)
+    if idle_gap:
+        # Never mutate the original decision or authorize retrospective matching.
+        late_halts = halts.opening_halts(day, idle_gap, plan["prices"], runtime=store.runtime)
+        if first_valuation and late_halts.keys() != idle_gap:
+            raise ValueError("持仓竞价缺口缺少完整停牌证据")
+        plan = dict(plan, halts={**plan.get("halts", {}), **late_halts})
+    elif valuation_only and not preopen_record:
         plan["halts"] = halts.opening_halts(day, data.tracked(plan), plan["prices"], runtime=store.runtime)
     meta = _plan_meta(plan)
     if phase == "auction":
@@ -405,7 +432,12 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
                     if phase == "open" else set())
         tapes = data.minute_tapes(day, symbols, cutoff, prior=prior, halts=plan.get("halts"),
                                   optional=optional, excluded=excluded)
+        for symbol, proof in late_halts.items():
+            if not any(volume for stamp, (_, volume) in tapes[symbol].items() if stamp > proof["resume"]):
+                raise ValueError(f"{symbol} 缺少公告复牌后的成交证据")
     except (RuntimeError, ValueError, OSError) as exc:
+        if first_valuation:
+            raise
         if not valuation_only and (phase != "close" or now.strftime("%H%M") < FINAL_CLOSE):
             raise
         valuation_only = True
@@ -449,6 +481,10 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         result["excluded"] = excluded
     if plan.get("halts"):
         result["halts"] = plan["halts"]
+    if late_halts:
+        result["valuation_halts"] = sorted(late_halts)
+    if idle_gap - late_halts.keys():
+        result["review_required"] = True
     blocked = list(previous.get("blocked") or [])
     if state["breaker_active"] and risk.BREAKER not in blocked:
         blocked.append(risk.BREAKER)
