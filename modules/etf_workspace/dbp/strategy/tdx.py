@@ -40,7 +40,7 @@ import time
 from datetime import date, datetime
 from urllib.request import Request, urlopen
 
-from . import feeds
+from . import feeds, quote_evidence
 from .vendor.opentdx import QuotationClient
 from .vendor.opentdx.const import ADJUST, MARKET, PERIOD, main_hosts
 from .vendor.opentdx.parser import quotation
@@ -137,14 +137,21 @@ def _parse_hosts(raw):
     return hosts
 
 
+def _observe_quotes(parser, response):
+    if isinstance(parser, quotation.K_Line) and parser.period in (PERIOD.MIN_1, PERIOD.DAILY):
+        quote_evidence.body(response)
+
+
 def _make_client():
-    return QuotationClient(
+    client = QuotationClient(
         multithread=True,
         heartbeat=False,
         auto_retry=False,
         raise_exception=True,
         nonblocking=False,
     )
+    client.response_observer = _observe_quotes
+    return client
 
 
 def _close_client(client):
@@ -310,9 +317,11 @@ def _execute(label, operation, validate=None):
                 if not os.getenv(HOSTS_ENV):
                     host = next((h for h in healthy if h.client is not None and not h.lock.locked()), host)
                 healthy.remove(host)
+                quote_evidence.station("tdx", host.label)
                 try:
                     return host.run(checked, timeout, cooldown)
                 except Exception as error:
+                    quote_evidence.finish(error)
                     errors.append(f"{host.label} {type(error).__name__}: {_short_error(error)}")
     except TimeoutError as error:
         raise RuntimeError(f"行情缺失 {label} TDX 超时 ({'; '.join(errors)})") from error
@@ -777,6 +786,7 @@ def _minutes_from_client(client, symbol, market, decimals, day, cutoff=None, *, 
     if bars or cutoff:
         # Missing timestamps, missing minutes and bad prices reject this host.
         # Positional chart data could otherwise shift later prices backwards.
+        quote_evidence.timestamps(bars, day, cutoff, SESSION_STAMPS)
         return _parse_minute_kline(bars, day, cutoff, halt=halt)
     result = _tick_minutes_from_client(client, symbol, market, decimals, day)
     feeds.require_minutes(result, max(result))

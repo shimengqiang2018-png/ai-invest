@@ -116,6 +116,20 @@ class GuardTests(TestCase):
             c.execute("DELETE FROM account_snapshots")
         self.assertEqual(self.keys("15:31"), {"dbp:snapshot", "dbp:delivery", "dbp:incomplete", "dbp:backup"})
 
+    def test_missing_retry_is_detected_but_verified_days_stop_polling(self):
+        self.window("close")
+        with patch.object(checks, "ARCHIVE", self.root):
+            key = "dbp:audit_missing"
+            self.assertIn(key, self.keys("15:34"))
+            path = self.root / DAY / "state.json"
+            path.parent.mkdir()
+            state = dict(day=DAY, at=at("15:30").isoformat(), done=False)
+            path.write_text(json.dumps(state))
+            self.assertNotIn(key, self.keys("15:48"))
+            self.assertIn(key, self.keys("15:49"))
+            path.write_text(json.dumps(dict(state, done=True)))
+            self.assertNotIn(key, self.keys("22:05"))
+
     def test_missing_close_when_paused_with_overnight_exposure(self):
         self.store.update_risk(paused=1)
         self.assertEqual(self.keys("15:29"), set())

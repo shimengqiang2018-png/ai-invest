@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 
 from tools.service_logging import exception_text
 
+from . import quote_evidence
 from .factors import POOL
 from .macro import EUR_LAG_DAYS, MAX_STALE_DAYS
 
@@ -107,14 +108,17 @@ def _with_fallback(calls, label, validate, *, order=None):
         call = calls.get(name)
         if call is None:
             continue
+        quote_evidence.station(name, None)
         try:
             rows = validate(name.upper(), call())
         except Exception as error:  # each source is an independent fallback leg
+            quote_evidence.finish(error)
             last = error
             reason = exception_text(error)
             errors.append(f"{name}: {reason}")
             audit.log("market_source_rejected", request=label, source=name, reason=reason)
         else:
+            quote_evidence.finish()
             if errors:
                 audit.log("market_fallback", request=label, source=name, failures=errors)
             return rows
@@ -143,8 +147,18 @@ def _delay(attempt):
 
 def _fetch_once(url):
     request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urlopen(request, timeout=remaining(TIMEOUT)) as response:
-        return response.read().decode("utf-8-sig")
+    quote_evidence.station("sina" if "sina.cn" in _host(url) else "tencent", _host(url))
+    try:
+        with urlopen(request, timeout=remaining(TIMEOUT)) as response:
+            raw = response.read()
+            quote_evidence.body(raw)
+            return raw.decode("utf-8-sig")
+    except HTTPError as error:
+        quote_evidence.http_error(error)
+        raise
+    except Exception as error:
+        quote_evidence.finish(error)
+        raise
 
 
 def fetch(url):
@@ -181,12 +195,15 @@ def read_first(urls, parse):
             value = parse(_fetch_single(url))
             if value:
                 return value
+            quote_evidence.finish(ValueError("empty"))
             errors.append(f"{_host(url)} empty")
         except TRANSIENT_ERRORS as error:
+            quote_evidence.finish(error)
             errors.append(_describe(url, error))
             if attempt + 1 < MAX_ATTEMPTS:
                 time.sleep(_delay(attempt))
         except (ValueError, KeyError, IndexError, TypeError, RuntimeError) as error:
+            quote_evidence.finish(error)
             errors.append(_describe(url, error))
     hosts = " ".join(dict.fromkeys(_host(url) for url in urls))
     raise RuntimeError(f"行情缺失 {hosts} ({'; '.join(errors)})")
@@ -405,15 +422,16 @@ def _tencent_daily(s, adj):
 
 def tencent(s, adj="qfq", required_days=()):
     """Daily source entry point using the configured fallback/load-balancing chain."""
-    return _with_fallback(
-        {
-            "tencent": lambda: _tencent_daily(s, adj),
-            "sina": lambda: _sina_daily_source(s, adj),
-            "tdx": lambda: _tdx_daily(s, adj, required_days),
-        },
-        f"{s} {adj or 'raw'}",
-        lambda source, rows: _valid_daily(source, rows, required_days),
-    )
+    with quote_evidence.request(s, None, None, "daily-" + (adj or "raw")):
+        return _with_fallback(
+            {
+                "tencent": lambda: _tencent_daily(s, adj),
+                "sina": lambda: _sina_daily_source(s, adj),
+                "tdx": lambda: _tdx_daily(s, adj, required_days),
+            },
+            f"{s} {adj or 'raw'}",
+            lambda source, rows: _valid_daily(source, rows, required_days),
+        )
 
 
 def yahoo(s):
@@ -1135,7 +1153,7 @@ def _tencent_minutes(symbol, day, cutoff=None, *, halt=None):
     return read_first(urls, parse)
 
 
-def minutes(symbol, day, cutoff=None, *, preferred=None, halt=None):
+def minutes(symbol, day, cutoff=None, *, preferred=None, halt=None, only=None):
     """Intraday source entry point using the configured fallback/load-balancing chain."""
     if halt:
         from .halts import verify
@@ -1153,13 +1171,18 @@ def minutes(symbol, day, cutoff=None, *, preferred=None, halt=None):
     if preferred in order:
         order.remove(preferred)
         order.insert(0, preferred)
-    return _with_fallback(
-        {
-            "tencent": lambda: _tencent_minutes(symbol, day, cutoff, halt=halt),
-            "sina": lambda: _sina_minutes_source(symbol, day),
-            "tdx": lambda: _tdx_minutes(symbol, day, cutoff, **({"halt": halt} if halt else {})),
-        },
-        f"{symbol} {day} 分时 {cutoff or 'latest'}",
-        lambda source, rows: _valid_minutes(source, rows, cutoff, halt=halt),
-        order=order,
-    )
+    if only:
+        if only not in enabled:
+            raise ValueError("未启用独立分钟源 " + only)
+        order = [only]
+    with quote_evidence.request(symbol, day, cutoff):
+        return _with_fallback(
+            {
+                "tencent": lambda: _tencent_minutes(symbol, day, cutoff, halt=halt),
+                "sina": lambda: _sina_minutes_source(symbol, day),
+                "tdx": lambda: _tdx_minutes(symbol, day, cutoff, **({"halt": halt} if halt else {})),
+            },
+            f"{symbol} {day} 分时 {cutoff or 'latest'}",
+            lambda source, rows: _valid_minutes(source, rows, cutoff, halt=halt),
+            order=order,
+        )

@@ -1,0 +1,24 @@
+[Unit]
+Description=Independent read-only DBP close verification and recovery alerts
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=150
+User=ai-invest-monitor
+Group=ai-invest-monitor
+WorkingDirectory=/opt/ai-invest-intraday/current
+Environment=ETF_DBP_RUNTIME=/var/lib/ai-invest-dbp
+EnvironmentFile=-/etc/ai-invest-intraday.env
+EnvironmentFile=-/etc/ai-invest-notifications.env
+EnvironmentFile=-/etc/ai-invest-dbp.env
+ExecStart=/usr/bin/python3.11 -B -m modules.etf_workspace.dbp.close_audit
+StateDirectory=ai-invest-dbp-audit
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadOnlyPaths=/var/lib/ai-invest-dbp
+ProtectHome=true

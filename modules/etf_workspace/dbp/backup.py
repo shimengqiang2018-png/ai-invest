@@ -243,6 +243,12 @@ def _archive(store, name, day=None, *, retry_receipts=True):
                 if (source.is_file() and not source.is_symlink()
                         and re.fullmatch(r"\d{6}-[\w.+-]+\.(json|pdf)", source.name)):
                     shutil.copyfile(source, folder / source.name)
+        quotes = store.runtime / "quote-evidence" / (day or row[0] or "none")
+        if quotes.is_dir() and not quotes.is_symlink():
+            for source in quotes.iterdir():
+                if (source.is_file() and not source.is_symlink()
+                        and re.fullmatch(r"[a-f0-9]{32}\.json|[a-f0-9]{64}\.gz", source.name)):
+                    shutil.copyfile(source, folder / ("quote-" + source.name))
         for file in ("corporate_actions_v1.json", "signal_history_v1.gz"):
             shutil.copyfile(live.CONFIG / file, folder / file)
         snapshot = ledger(folder / DB)

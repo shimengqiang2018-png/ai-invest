@@ -2,7 +2,7 @@
 """Pull a reviewed commit on the server and atomically deploy it.
 
 Run as root on the production server. Preserve environment files, runtime data
-and strategy documents. Only installed DBP timers follow release schedules.
+and strategy documents. Install the read-only audit alongside an enabled DBP close timer.
 No signal job is invoked.
 """
 import argparse
@@ -34,7 +34,8 @@ WEB = 'ai-invest-web.service'
 GUARD = 'ai-invest-production-guard.service'
 SERVICES = (WEB, 'ai-invest-dbp-web.service', 'ai-invest-dbp-alerts.service')
 TLS_TIMER = 'ai-invest-web-tls.timer'
-TIMERS = (TLS_TIMER, 'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer',
+AUDIT_TIMER = 'ai-invest-dbp-audit.timer'
+TIMERS = (TLS_TIMER, AUDIT_TIMER, 'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer',
           'ai-invest-dbp-open.timer', 'ai-invest-dbp-followup.timer',
           'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer')
 # The DBP station is the only remaining application. Retire the former trading
@@ -74,7 +75,7 @@ def is_enabled(unit):
 
 def require_idle_jobs():
     for name in ('production-guard', 'web-tls', 'dbp-plan', 'dbp-open', 'dbp-followup',
-                 'dbp-close', 'dbp-prefetch'):
+                 'dbp-close', 'dbp-prefetch', 'dbp-audit'):
         unit = 'ai-invest-' + name + '.service'
         state = unit_state(unit)
         # The one-minute health scan may have started just before timer stop.
@@ -411,7 +412,7 @@ def main():
                         '--property=WorkingDirectory=' + str(release),
                         '--property=PrivateTmp=yes', '--property=ProtectSystem=strict',
                         '--property=InaccessiblePaths=-/var/lib/ai-invest-intraday -/var/lib/ai-invest-market-history '
-                        '-/var/lib/ai-invest-dbp -/etc/ai-invest-dbp.env -/etc/ai-invest-web.env '
+                        '-/var/lib/ai-invest-dbp -/var/lib/ai-invest-dbp-audit -/etc/ai-invest-dbp.env -/etc/ai-invest-web.env '
                         '-/etc/ai-invest-analysis.env -/etc/ai-invest-intraday.env -/etc/ai-invest-notifications.env',
                         '--setenv=AI_INVEST_RUN_MYSQL_TESTS=0',
                         '--setenv=HOME=/tmp/ai-invest-test-home',
@@ -439,6 +440,9 @@ def switch_release(release, log_dir, now, args):
     # The certificate job also installs and reloads the site. Pause its timer
     # during the switch, but never activate a deliberately stopped timer.
     desired[TLS_TIMER] = active_before[TLS_TIMER]
+    install_audit = desired['ai-invest-dbp-close.timer'] and not (units_root / AUDIT_TIMER).exists()
+    if install_audit:
+        desired[AUDIT_TIMER] = True
     services = [u for u in SERVICES if desired[u]]
     timers = [u for u in TIMERS if desired[u]]
     replacements = json.loads((release / 'modules/path-migrations.json').read_text())
@@ -446,6 +450,11 @@ def switch_release(release, log_dir, now, args):
     if missing_web:
         unit_changes[web_unit] = (None, (release / 'config/systemd' / WEB).read_bytes())
     dbp_templates = dbp_templates_for(release, units_root, desired)
+    if install_audit:
+        for name in (AUDIT_TIMER, AUDIT_TIMER.replace('.timer', '.service')):
+            path = units_root / name
+            if not path.exists():
+                unit_changes[path] = (None, dbp_templates[name].read_bytes())
     unit_paths = set(units_root.glob('ai-invest-*.service'))
     unit_paths.update(units_root.glob('ai-invest-*.timer'))
     unit_paths.update(units_root.glob('ai-invest-*.service.d/*.conf'))
@@ -507,7 +516,7 @@ def switch_release(release, log_dir, now, args):
     enabling_web = reloading_nginx = False
     starting_services = starting_timers = False
     try:
-        systemctl_units('stop', timers)
+        systemctl_units('stop', [u for u in timers if not (install_audit and u == AUDIT_TIMER)])
         systemctl_units('stop', [u for u in retired_units if u.endswith('.timer')])
         systemctl_units('stop', [u for u in retired_units if u.endswith('.service')])
         systemctl_units('disable', [u for u in retired_units if enabled_before[u]])
@@ -553,6 +562,10 @@ def switch_release(release, log_dir, now, args):
                 raise RuntimeError('Service did not start: ' + unit)
         if dbp_backup:
             check_dbp_ledger(release, migration)
+        if install_audit:
+            run('systemctl', 'enable', AUDIT_TIMER)
+            if not is_enabled(AUDIT_TIMER):
+                raise RuntimeError('DBP audit timer could not be enabled')
         starting_timers = True
         systemctl_units('start', timers)
         result = {'commit': args.commit, 'release': str(release), 'previous': str(previous),
@@ -583,6 +596,8 @@ def switch_release(release, log_dir, now, args):
 
         if starting_timers:
             recover(systemctl_units, 'stop', timers)
+        if install_audit and is_enabled(AUDIT_TIMER):
+            recover(run, 'systemctl', 'disable', AUDIT_TIMER)
         if starting_services:
             recover(systemctl_units, 'stop', services)
         if enabling_web:

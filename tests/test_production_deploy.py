@@ -144,6 +144,7 @@ class DeploymentGuardsTests(unittest.TestCase):
         self.assertEqual(set(deploy.TIMERS), {
             'ai-invest-web-tls.timer', 'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer', 'ai-invest-dbp-open.timer',
             'ai-invest-dbp-followup.timer', 'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer',
+            'ai-invest-dbp-audit.timer',
         })
         self.assertNotIn('ai-invest-web.service', deploy.RETIRED_UNITS)
         for name in ('ai-invest-intraday.service', 'ai-invest-analysis.timer', 'ai-invest-review.timer',
@@ -373,3 +374,7 @@ class ReleaseSwitchTests(unittest.TestCase):
         self.routes.assert_called_once_with(self.release, True)
         self.assertIn('ai-invest-dbp-close.timer', self.active)
         self.assertNotIn('ai-invest-dbp-close.service', self.active)
+        self.assertIn(deploy.AUDIT_TIMER, self.enabled & self.active)
+        self.assertNotIn('ai-invest-dbp-audit.service', self.active)
+        self.assertIn('ReadOnlyPaths=/var/lib/ai-invest-dbp',
+                      (self.units / 'ai-invest-dbp-audit.service').read_text())

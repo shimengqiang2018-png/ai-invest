@@ -12,11 +12,12 @@ from urllib.request import urlopen
 
 from . import backup, settlement
 from .alerts import MINUTES
+from .close_audit import ARCHIVE
 from .readiness import readiness
 from .store import default_runtime
 
 SERVICES = ("web", "alerts")
-JOBS = ("prefetch", "plan", "open", "followup", "close")
+JOBS = ("prefetch", "plan", "open", "followup", "close", "audit")
 UNITS = tuple(f"ai-invest-dbp-{name}.service" for name in SERVICES + JOBS) + tuple(
     f"ai-invest-dbp-{name}.timer" for name in JOBS
 )
@@ -130,6 +131,19 @@ def _ledger(conn, now, runtime, issue):
             phases or historical or progress["pending_reconcile"] or (not paused and stage != "cancelled")
             or settlement.exposure_reason(conn, day)):
         report("close", "收盘估值缺失", f"{day} 最后一次收盘任务后仍无结算")
+    if closed and clock >= "1534":
+        # Leave enough time for the service deadline. Missing invocations must be
+        # visible even when the timer is enabled and systemd reports no failure.
+        due = max(t for t in ("1530", "1545", *(f"{h}00" for h in range(16, 23)))
+                  if t <= (now - timedelta(minutes=4)).strftime("%H%M"))
+        try:
+            entry = json.loads((ARCHIVE / day / "state.json").read_text())
+            current = (entry["day"] == day and entry["at"][:10] == day
+                       and (entry.get("done") or entry["at"][11:16].replace(":", "") >= due))
+        except (OSError, ValueError, KeyError, TypeError):
+            current = False
+        if not current:
+            report("audit_missing", "收盘独立复核未按时运行", f"{day} 应于 {due} 复核，请核对服务日志")
     if closed:
         if (clock >= DEADLINES["close"] and "incomplete_session" in progress["reasons"]
                 and not paused and not progress["pending_reconcile"] and progress["current_plan_status"] != "cancelled"):
@@ -168,7 +182,8 @@ def collect(now, command, issue, runtime=None):
         for unit in UNITS:
             row = units.get(unit, {})
             missing = row.get("LoadState") != "loaded"
-            if missing or (unit in watched and (row.get("ActiveState") != "active"
+            failed_audit = unit == "ai-invest-dbp-audit.service" and row.get("ActiveState") == "failed"
+            if missing or failed_audit or (unit in watched and (row.get("ActiveState") != "active"
                                                or row.get("UnitFileState") != "enabled")):
                 issues.append(issue("dbp:unit:" + unit, "DBP 服务或计时器异常", unit, 60, "critical"))
     except Exception as exc:

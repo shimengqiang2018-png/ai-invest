@@ -4,7 +4,7 @@ import json
 import struct
 from datetime import datetime
 from tools.service_logging import exception_text
-from .strategy import feeds
+from .strategy import feeds, quote_evidence
 from .strategy.factors import POOL
 from .strategy.reference import reference_prices
 
@@ -156,13 +156,25 @@ def opening_prints(day, symbols):
     """Only use a time-stamped positive auction print recorded before continuous trading."""
     if not symbols:
         return {}
+    with quote_evidence.request(sorted(symbols), day, "0929", "auction"):
+        quote_evidence.station("tencent", "qt.gtimg.cn")
+        result = _opening_prints(day, symbols)
+        missing = set(symbols) - result.keys()
+        if missing:
+            quote_evidence.finish(ValueError("缺少竞价 " + ",".join(sorted(missing))))
+        return result
+
+
+def _opening_prints(day, symbols):
     import urllib.request
 
     url = "https://qt.gtimg.cn/q=" + ",".join(feeds.code(s) for s in symbols)
     with urllib.request.urlopen(
         urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=feeds.remaining(6)
     ) as response:
-        payload = response.read().decode("gbk", "replace")
+        raw = response.read()
+        quote_evidence.body(raw)
+        payload = raw.decode("gbk", "replace")
     result = AuctionPrints()
     for line in payload.split(";"):
         if '"' not in line:

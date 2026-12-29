@@ -75,6 +75,9 @@ class BaseClient:
                 if self.raise_exception:
                     raise
                 return None
+        observer = getattr(self, "response_observer", None)
+        if observer is not None:
+            observer(parser, resp)
         return parser.deserialize(resp)
 
     def _download_file_impl(self, fetch_cls, filename: str, filesize=0, report_hook=None):
