@@ -16,7 +16,7 @@ from tools.trading_calendar import trading_day
 from . import audit, data, paper, risk
 from .store import Store, now_cn
 from .scheduler import TIMES, minute_revisions
-from .settlement import receipt_key
+from .settlement import evidence_conflict, receipt_key
 from .strategy import execution, live
 
 SWITCH = "ETF_DBP_PAPER_ALERTS"
@@ -245,6 +245,8 @@ def observe(conn, day, slot, now, *, include_reviews=True):
             return dict(orders=[], fills=[], notes=notes, trigger=now.isoformat())
         if slot == "close":
             return {}
+    if slot != "close" and evidence_conflict(conn, day):
+        return None
     w = snapshot(conn, day, slot)
     start = w["preopen"]
     plan = start["plan"]

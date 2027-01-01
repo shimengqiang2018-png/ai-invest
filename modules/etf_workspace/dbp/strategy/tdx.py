@@ -310,6 +310,8 @@ def _execute(label, operation, validate=None):
     try:
         with feeds.time_budget(STATION_BUDGET):
             while healthy:
+                if feeds.deadlines.active() and len(errors) >= 2:
+                    break
                 feeds.remaining()
                 # Another worker may have established a usable connection while
                 # this one was connecting. Keep explicit station rotation intact.

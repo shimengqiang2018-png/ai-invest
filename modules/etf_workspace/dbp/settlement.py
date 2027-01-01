@@ -229,3 +229,31 @@ def finish(conn, day, now, *, revised=False, incomplete_path=False, resolution="
             (now, resolution, day),
         )
     _sync(conn, now)
+
+
+def parent_digest(conn, day, phase):
+    """Fingerprint the inputs read outside BEGIN IMMEDIATE, excluding the mergeable auction itself."""
+    from .diagnostics import digest
+    import hashlib
+
+    prior = day if phase != "preopen" else None
+    row = conn.execute(
+        """SELECT plan_date,status,diagnostics_json,document FROM daily_plans
+           LEFT JOIN signal_checkpoints ON day=plan_date WHERE plan_date<=?
+           ORDER BY plan_date DESC LIMIT 1""", (day,)
+    ).fetchone()
+    parent = None
+    if row:
+        parent = [*row[:3], hashlib.sha256(row[3] or b"").hexdigest()]
+    windows = [list(r) for r in conn.execute(
+        """SELECT phase,payload FROM paper_windows WHERE day=? AND phase<>? ORDER BY phase""",
+        (prior or (row[0] if row else None), phase if prior else ""),
+    )]
+    risk = list(conn.execute("SELECT * FROM risk_state WHERE id=1").fetchone())
+    return digest([parent, windows, risk, account._load_actions(conn, "paper", as_of=day)])
+
+
+def evidence_conflict(conn, day):
+    return bool(conn.execute(
+        "SELECT 1 FROM events WHERE plan_date=? AND event_type='execution_conflict' LIMIT 1", (day,)
+    ).fetchone())

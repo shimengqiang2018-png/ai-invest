@@ -1,5 +1,6 @@
 """Paper-only execution. An order expires before the next window can use its funds."""
 
+from copy import deepcopy
 from decimal import Decimal as D
 from datetime import date, timedelta
 from tools.trading_calendar import trading_day
@@ -51,7 +52,7 @@ def prepare(view, previous, portfolio, *, scale_wanted=True):
         if exact in portfolio:
             portfolio[field] = portfolio[exact]
     held = portfolio["positions"]
-    memory = previous.get("memory", {})
+    memory = deepcopy(previous.get("memory", {}))
     banned, fired = engine.exits(memory, view["index"], held, view["adjusted"], view["leader"])
     exiting = set(previous.get("exiting", [])) & set(held)
     if view["signal"] is not None:
@@ -218,3 +219,36 @@ def trace(plan, tapes, fills, high, *, previous=None):
     if previous and previous.get("worst") is not None:
         worst = max(worst, D(str(previous["worst"])))
     return values, peak, worst
+
+
+def carry_state(previous, prior_day, status, close, expected, view, positions):
+    """Carry exactly the existing sell obligations. Return the original intent separately."""
+    reasons = []
+    if prior_day:
+        if status == "cancelled":
+            reasons.append("cancelled")
+        if prior_day != expected:
+            reasons.append("missing_session")
+        if not close:
+            reasons.append("missing_close")
+        else:
+            reasons.extend(k for k in ("valuation_only", "revised", "excluded") if close.get(k))
+    scaled = previous.get("wanted")
+    if scaled is not None and view["signal"] is None and status != "cancelled":
+        scaled = scale_targets(scaled.copy(), view, previous)
+    carry = previous.copy()
+    if reasons:
+        wanted = dict(positions)
+        exiting = set()
+        if status != "cancelled":
+            exiting = set(previous.get("exiting", ())).intersection(s for s, n in positions.items() if n)
+            if scaled is not None and view["signal"] is None:
+                for s, held in positions.items():
+                    target = scaled.get(s, 0)
+                    if isinstance(target, (int, float)) and 0 <= target < held:
+                        wanted[s] = int(target)
+            wanted.update(dict.fromkeys(exiting, 0))
+        carry.update(kind="stop" if exiting else "hold", wanted=wanted, weights={}, exiting=sorted(exiting))
+    elif scaled is not None:
+        carry["wanted"] = scaled
+    return carry, scaled, reasons

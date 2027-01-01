@@ -260,6 +260,25 @@ class PaperTests(TestCase):
         with self.store.connect() as conn:
             self.assertEqual(conn.execute("select count(*) from daily_plans").fetchone()[0], 0)
 
+    def test_missing_plan_keeps_window_failures_but_groups_accepted_preopen_notification(self):
+        self.live.side_effect = ValueError("停复牌公告未核验")
+        with (patch.dict("os.environ", {"ETF_DBP_FAILURE_ALERTS": "1"}),
+              patch.object(scheduler.feishu_notify, "send_text") as send):
+            self.phase("preopen", "08:45", "fail_closed")
+            self.phase("preopen", "08:55", "fail_closed")
+            self.phase("preopen", "09:26", "fail_closed")
+            self.phase("open", "09:33", "fail_closed")
+            self.phase("followup", "10:33", "fail_closed")
+            send.assert_called_once()
+            with self.store.tx() as conn:
+                self.assertEqual(conn.execute(
+                    "SELECT count(*) FROM events WHERE event_type='paper_fail_closed'").fetchone()[0], 5)
+                self.assertFalse(conn.execute("SELECT 1 FROM paper_windows").fetchone())
+                conn.execute("UPDATE paper_alerts SET state='failed' WHERE slot='failure:preopen'")
+            self.phase("followup", "10:34", "fail_closed")
+            self.assertEqual(send.call_count, 2)
+            self.assertIn("followup", send.call_args.args[0])
+
     def test_auction_retry_fills_missing_prints(self):
         good = {"511010": (2.0, 100000)}
         with patch("modules.etf_workspace.dbp.data.opening_prints", side_effect=[{"510300": (2.0, 200000)}, good]) as prints:

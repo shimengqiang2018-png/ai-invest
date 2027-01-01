@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo
 
 from tools.service_logging import exception_text
 
-from . import quote_evidence
+from . import deadlines, quote_evidence
 from .factors import POOL
 from .macro import EUR_LAG_DAYS, MAX_STALE_DAYS
 
@@ -104,22 +104,36 @@ def _with_fallback(calls, label, validate, *, order=None):
 
     errors = []
     last = None
-    for name in order or source_order():
+    providers = [name for name in (order or source_order()) if name in calls]
+    for i, name in enumerate(providers):
         remaining()
-        call = calls.get(name)
-        if call is None:
-            continue
-        quote_evidence.station(name, None)
+
+        def attempt(provider=name, read=calls[name]):
+            with quote_evidence.isolated():
+                quote_evidence.station(provider, None)
+                try:
+                    rows = validate(provider.upper(), read())
+                    remaining()
+                except Exception as error:
+                    quote_evidence.finish(error)
+                    raise
+                quote_evidence.finish()
+                return rows
         try:
-            rows = validate(name.upper(), call())
+            if deadlines.active():
+                # A stalled provider must leave time for a complete alternative tape.
+                share = remaining(24) / (len(providers) - i)
+                with time_budget(share):
+                    future = deadlines.submit_reads({name: (attempt,)}, 1)[name]
+                    rows = future.result(timeout=remaining())
+            else:
+                rows = attempt()
         except Exception as error:  # each source is an independent fallback leg
-            quote_evidence.finish(error)
             last = error
             reason = exception_text(error)
             errors.append(f"{name}: {reason}")
             audit.log("market_source_rejected", request=label, source=name, reason=reason)
         else:
-            quote_evidence.finish()
             if errors:
                 audit.log("market_fallback", request=label, source=name, failures=errors)
             return rows
@@ -164,18 +178,54 @@ def _fetch_once(url):
         raise
 
 
+def _attempts():
+    return 2 if deadlines.active() else MAX_ATTEMPTS
+
+
+def _retry(error, attempt):
+    if attempt + 1 >= _attempts():
+        return False
+    if not deadlines.active():
+        time.sleep(_delay(attempt))
+        return True
+    delay = 0.3
+    if isinstance(error, HTTPError):
+        if error.code not in (408, 429) and not 500 <= error.code < 600:
+            return False
+        after = (error.headers or {}).get("Retry-After")
+        if after:
+            if not after.isdigit():
+                return False
+            delay = max(delay, float(after))
+    if remaining() <= delay + .2:
+        return False
+    time.sleep(delay)
+    return True
+
+
+def read_transient(func, *args, **kwargs):
+    """One retry for a single transport with no outer retry loop."""
+    for attempt in range(_attempts()):
+        remaining()
+        try:
+            return func(*args, **kwargs)
+        except TRANSIENT_ERRORS as exc:
+            if not deadlines.active() or not _retry(exc, attempt):
+                raise
+
+
 def fetch(url):
     if _SINGLE_ATTEMPT.get():
         return _fetch_once(url)
     errors = []
-    for attempt in range(MAX_ATTEMPTS):
+    for attempt in range(_attempts()):
         remaining()
         try:
             return _fetch_once(url)
         except TRANSIENT_ERRORS as error:
             errors.append(_describe(url, error))
-            if attempt + 1 < MAX_ATTEMPTS:
-                time.sleep(_delay(attempt))
+            if not _retry(error, attempt):
+                break
     raise RuntimeError(f"行情缺失 {_host(url)} ({'; '.join(errors)})")
 
 
@@ -191,7 +241,7 @@ def read_first(urls, parse):
     if not urls:
         raise RuntimeError("行情缺失 empty")
     errors = []
-    for attempt in range(MAX_ATTEMPTS):
+    for attempt in range(_attempts()):
         remaining()
         url = urls[attempt % len(urls)]
         try:
@@ -208,11 +258,13 @@ def read_first(urls, parse):
             errors.append(_describe(url, error))
             if isinstance(error, HTTPError) and error.code in (401, 403, 429):
                 break
-            if attempt + 1 < MAX_ATTEMPTS:
-                time.sleep(_delay(attempt))
+            if not _retry(error, attempt):
+                break
         except (ValueError, KeyError, IndexError, TypeError, RuntimeError) as error:
             quote_evidence.finish(error)
             errors.append(_describe(url, error))
+            if deadlines.active() and not isinstance(error, ShortPrefix):
+                break
     hosts = " ".join(dict.fromkeys(_host(url) for url in urls))
     raise RuntimeError(f"行情缺失 {hosts} ({'; '.join(errors)})")
 
@@ -233,13 +285,16 @@ def parallel(tasks, *, optional=()):
     if not tasks:
         return {}
     with time_budget(90):
-        pool = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+        pool = None if deadlines.active() else ThreadPoolExecutor(max_workers=MAX_WORKERS)
+        futures = {}
         try:
             cutoff = time.monotonic() + remaining() * 0.9 if optional else None
-            futures = {}
-            for s in sorted(tasks, key=lambda key: key in optional):
-                func, *args = tasks[s]
-                futures[s] = pool.submit(contextvars.copy_context().run, func, *args)
+            ordered = {s: tasks[s] for s in sorted(tasks, key=lambda key: key in optional)}
+            if pool:
+                for s, (func, *args) in ordered.items():
+                    futures[s] = pool.submit(contextvars.copy_context().run, func, *args)
+            else:
+                futures = deadlines.submit_reads(ordered, MAX_WORKERS)
             results = {}
             for s, future in futures.items():
                 if s not in optional:
@@ -253,7 +308,10 @@ def parallel(tasks, *, optional=()):
         finally:
             # A blocking socket (including DNS) must not hold up the caller past
             # the deadline. Running workers inherit it and cannot start retries.
-            pool.shutdown(wait=False, cancel_futures=True)
+            for future in futures.values():
+                future.cancel()
+            if pool:
+                pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _sina_factors(symbol):
@@ -1167,6 +1225,10 @@ def _minute_shares(volume, unit=1):
     return int(shares)
 
 
+class ShortPrefix(ValueError):
+    """Only an unpublished tail may be retried as a short prefix."""
+
+
 def require_minutes(data, stamp, *, halt=None):
     if stamp not in SESSION_MINUTES:
         raise ValueError(f"无效分时截止时间 {stamp}")
@@ -1184,7 +1246,8 @@ def require_minutes(data, stamp, *, halt=None):
             raise ValueError("停牌期间竞价价格与前收不符")
     for key in SESSION_MINUTES:
         if key not in data:
-            raise ValueError(f"缺少 {key} 分时行情，截止 {stamp}")
+            missing = ShortPrefix if key == stamp and not any(k > stamp for k in data) else ValueError
+            raise missing(f"缺少 {key} 分时行情，截止 {stamp}")
         price, volume = data[key]
         price = positive(price)
         shares = _minute_shares(volume)

@@ -193,7 +193,7 @@ def match(book, intended, leaders, *, with_repo=False):
         return row
 
 
-def paper_parity(book, intended, leaders):
+def paper_parity(book, intended, leaders, *, observe=None):
     """Independent replay of deployed matcher. Historical liquidations are evaluation-only."""
     import sys
     from decimal import Decimal as D
@@ -273,8 +273,10 @@ def paper_parity(book, intended, leaders):
         plan = paper.prepare(view, previous, pf)
         previous = plan
         fills = []
+        attempts = []
         if day != CUT:
-            for o in ex.auction(plan):
+            attempts = ex.auction(plan)
+            for o in attempts:
                 status, px, lots = cross(day, o["symbol"])
                 f = ex.cross(o, (px / 1000, lots * 100)) if status == "seen" else None
                 if f:
@@ -291,7 +293,8 @@ def paper_parity(book, intended, leaders):
                     continue
                 tapes[s] = {m: (int(p) / 1000, int(q)) for m, (p, q) in zip(tape_times, bars(day, s))}
             for second in [False, True]:
-                _, new = ex.simulated_window(day, plan, tapes, pos, cash, fills, second)
+                sent, new = ex.simulated_window(day, plan, tapes, pos, cash, fills, second)
+                attempts.extend(sent)
                 cash, _ = paper.apply(pos, cash, new)
                 fills += new
         else:
@@ -331,6 +334,8 @@ def paper_parity(book, intended, leaders):
         )
         if abs(nav - D(v)) > D(".000001"):
             raise ValueError((day, v, nav))
+        if observe:
+            observe(day, plan, attempts, fills, nav, cash, pos)
         count += len(fills)
     print("independent deployed paper matcher", count, "fills, all timestamps, fees and daily NAV match")
 

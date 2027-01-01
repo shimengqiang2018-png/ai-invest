@@ -212,6 +212,11 @@ def extend(doc, day, domestic, updates, source, freeze=False, *, actions=None):
             state = deepcopy(state)
         context = macro.before(state, d, strict=d == day)
         plan = engine.step(state, d, context, diagnostics=analysis if d == day else None)
+        if d != day and freeze and os.getenv("ETF_DBP_EXECUTION_AUDIT") == "1":
+            doc.setdefault("missed_steps", []).append(dict(
+                day=d, index=state["index"], leader=state["leader"], signal=deepcopy(plan),
+                adjusted={s: h[-1][0] for s, h in state["hist"].items()}, observed=context["sources"],
+            ))
         previous = d
     if (
         state["day"] != previous_session(date.fromisoformat(day)).isoformat()
@@ -290,6 +295,8 @@ def market(day, runtime=None, *, staged=None):
         "series": doc["series"],
         "provenance": doc.get("provenance", {}),
     }
+    if staged is not None and os.getenv("ETF_DBP_EXECUTION_AUDIT") == "1":
+        work["previous_fx"] = deepcopy(doc.get("provenance", {}))
     actions = None
     if runtime and (Path(runtime) / "dbp.sqlite3").is_file():
         with Store(runtime).connect() as conn:

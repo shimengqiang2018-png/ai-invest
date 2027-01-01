@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DBP 纸面交易系统 · 业务与架构梳理</title>
+<style>
+  :root { --fg:#1b2733; --mut:#5c6b7a; --line:#dce3ea; --bg:#f6f8fa; --card:#fff; --accent:#1c5d99; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.75 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif; }
+  .wrap { max-width:1120px; margin:0 auto; padding:40px 28px 80px; }
+  header { border-bottom:2px solid var(--fg); padding-bottom:18px; margin-bottom:32px; }
+  h1 { font-size:26px; margin:0 0 8px; font-weight:600; letter-spacing:.5px; }
+  .meta { color:var(--mut); font-size:13px; }
+  h2 { font-size:20px; margin:44px 0 14px; padding-left:12px; border-left:4px solid var(--accent); font-weight:600; }
+  h3 { font-size:16px; margin:26px 0 8px; font-weight:600; }
+  p { margin:8px 0 14px; }
+  ul,ol { padding-left:22px; margin:8px 0 16px; }
+  li { margin:5px 0; }
+  table { border-collapse:collapse; width:100%; background:var(--card); font-size:13.5px; margin:14px 0 20px; }
+  th,td { border:1px solid var(--line); padding:9px 12px; text-align:left; vertical-align:top; }
+  th { background:#eef2f6; font-weight:600; white-space:nowrap; }
+  td code, p code, li code, th code { background:#eef2f6; padding:1px 5px; border-radius:4px; font-size:12.5px; font-family:"SF Mono",Menlo,Consolas,monospace; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 22px; margin:16px 0; }
+  .note { background:#eef5fb; border-left:4px solid var(--accent); padding:12px 18px; margin:16px 0; font-size:14px; }
+  figure { margin:22px 0 30px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  figure img { width:100%; height:auto; display:block; }
+  figcaption { color:var(--mut); font-size:12.5px; margin-top:10px; text-align:center; }
+  .toc { columns:2; font-size:14px; }
+  .toc a { color:var(--accent); text-decoration:none; }
+  .toc a:hover { text-decoration:underline; }
+  .flow { font-family:"SF Mono",Menlo,Consolas,monospace; background:#eef2f6; border-radius:8px; padding:14px 18px; font-size:13px; line-height:2; overflow-x:auto; white-space:nowrap; }
+  footer { border-top:1px solid var(--line); margin-top:56px; padding-top:18px; color:var(--mut); font-size:13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>DBP 纸面交易系统 · 业务与架构梳理</h1>
+  <div class="meta">2026-12-29 北京时间　·　生产提交 698554c　·　策略 dbp-paper-v2　·　信号 dbp-live-v1　·　代码 <code>modules/etf_workspace/dbp/</code></div>
+</header>
+
+<div class="card toc">
+  <a href="#s1">一、业务逻辑：系统做什么</a><br>
+  <a href="#s2">二、业务执行逻辑：一天怎么跑</a><br>
+  <a href="#s3">三、时序图</a><br>
+  <a href="#s4">四、架构图</a><br>
+  <a href="#s5">五、部署架构图</a><br>
+  <a href="#s6">六、代码索引</a>
+</div>
+
+<div class="note">
+  读这套系统先把四个问题分开：<b>账结清了吗？实时观察齐了吗？今天算完整样本吗？明天能启动决策吗？</b>
+  这四个判断分别由结算、提醒观察、完整日标记、盘前准入负责，结果可以不同，不能互相替代。
+</div>
+
+<h2 id="s1">一、业务逻辑：系统做什么</h2>
+
+<h3>1. 定位与边界</h3>
+<p>DBP 是一套 <b>ETF 组合策略的纸面验证系统</b>：用真实行情驱动策略决策，按真实交易时段模拟撮合，用独立账本记录成交、净值、回撤与风控，累积 60 个"完整交易日"后再由人工验收。它验证的是「策略在真实行情与交易约束下能否成立」，不是实盘交易。</p>
+<ul>
+  <li>独立纸面账户，初始资金 <b>60,000 元</b>，闲钱不计息；<b>不接券商接口</b>，只有模拟成交。</li>
+  <li>15 只 ETF 候选池；境内日线、海外因子（QQQ/SPY/VIX/汇率）、分钟行情、基金公告共同构成决策与证据来源。</li>
+  <li>线上只保留策略台与共享登录；原 ETF 交易台、股票数据页、行情采集服务、动量轮动模块已于 2026-12-26 下线。</li>
+  <li>策略一旦被回撤熔断或人工暂停，只能由既定准入条件与人工操作恢复，网页"恢复"不清除复核义务。</li>
+</ul>
+
+<h3>2. 三条业务链路</h3>
+<table>
+  <tr><th>链路</th><th>输入</th><th>处理</th><th>产出</th></tr>
+  <tr><td>决策链路</td><td>已提交检查点、境内日线（至 T-1）、海外因子、公司行动、交易日历</td><td><code>live.market → engine.step → paper.prepare</code>：择优、算权重、换算目标份额</td><td><code>daily_plans</code> + <code>signal_checkpoints</code> + 盘前窗口</td></tr>
+  <tr><td>执行链路</td><td>目标份额、账户现金/持仓、竞价实采、分钟量价</td><td><code>execution</code> 按窗口生成限价申报，<code>paper.trace</code> 逐分钟重估</td><td><code>paper_windows</code> + <code>paper_fills</code> + 净值路径</td></tr>
+  <tr><td>验证链路</td><td>账本、日备、独立行情、公告证据</td><td><code>close_audit</code> 只读异源核对；<code>production_log_guard</code> 每 60 秒巡检</td><td>独立复核目录、巡检状态、飞书告警与恢复</td></tr>
+</table>
+
+<h3>3. 策略规则（决策链路细节）</h3>
+<ol>
+  <li><b>选主仓</b>：8 个核心候选用 26 个收盘价算加权趋势动量，排除弱趋势、冷却期及动量分不在 (0,5) 的品种；VIX 期限结构不利时仅两只商品候选豁免。两只纳指 ETF 按近 21 日收盘价×成交量累计值择一。现任仍合格时，挑战者得分需超过其 <b>1.25 倍</b>才替换。</li>
+  <li><b>定调仓日</b>：首选变化或跨入新周才生成新目标；主仓权重按欧元变化调整。每月首次周度检查更新风险平价辅助仓；每周更新回调候选与纳指风险分位。</li>
+  <li><b>合并与限制</b>：主仓 80% + 辅助仓 20%，留前四、合并纳指敞口，做纳指缩放、回调增配、下行风险过滤；月度择债后债券预算取 <code>min(0.35, 0.90 − 非债权重)</code> 的正值。最终约束：总权重 ≤ 95%、单只 ≤ 65%、两只纳指不同时为正。</li>
+  <li><b>目标份额</b>：<code>floor(盘前净值 × 权重 ÷ 基准价 ÷ 100) × 100</code>；买入需求按基准金额 102% 加最低佣金估算，资金不足按比例压缩预算。</li>
+  <li><b>信号语义</b>：<code>signal = None</code> 表示无新调仓；紧邻上次 <code>rebalance</code> 的下一交易日可 <code>retry</code> 原目标，其余为 <code>hold</code> 或保护性退出 <code>stop</code>；只有显式空目标 <code>{}</code> 才是调仓到现金。仅 <code>rebalance</code>/<code>retry</code> 开启买入。</li>
+</ol>
+
+<h3>4. 核心概念</h3>
+<table>
+  <tr><th>概念</th><th>含义</th></tr>
+  <tr><td>检查点</td><td>决策状态快照，含历史锚点、公司行动、日期、价格与持仓决策序号；任一无法衔接即拒绝提交计划</td></tr>
+  <tr><td>窗口 phase</td><td><code>preopen / auction / open / followup / close</code>，<code>paper_windows</code> 以 (day, phase) 为主键，是幂等的基本单位</td></tr>
+  <tr><td>完整日 complete</td><td>非只估值、有 open、无必要竞价缺口、无分钟修订、无排除标的；118 次观察检查单独统计，结算齐全也可能只算结算日</td></tr>
+  <tr><td>未结事项</td><td><code>paper_obligations</code> 按日登记，程序从最早未结日期起阻止新计划；同阶段重试成功可解除对应项</td></tr>
+  <tr><td>只估值</td><td>只承认原有持仓与已确认成交，重算现金/应收/持仓/净值/回撤，绝不生成追溯申报或成交；可结清账务但不给完整样本</td></tr>
+  <tr><td>熔断</td><td>账户回撤达 <b>8%</b> 时窗口提交记录熔断，阻止后续新增撮合；收盘按最差回撤决定暂停</td></tr>
+</table>
+
+<h2 id="s2">二、业务执行逻辑：一天怎么跑</h2>
+
+<h3>1. 窗口状态机</h3>
+<div class="flow">
+08:15 prefetch ──▶ 08:45 preopen ──▶ 09:26 auction ──▶ 09:33 open ──▶ 10:33 followup ──▶ 15:10 close ──▶ 15:30 audit
+  预取缓存        计划+检查点        竞价证据合并      核验竞价成交      结算首段         结算+日备        只读独立复核
+                 同事务提交         只补缺项         分时至 09:32      模拟 09:33-10:32  全天分时+日线     异源行情重验
+</div>
+<p>systemd 定时器按上海时区唤起，应用再查交易日历；六组定时器均为 <code>Persistent=false</code>，已成功窗口由业务代码判重。每个窗口有独立允许的分钟范围，超窗调用直接跳过（<code>fail_closed / skipped</code>）。</p>
+
+<h3>2. 一次窗口提交的事务边界</h3>
+<ol>
+  <li><code>run(job)</code> 校验交易日历；<code>_run</code> 校验日期、时间（<code>_guard</code>）、已有窗口、准入条件，生成 <code>run_id</code> 并记 <code>phase_start</code>。</li>
+  <li>在<b>写事务外</b>执行 <code>_start</code>（盘前）或 <code>_advance</code>（推进），抓行情、算目标、跑撮合；期间可能发生暂停，因此不落库。</li>
+  <li><code>_commit</code> 用 <code>BEGIN IMMEDIATE</code> 取写锁，<b>再查一次</b>时钟、重复记录、只估值资格与风控状态；资格变化即抛错回滚。</li>
+  <li>写入计划/成交/窗口/快照/风控，最后由 <code>settlement.verify_window</code> 在同一事务内回放核对。任一校验失败，整个窗口回滚，不留半笔成交。</li>
+  <li>网络通知、日志、日备均在业务提交之外；缓存刷新失败另记日志，已提交的数据库检查点仍有效。</li>
+</ol>
+
+<h3>3. 模拟撮合与净值</h3>
+<table>
+  <tr><th>环节</th><th>成交判定</th></tr>
+  <tr><td>竞价 09:25–09:29</td><td>仅非债券买单，前收基准约上浮 1% 限价；实采价须等于开盘价且有量，滑点后严格低于限价，成交最多取实采量 5%，按百份取整；缺证据无成交</td></tr>
+  <tr><td>第一段 09:33–10:32</td><td>扣竞价已买部分，按开盘可用现金分配买单；每分钟以当前价 ±0.5% 生成限价，仅由下一分钟量价判定，未成即失效；同段卖出回款暂不可用</td></tr>
+  <tr><td>第二段 10:33–11:30</td><td>仅当前面有已确认卖出，才按更新后的现金与持仓补买；11:30 后不再模拟新单，下午行情仍进入净值路径</td></tr>
+  <tr><td>量价与费用</td><td>分段累计参与量约 1%，下一分钟可成交量最多 5%，百份为单位；单边滑点 5bp，按 0.001 元向不利方向取整；佣金取成交额×0.00005 与 0.2 元的较大者</td></tr>
+</table>
+<p><b>净值 = 现金 + 应收 + Σ(份额 × 该分钟价格)</b>。日内可包含 09:25 竞价及 240 个分钟点；峰值不低于初始资金的历史峰值，回撤 =（峰值 − 净值）÷ 峰值。收盘日线与 15:00 分钟价差不得超过 0.00101 元。非主仓、非债券持仓自峰值回落 5% 可触发保护性退出。</p>
+
+<h3>4. 幂等、准入与恢复</h3>
+<ul>
+  <li><b>幂等</b>：<code>paper_windows(day, phase)</code> 主键判重；只有 <code>auction</code> 在证据未齐时允许合并补缺。<code>paper_fills</code> 由窗口事务保护，表本身无业务唯一键。</li>
+  <li><b>三种时间</b>：行情时间（证据覆盖到哪一分钟）、模拟成交时间（满足条件的那一分钟）、数据库提交时间（任务运行时）。结算复盘用于解释盘中提醒与正式结算的差异。</li>
+  <li><b>次日准入</b>：盘前检查暂停、熔断、待结及历史缺口，再验数据与账户；前日取消、只估值、修订、排除标的或日期断开时，放弃沿用旧买入目标。</li>
+  <li><b>失败恢复</b>：窗口内失败返回 <code>fail_closed</code>，按实际敞口登记未结，按日+阶段去重告警；15:10/15:25 收盘可补验停牌公告后只估值，15:25 是最后一次定时收盘；15:30 起独立复核只读账本、另取异源行情，22:00 为当日最后一次定时复核。</li>
+  <li><b>三种核对不可互相替代</b>：窗口间证据比较、收盘内分钟修订复核、15:30 后独立复核。人工 <code>acknowledge_revision</code> 需复核人、依据与原收盘摘要，不补完整天数、不解熔断。</li>
+</ul>
+
+<h2 id="s3">三、时序图</h2>
+<figure>
+  <img src="day.svg" alt="交易日主流程时序图">
+  <figcaption>图 1　交易日主流程：08:15 预取 → 15:30 独立复核，蓝色实线为业务读写、绿色虚线为只读输入</figcaption>
+</figure>
+<figure>
+  <img src="retry.svg" alt="异常与重试时序图">
+  <figcaption>图 2　异常与重试：盘前失败、漏窗、只估值、独立复核与飞书通知分流（条件分支，非当日实录）</figcaption>
+</figure>
+<p>与定时器并行的常驻进程 <code>alerts.tick</code> 在 09:33–11:30 每分钟第 3 秒后观察，共 118 个时点；10:33 前依赖 open，此后依赖 followup。无需动作记 <code>checked</code>，条件未满足记 <code>waiting</code>，错过记 <code>missing</code>，异常记 <code>failed</code>；重启标记缺口，不能把旧时点补成 checked。</p>
+
+<h2 id="s4">四、架构图</h2>
+<figure>
+  <img src="logic.svg" alt="系统逻辑架构图">
+  <figcaption>图 3　系统逻辑架构：行情与历史状态进入决策，调度按窗口提交账本，网页/提醒/日备/独立复核分工</figcaption>
+</figure>
+<table>
+  <tr><th>层</th><th>职责</th><th>关键实现</th></tr>
+  <tr><td>输入层</td><td>境内日线（通达信→新浪→腾讯）、海外因子与汇率、分钟（腾讯→通达信→新浪）、停复牌公告</td><td><code>strategy/feeds.py</code>、<code>strategy/macro.py</code>、<code>strategy/halts.py</code>、<code>strategy/issuer.py</code></td></tr>
+  <tr><td>策略层</td><td>检查点推进、因子与选主仓、目标权重与份额、订单申报</td><td><code>strategy/live.py</code>、<code>engine.py</code>、<code>factors.py</code>、<code>checkpoint.py</code>、<code>orders.py</code></td></tr>
+  <tr><td>执行层</td><td>窗口调度、撮合、净值路径、事务提交、结算与风控</td><td><code>scheduler.py</code>、<code>strategy/execution.py</code>、<code>paper.py</code>、<code>settlement.py</code>、<code>risk.py</code></td></tr>
+  <tr><td>存储层</td><td>SQLite <code>/var/lib/ai-invest-dbp/dbp.sqlite3</code>，13 张业务表；<code>store.tx()</code> 提供写锁</td><td><code>schema.sql</code>、<code>store.py</code></td></tr>
+  <tr><td>访问层</td><td>策略台页面/API、共享登录、纸面提醒、日备、独立复核与巡检</td><td><code>server.py</code>、<code>intraday_web.py</code>、<code>alerts.py</code>、<code>backup.py</code>、<code>close_audit.py</code></td></tr>
+</table>
+<p>策略台静态页与 <code>/dbp/healthz</code> 可匿名访问；业务接口 <code>/dbp/api/dbp/</code> 需认证，提供 status、readiness、orders、portfolio、history、logs、backtest；POST control 还需 CSRF，只允许暂停与恢复，提交手工成交或变更订单返回 403。</p>
+
+<h2 id="s5">五、部署架构图</h2>
+<figure>
+  <img src="deploy.svg" alt="生产部署架构图">
+  <figcaption>图 4　生产部署：浏览器与外部服务、Nginx、回环进程、systemd 定时器、独立存储与发布链路</figcaption>
+</figure>
+<ul>
+  <li><b>单机</b> 8.133.225.219：Nginx 443 终止 TLS，80 跳 HTTPS 并保留 ACME 验证路径；根路径进共享工作区，<code>/dbp</code> 跳至 <code>/dbp/</code>，两个登录入口均限流。</li>
+  <li><b>两个常驻 Web 进程只监听回环</b>：<code>ai-invest-web.service</code>（127.0.0.1:8766，登录与策略总览）、<code>ai-invest-dbp-web.service</code>（127.0.0.1:8767，策略台）；8767 把登录/校验/退出交给 8766，共享模式只采信根路径 <code>intraday_session</code>。</li>
+  <li><b>第三个常驻进程</b> <code>ai-invest-dbp-alerts.service</code> 每分钟观察；六组 DBP 定时器 + <code>dbp-audit.timer</code> + <code>production-guard.timer</code>（每 60 秒）+ <code>ai-invest-web-tls.timer</code>（证书续期）。</li>
+  <li><b>目录隔离</b>：应用 <code>/opt/ai-invest-intraday/current</code>；业务库与证据 <code>/var/lib/ai-invest-dbp/</code>；复核状态 <code>/var/lib/ai-invest-dbp-audit/</code>；巡检 <code>/var/lib/ai-invest-ops/</code>；日志 <code>/data/log/ai-invest/</code>；环境文件在 <code>/etc/ai-invest-*.env</code>。unit 普遍启用 <code>ProtectSystem=strict</code>、<code>ReadOnlyPaths</code> 与白名单 <code>ReadWritePaths</code>。</li>
+  <li><b>发布</b>：<code>scripts/deploy-production.py --commit &lt;哈希&gt;</code> 拉独立发布目录 → 隔离回归（对生产库/凭据不可见）→ 发布备份 → 同步 unit/Nginx/巡检脚本 → 原子切换 <code>current</code> → 健康检查；仅工作日 08:15 前或 16:10 后维护窗口执行，失败回滚不覆盖数据库。</li>
+  <li><b>备份</b>：<code>close</code> 成功后日备，复制 SQLite、信号状态、海外缓存、配置与证据，校验摘要/完整性/外键/13 张表并做临时库恢复演练；日备与发布备份各留最近 7 组，同机保存，不构成异地容灾。</li>
+</ul>
+
+<h2 id="s6">六、代码索引</h2>
+<table>
+  <tr><th>要查的问题</th><th>首先查看</th></tr>
+  <tr><td>为什么今天改仓或维持</td><td><code>strategy/live.py:258</code> → <code>strategy/engine.py:152</code> → <code>paper.py:46</code>；另见 <code>factors.py:37</code>、<code>macro.py:19</code></td></tr>
+  <tr><td>为什么行情或停牌证明被拒</td><td><code>data.py:28</code>、<code>strategy/feeds.py:1042/1156</code>、<code>strategy/halts.py:186</code>、<code>strategy/issuer.py:95</code></td></tr>
+  <tr><td>申报能否成交，回撤如何算</td><td><code>strategy/execution.py:83/102</code>、<code>paper.py:193</code>、<code>risk.py:33</code></td></tr>
+  <tr><td>为何没写窗口或只估值</td><td><code>scheduler.py:883/48/192/349/580/723</code></td></tr>
+  <tr><td>是否可能重复或漏记</td><td><code>schema.sql</code>、<code>store.py:88</code>、<code>strategy/checkpoint.py:181</code>、<code>settlement.py:89/146</code></td></tr>
+  <tr><td>谁能认定复核通过</td><td><code>minute_review.py:44</code>、<code>scheduler.py:858</code>、<code>close_audit.py:121/179</code></td></tr>
+  <tr><td>页面、提醒和运维</td><td><code>intraday_web.py:185</code>、<code>server.py:97</code>、<code>readiness.py:43</code>、<code>alerts.py:476</code>、<code>backup.py:210</code></td></tr>
+</table>
+<p>完整说明与逐项代码行号见同目录 <a href="README.md">README.md</a>（12 节），以及 <a href="../dbp-close-audit.md">独立复核说明</a>、<a href="../module-structure.md">模块与部署说明</a>。</p>
+
+<footer>本页记录纸面系统实现及执行证据，仅供学习研究。模拟成交不能证明实盘可成交，不构成投资建议。</footer>
+
+</div>
+</body>
+</html>

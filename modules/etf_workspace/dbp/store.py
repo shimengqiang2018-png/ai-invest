@@ -33,7 +33,9 @@ class Store:
         self.path = self.runtime / "dbp.sqlite3"
 
     def connect(self):
-        conn = sqlite3.connect(self.path, timeout=10)
+        from .strategy import deadlines
+        timeout = deadlines.left(1) if deadlines.active() else 10
+        conn = sqlite3.connect(self.path, timeout=timeout)
         conn.row_factory = sqlite3.Row
         return conn
 

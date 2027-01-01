@@ -78,7 +78,23 @@ def _ledger(conn, now, runtime, issue):
     if stage in ("holiday", "unverified"):
         return issues, evidence
 
-    if "preopen" in phases and clock >= "0933":
+    execution = progress["execution"]
+    if execution["conflict"]:
+        report("conflict", "执行证据冲突", f"{day} 暂停核验受影响窗口，请核对竞价和停复牌凭证")
+    if execution["unknown_exit"]:
+        report("exit", "退出状态待核", f"自 {execution['unknown_exit']} 缺少当时的退出判断依据")
+    gaps = execution["gaps"] or {}
+    evidence["execution"] = dict(planned=execution["planned"], settled=closed,
+                                 blocked=len([r for r in gaps.values() if r["suppressed"]]),
+                                 pending_sell=sum(r["execution_gap"] < 0 for r in gaps.values()))
+    if any(r["suppressed"] for r in gaps.values()) and execution["blocked_previous"]:
+        report("blocked_buy", "异常日后存在未满目标", f"{day} 旧买入资格受阻，成交可能性待核", "warning")
+    if any("late_shadow" in row.values() for row in execution["notices"].values()):
+        report("late_notice", "盘前后新增公告", f"{day} 新证明未加入执行计划", "warning")
+    if "0838" <= clock < "0858" and not phases and (
+            (progress["prefetch"] or {}).get("domestic", {}).get("status") == "failed"):
+        report("domestic", "境内日线预检失败", f"{day} 盘前需重新核验", "warning")
+    if clock >= "0933":
         counts = dict(conn.execute(
             "SELECT status,count(*) FROM alert_checks WHERE day=? GROUP BY status", (day,)
         ))

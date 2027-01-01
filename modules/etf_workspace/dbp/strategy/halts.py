@@ -75,7 +75,7 @@ def _collect(symbol, day, runtime, warm):
     def fetch(url):
         nonlocal listing, candidates
         if url.startswith(notices.LIST_URL.split("?")[0]):
-            payload = notices.read_json(url, timeout=feeds.remaining(2))
+            payload = feeds.read_transient(notices.read_json, url, timeout=feeds.remaining(2))
             trace["listing"] = payload
             if not isinstance(payload.get("Data"), list) or not any(
                     row.get("FUNDCODE") == symbol for row in payload["Data"]):
@@ -102,7 +102,7 @@ def _collect(symbol, day, runtime, warm):
         # through the same identifier, publication-time and clause validation.
         record = _cached(path, day, listing, url)
         if not record:
-            payload = notices.read_json(url, timeout=feeds.remaining(2))
+            payload = feeds.read_transient(notices.read_json, url, timeout=feeds.remaining(2))
             record = dict(day=day, listing=listing, url=url, at=now_cn().isoformat(), payload=payload)
         records[url] = record
         return record["payload"]
@@ -137,6 +137,7 @@ def _collect(symbol, day, runtime, warm):
         halt = dict(symbol=symbol, day=day, resume="1030", evidence=proof)
         verify(halt, symbol, day)
         if warm and path:
+            feeds.remaining()
             _save(path, record)
         trace.update(status="verified", proof=proof)
         return halt
@@ -160,7 +161,7 @@ def _lookup(day, symbols, runtime, warm=False, *, failures=None):
     """Bound the entire lookup; never backdate a newly discovered publication."""
     if day < now_cn().date().isoformat():
         return {}
-    jobs = {s: (_collect, s, day, runtime, warm) for s in SUPPORTED.intersection(symbols)}
+    jobs = {s: (_collect, s, day, runtime, warm) for s in symbols if s in SUPPORTED}
     if not jobs:
         return {}
     try:
@@ -177,9 +178,9 @@ def _lookup(day, symbols, runtime, warm=False, *, failures=None):
     return {s: proof for s, proof in results.items() if proof and s not in errors}
 
 
-def prefetch(day, runtime, *, failures=None):
+def prefetch(day, runtime, *, failures=None, priority=()):
     """Warm the three dated issuer notices independently from account positions."""
-    found = _lookup(day, SUPPORTED, runtime, True, failures=failures)
+    found = _lookup(day, sorted(SUPPORTED, key=lambda s: s not in priority), runtime, True, failures=failures)
     return {s: v["evidence"]["announcement_id"] for s, v in found.items()}
 
 
@@ -216,3 +217,48 @@ def verify(halt, symbol, day):
             or acquired.tzinfo is None or published > cutoff
             or not published <= acquired <= collected <= now_cn()):
         raise ValueError("停牌证据不符")
+
+
+def resolve_for_window(day, start, phase, runtime, prints, *, known=None):
+    """Compare against frozen proofs. New proofs never enter plan.halts or authorize fills."""
+    from .. import data
+
+    plan = start["plan"]
+    frozen = plan.get("halts", {})
+    symbols = SUPPORTED.intersection(data.tracked(plan))
+    failures = {}
+    found = _lookup(day, symbols, runtime, failures=failures)
+    statuses, conflicts, new, pending = {}, [], {}, []
+    for s in sorted(symbols):
+        old = frozen.get(s) or (known or {}).get(s)
+        fresh = found.get(s)
+        if fresh:
+            verify(fresh, s, day)
+            if old:
+                verify(old, s, day)
+            if s in prints:
+                statuses[s] = "positive_auction"
+            elif old and any(old["evidence"][k] != fresh["evidence"][k]
+                             for k in ("announcement_id", "content_sha256", "published_at")):
+                statuses[s] = "changed"
+            elif s in frozen:
+                statuses[s] = "confirmed"
+                continue
+            else:
+                statuses[s] = "late_shadow"
+                new[s] = dict(fresh, previous_close=feeds.positive(plan["prices"][s]))
+                continue
+        elif s in failures:
+            statuses[s] = "unverified"
+            if not any(term in failures[s] for term in ("变更", "冲突", "消失", "corrected", "mismatch")):
+                if old:
+                    pending.append(s)
+                continue
+        elif old:
+            statuses[s] = "withdrawn"
+        else:
+            statuses[s] = "no_candidate"
+            continue
+        conflicts.append(s)
+    return dict(phase=phase, checked_at=now_cn().isoformat(), statuses=statuses, failures=failures,
+                shadow=new, conflicts=conflicts, pending=pending)

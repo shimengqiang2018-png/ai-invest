@@ -89,8 +89,17 @@ def input_digest(doc):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def audit_digest(doc, plan):
+    from ..diagnostics import digest
+    return digest([plan, doc.get("missed_steps", []), doc.get("parent_day"), doc.get("previous_fx")])
+
+
 def _check(doc, day, plan):
     validate(doc, day)
+    if "execution_audit" in plan or "audit_sha256" in doc:
+        if (plan.get("execution_audit", {}).get("version") != 1
+                or doc.get("audit_sha256") != audit_digest(doc, plan)):
+            raise ValueError(f"{day} 执行证据摘要不匹配")
     state = doc["decision_state"]
     view = doc["decision_view"]
     if "checkpoint_version" in plan and (
@@ -114,7 +123,7 @@ def verify_execution(conn, day, plan, doc):
     if not start or start["plan"] != plan:
         raise ValueError(f"{day} 盘前记录与计划不一致")
     prior = conn.execute(
-        """SELECT diagnostics_json FROM daily_plans WHERE strategy_version=? AND plan_date<?
+        """SELECT diagnostics_json,plan_date,status FROM daily_plans WHERE strategy_version=? AND plan_date<?
            AND status IN ('closed','cancelled') ORDER BY plan_date DESC LIMIT 1""",
         (VERSION, day),
     ).fetchone()
@@ -138,7 +147,13 @@ def verify_execution(conn, day, plan, doc):
         raise ValueError(f"{day} 原始复权价或净值不符")
     portfolio = dict(positions=balance["opening"], cash=balance["opening_cash"],
                      nav=str(nav), receivable=balance["receivable"])
-    rebuilt = paper.prepare(plan, previous, portfolio)
+    prior_day = prior[1] if prior else None
+    carry, _, _ = paper.carry_state(
+        previous, prior_day, prior[2] if prior else None,
+        settlement.window(conn, prior_day, "close"), previous_session(date.fromisoformat(day)).isoformat(),
+        plan, portfolio["positions"],
+    )
+    rebuilt = paper.prepare(plan, carry, portfolio, scale_wanted=False)
     for key in ("weights", "wanted", "kind", "memory", "exiting", "banned", "buy_active"):
         if rebuilt[key] != plan[key]:
             raise ValueError(f"{day} 原始计划复核不一致 {key}")

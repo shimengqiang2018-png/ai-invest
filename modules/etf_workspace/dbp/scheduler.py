@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import os
 import sqlite3
@@ -16,11 +17,11 @@ from pathlib import Path
 
 from tools.trading_calendar import previous_session, trading_day
 from math import isfinite
-from . import account, audit, data, minute_review, paper, risk, settlement
+from . import account, audit, data, diagnostics, minute_review, paper, risk, settlement
 from .settlement import window as _record
 from .store import Store, now_cn, now_iso
 from tools import feishu_notify
-from .strategy import feeds, live, execution, halts
+from .strategy import deadlines, feeds, live, execution, halts, quote_evidence
 from .strategy.factors import POOL
 
 PHASES = ("preopen", "open", "followup", "close")
@@ -33,6 +34,10 @@ TIMES = {
     "close": ("1510", "1540"),
 }
 FINAL_CLOSE = "1525"
+
+
+class MissingPreopen(ValueError):
+    """A downstream window has no plan. Keep its failure and any settlement obligation."""
 
 
 def _guard(day, phase):
@@ -99,6 +104,8 @@ def _available(conn, day, phase, *, reconcile=False):
         balance = settlement.opening_balance(conn, day)
         if balance["opening"] or D(balance["receivable"]):
             return True
+    if not row and phase in ("auction", "open", "followup") and not _record(conn, day, "preopen"):
+        raise MissingPreopen("盘前计划缺失，禁止执行")
     if not row or row["strategy_version"] != live.VERSION:
         raise ValueError("当日纸面计划无效")
     if phase == "close" and row["status"] == "cancelled":
@@ -136,7 +143,7 @@ def _lock_error(exc):
 FAILURE_ALERT_SWITCH = "ETF_DBP_FAILURE_ALERTS"
 
 
-def _failure_alert(store, day, phase, message, run_id, started, notify=True):
+def _failure_alert(store, day, phase, message, run_id, started, notify=True, *, missing_preopen=False):
     """Send one redacted Feishu failure alert per phase per trading day; never break the job."""
     if not notify or os.getenv(FAILURE_ALERT_SWITCH, "0") != "1":
         return
@@ -146,6 +153,11 @@ def _failure_alert(store, day, phase, message, run_id, started, notify=True):
     try:
         now = now_iso()
         with store.tx() as conn:
+            if missing_preopen and conn.execute(
+                "SELECT 1 FROM paper_alerts WHERE day=? AND slot='failure:preopen' AND state='accepted'",
+                (day,),
+            ).fetchone():
+                return
             row = conn.execute(
                 "SELECT state,attempts FROM paper_alerts WHERE day=? AND slot=?", (day, slot)
             ).fetchone()
@@ -190,8 +202,12 @@ def _failure_alert(store, day, phase, message, run_id, started, notify=True):
 
 
 def _start(store, day, context=None):
+    with store.connect() as conn:
+        conn.execute("BEGIN")
+        parent = settlement.parent_digest(conn, day, "preopen")
     checkpoint = {}
-    view = live.market(day, runtime=store.runtime, staged=checkpoint)
+    with feeds.time_budget(75) if deadlines.active() else nullcontext():
+        view = live.market(day, runtime=store.runtime, staged=checkpoint)
     if context is not None:
         context.update(
             fetch_source=view.get("source"),
@@ -233,38 +249,11 @@ def _start(store, day, context=None):
         sessions = list(live.sessions(row["plan_date"], day))
         if previous.get("index") != view["index"] - len(sessions):
             raise ValueError("持仓决策序号不连续，需核验")
-    forced_hold = bool(row and (
-        row["status"] == "cancelled" or row["plan_date"] != expected
-        or not prior_close or prior_close.get("valuation_only") or prior_close.get("revised")
-        or prior_close.get("excluded")
-    ))
-    if forced_hold:
-        # Preserve exit memory, never turn an abandoned target into a new order.
-        # An explicit manual cancellation abandons the target entirely; a revised
-        # or valuation-only close still carries protective exits and pending sells.
-        wanted = dict(pf["positions"])
-        exiting = []
-        if row["status"] != "cancelled":
-            previous_wanted = previous.get("wanted")
-            scaled = (
-                paper.scale_targets(previous_wanted.copy(), view, previous)
-                if previous_wanted is not None else None
-            )
-            exiting = [s for s in previous.get("exiting", []) if pf["positions"].get(s)]
-            if scaled is not None:
-                for s, held in pf["positions"].items():
-                    if not held:
-                        continue
-                    target = scaled.get(s, 0)
-                    if isinstance(target, (int, float)) and 0 <= target < held:
-                        wanted[s] = int(target)
-            for s in exiting:
-                wanted[s] = 0
-            exiting = sorted(set(exiting))
-        previous.update(
-            kind="stop" if exiting else "hold", wanted=wanted, weights={}, exiting=exiting
-        )
-    plan = paper.prepare(view, previous, pf, scale_wanted=not forced_hold)
+    prior_day = row["plan_date"] if row else None
+    carry, scaled, carry_reasons = paper.carry_state(
+        previous, prior_day, row["status"] if row else None, prior_close, expected, view, pf["positions"]
+    )
+    plan = paper.prepare(view, carry, pf, scale_wanted=False)
     risk_state = store.get_risk()
     peak = max(D(60000), D(str(risk_state.get("peak_nav") or 60000)))
     drawdown = max(D(pf["exact_drawdown"]), risk.drawdown(peak, D(str(pf["exact_nav"]))))
@@ -275,10 +264,19 @@ def _start(store, day, context=None):
     # revalidate inputs and commit one plan/checkpoint only after success.
     plan["halts"] = halts.opening_halts(day, data.tracked(plan), plan["prices"],
                                        runtime=store.runtime, strict=True)
+    if diagnostics.enabled("NOTICE_RECHECK"):
+        plan["notice_recheck"] = True
+    if diagnostics.enabled("EXECUTION_AUDIT"):
+        with store.connect() as conn:
+            plan["execution_audit"] = diagnostics.plan_evidence(
+                conn, day, plan, previous, prior_day, scaled, carry_reasons, checkpoint)
+        plan["execution_audit"].update(parent=parent, risk="passed", peak=str(peak), drawdown=str(drawdown))
+        if checkpoint:
+            checkpoint["audit_sha256"] = live.checkpoint.audit_digest(checkpoint, plan)
     orders = [o for o in execution.auction(plan) if o["symbol"] not in plan["halts"]]
     return dict(
         plan=plan, orders=orders, prices=view["prices"], asof=view["asof"] + "T15:00:00+08:00",
-        fills=[], day_start_peak=str(peak), _checkpoint=checkpoint,
+        fills=[], day_start_peak=str(peak), _checkpoint=checkpoint, _parent=parent,
     )
 
 
@@ -307,13 +305,8 @@ def minute_revisions(prior, tapes, *, day=None, auction=None, equivalent=None, h
         for symbol, original in record.get("evidence", {}).items():
             bars = tapes.get(symbol, {})
             source = getattr(bars, "source", None)
-            changed = [
-                t for t, bar in original["bars"].items()
-                if t not in bars or tuple(bars[t]) != tuple(bar)
-            ]
-            if (source == original.get("source") == "tencent" and original.get("auction")
-                    and tuple(original["auction"]) != tuple(getattr(bars, "auction", None) or ())):
-                changed.insert(0, "0930")
+            comparison = data.compare_prefix(original, bars)
+            changed = comparison["minutes"].copy()
             if "sha256" in original and minute_review.digest(original) != original["sha256"]:
                 changes.append(dict(phase=phase, symbol=symbol, minutes=changed,
                                     old_source=original.get("source"), source=source, reason="digest_mismatch"))
@@ -341,13 +334,47 @@ def minute_revisions(prior, tapes, *, day=None, auction=None, equivalent=None, h
                                                source=source, reason=reason))
                     continue
             if changed or source != original.get("source"):
-                changes.append(dict(phase=phase, symbol=symbol, minutes=changed,
-                                    old_source=original.get("source"), source=source))
+                changes.append(dict(comparison, phase=phase, symbol=symbol, minutes=changed))
     return changes
+
+
+def _closing(day, exposure):
+    with feeds.time_budget(60) if deadlines.active() else nullcontext():
+        return data.closing(day, exposure)
+
+
+def _recheck(store, day, phase, start, prints, context):
+    if not start or not start["plan"].get("notice_recheck") or not halts.SUPPORTED.intersection(data.tracked(start["plan"])):
+        return {}
+    with store.connect() as conn:
+        known = {}
+        for (raw,) in conn.execute(
+            "SELECT detail_json FROM events WHERE plan_date=? AND event_type='notice_recheck' ORDER BY id", (day,)
+        ):
+            known.update(json.loads(raw).get("shadow", {}))
+    check = halts.resolve_for_window(day, start, phase, store.runtime, prints, known=known)
+    if context is not None:
+        check["run_id"] = context.get("run_id")
+    with store.tx() as conn:
+        conn.execute("INSERT INTO events(created_at,event_type,plan_date,detail_json) VALUES(?,?,?,?)",
+                     (now_iso(), "notice_recheck", day, json.dumps(check)))
+        if check["conflicts"] and not _record(conn, day, "open"):
+            conn.execute("INSERT INTO events(created_at,event_type,plan_date,detail_json) VALUES(?,?,?,?)",
+                         (now_iso(), "execution_conflict", day,
+                          json.dumps(dict(phase=phase, symbols=check["conflicts"]))))
+    if check["pending"] and phase == "open":
+        raise ValueError("停复牌公告复核未完成 " + ",".join(check["pending"]))
+    if check["conflicts"]:
+        raise ValueError("停复牌公告复核冲突 " + ",".join(check["conflicts"]))
+    return check
 
 
 def _advance(store, day, phase, now, context=None, *, valuation_only=False):
     with store.connect() as conn:
+        conn.execute("BEGIN")
+        parent = settlement.parent_digest(conn, day, phase)
+        if phase in ("open", "followup") and settlement.evidence_conflict(conn, day):
+            raise ValueError("存在执行证据冲突，禁止撮合")
         preopen_record = _record(conn, day, "preopen") or {}
         plan = preopen_record.get("plan")
         opening = _record(conn, day, "auction") or {}
@@ -406,14 +433,20 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         prints = dict(prior_prints)
         timestamps = dict(opening.get("timestamps", {}))
         if missing:
-            observed = data.opening_prints(day, missing)
+            with feeds.time_budget(8) if deadlines.active() else nullcontext():
+                observed = data.opening_prints(day, missing)
+            if any(t > now_cn().strftime("%Y%m%d%H%M%S") for t in getattr(observed, "timestamps", {}).values()):
+                raise ValueError("竞价凭证来自未来")
             prints.update(observed)
             timestamps.update(getattr(observed, "timestamps", {}))
+        _recheck(store, day, phase, preopen_record, prints, context)
         return dict(
-            timestamps=timestamps,
+            _parent=parent, _base=diagnostics.digest(opening), timestamps=timestamps,
             prints=prints, source="tencent", orders=[], fills=[], asof=now.isoformat(), prices={}, plan=meta,
             attempts=int(opening.get("attempts", 0)) + 1,
         )
+    recheck = (_recheck(store, day, phase, preopen_record, opening.get("prints", {}), context)
+               if phase == "open" else {})
     exposure = set(plan["opening"]) | {f["symbol"] for f in old}
     symbols = exposure.copy()
     excluded = dict(previous.get("excluded", {}))
@@ -432,6 +465,12 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
                     if phase == "open" else set())
         tapes = data.minute_tapes(day, symbols, cutoff, prior=prior, halts=plan.get("halts"),
                                   optional=optional, excluded=excluded)
+        for symbol, proof in recheck.get("shadow", {}).items():
+            if symbol in tapes:
+                raw = dict(tapes[symbol])
+                if anchor := getattr(tapes[symbol], "auction", None):
+                    raw["0930"] = anchor
+                feeds.require_minutes(raw, cutoff, halt=proof)
         for symbol, proof in late_halts.items():
             if not any(volume for stamp, (_, volume) in tapes[symbol].items() if stamp > proof["resume"]):
                 raise ValueError(f"{symbol} 缺少公告复牌后的成交证据")
@@ -444,7 +483,7 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
         # Daily marks are evidence at the close only. Never backfill a trade
         # timestamp with a later price or drop a confirmed intraday peak.
         minute_fallback = exception_text(exc, 180)
-        closing_prices = data.closing(day, exposure)
+        closing_prices = _closing(day, exposure)
         tapes = {}
     evidence = {
         s: dict(source=getattr(rows, "source", None), bars=dict(rows)) for s, rows in tapes.items()
@@ -472,7 +511,7 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
     result = dict(
         orders=[],
         asof=day + "T" + cutoff[:2] + ":" + cutoff[2:] + ":00+08:00",
-        plan=meta, valuation_only=valuation_only, evidence=evidence,
+        _parent=parent, plan=meta, valuation_only=valuation_only, evidence=evidence,
         revised=bool(revisions), revision_details=revisions, equivalent_auctions=equivalent,
     )
     if minute_fallback:
@@ -537,7 +576,7 @@ def _advance(store, day, phase, now, context=None, *, valuation_only=False):
             result["blocked"] = list(dict.fromkeys([*blocked, *reasons]))
         return result
     exposure.update(f["symbol"] for f in receipts)
-    prices = closing_prices if closing_prices is not None else data.closing(day, exposure)
+    prices = closing_prices if closing_prices is not None else _closing(day, exposure)
     result["closing_sources"] = getattr(prices, "source", {})
     if not minute_fallback and any(abs(prices[s] - tapes[s]["1500"][0]) > 0.00101 for s in exposure):
         raise ValueError("收盘和分钟价格不一致")
@@ -585,8 +624,22 @@ def _commit(store, day, phase, result, reconcile=False):
             except ValueError as exc:
                 raise RuntimeError("纸面窗口已超时，未提交结算") from exc
         existing = _record(conn, day, phase)
-        if existing and (phase != "auction" or _auction_complete(conn, day)):
-            return {"status": "duplicate", "orders": []}
+        duplicate = {"status": "duplicate", "orders": []}
+        if existing and phase != "auction":
+            return duplicate
+        if phase == "auction":
+            if any(_record(conn, day, p) for p in ("open", "followup", "close")):
+                return duplicate
+            concurrent = result.pop("_base") != diagnostics.digest(existing or {})
+            if existing:
+                added = result["prints"].keys() - existing["prints"].keys()
+                conflict = data.merge_prints(day, existing, result, concurrent=concurrent)
+                if conflict:
+                    conn.execute("INSERT INTO events(created_at,event_type,plan_date,detail_json) VALUES(?,?,?,?)",
+                                 (now_iso(), "execution_conflict", day, json.dumps(dict(phase=phase, symbols=conflict))))
+                    return dict(status="fail_closed", orders=[], error="竞价凭证冲突 " + ",".join(conflict))
+                if not added and (concurrent or _auction_complete(conn, day)):
+                    return duplicate
         valuation = _available(conn, day, phase, reconcile=reconcile)
         if (phase == "close" and result.get("minute_fallback") and result.get("valuation_only")
                 and now_cn().strftime("%H%M") >= FINAL_CLOSE):
@@ -599,6 +652,10 @@ def _commit(store, day, phase, result, reconcile=False):
             "SELECT 1 FROM risk_state WHERE id=1 AND (paused OR breaker_active)"
         ).fetchone():
             raise ValueError("结算期间已暂停或熔断")
+        if result.pop("_parent") != settlement.parent_digest(conn, day, phase):
+            raise ValueError("计算期间上游窗口、风控或公司行动已变化")
+        if not valuation and phase != "preopen" and settlement.evidence_conflict(conn, day):
+            raise ValueError("存在执行证据冲突，禁止撮合")
         if phase == "preopen":
             plan = result["plan"]
             conn.execute(
@@ -710,6 +767,9 @@ def _commit(store, day, phase, result, reconcile=False):
                 (day, phase, json.dumps(result, allow_nan=False), now_iso()),
             )
         settlement.verify_window(conn, day, phase)
+        deadlines.check()
+        if not reconcile:
+            _guard(day, phase)
     return dict(
         status="ok",
         mode="paper",
@@ -724,7 +784,8 @@ def _run(store, day, phase, do_notify=True, reconcile=False):
     started = monotonic()
     run_id = uuid4().hex[:12]
     audit_fields = {"reconcile": True} if reconcile else {}
-    context = {}
+    context = {"run_id": run_id}
+    samples = None
     guard_checked = False
     audit.log("phase_start", day=day, phase=phase, run_id=run_id, status="start", **audit_fields)
     audit.text("phase_start", day=day, phase=phase, run_id=run_id, status="start")
@@ -735,26 +796,39 @@ def _run(store, day, phase, do_notify=True, reconcile=False):
         audit.store_event(
             store, day, "phase_start", phase=phase, run_id=run_id, status="start", **audit_fields
         )
-        with store.connect() as conn:
-            existing = _record(conn, day, phase)
-            if existing and (phase != "auction" or _auction_complete(conn, day)):
-                details = dict(
-                    phase=phase,
-                    run_id=run_id,
-                    status="duplicate",
-                    elapsed_ms=audit.elapsed(started),
-                    **audit_fields,
+        budget = (deadlines.window(phase, now, started, None if reconcile else TIMES[phase][1])
+                  if diagnostics.enabled("WINDOW_BUDGET") else nullcontext(nullcontext()))
+        capture = (quote_evidence.capture(store.runtime, day, phase, run_id)
+                   if diagnostics.enabled("EXECUTION_AUDIT") else nullcontext())
+        with budget as network, capture as samples:
+            with network:
+                with store.connect() as conn:
+                    existing = _record(conn, day, phase)
+                    duplicate = bool(existing and (phase != "auction" or _auction_complete(conn, day)))
+                    if duplicate:
+                        start = _record(conn, day, "preopen")
+                    else:
+                        valuation = _available(conn, day, phase, reconcile=reconcile)
+                if duplicate:
+                    if phase in ("preopen", "auction"):
+                        _recheck(store, day, phase, start, existing.get("prints", {}), context)
+                    details = dict(phase=phase, run_id=run_id, status="duplicate",
+                                   elapsed_ms=audit.elapsed(started), **audit_fields)
+                    audit.record(store, day, "duplicate", **details)
+                    audit.text("phase_duplicate", day=day, **details)
+                    return dict(status="duplicate", orders=[], phase=phase, run_id=run_id)
+                result = (
+                    _start(store, day, context)
+                    if phase == "preopen"
+                    else _advance(store, day, phase, now, context, valuation_only=valuation)
                 )
-                audit.record(store, day, "duplicate", **details)
-                audit.text("phase_duplicate", day=day, **details)
-                return dict(status="duplicate", orders=[], phase=phase, run_id=run_id)
-            valuation = _available(conn, day, phase, reconcile=reconcile)
-        result = (
-            _start(store, day, context)
-            if phase == "preopen"
-            else _advance(store, day, phase, now, context, valuation_only=valuation)
-        )
-        out = _commit(store, day, phase, result, reconcile=reconcile)
+                if diagnostics.enabled("EXECUTION_AUDIT"):
+                    result["attempt"] = dict(run_id=run_id, phase=phase, at=now.isoformat(),
+                                             parent=result["_parent"], remaining=feeds.remaining(),
+                                             sources=quote_evidence.statistics(samples or []))
+            out = _commit(store, day, phase, result, reconcile=reconcile)
+            if out["status"] == "fail_closed":
+                raise ValueError(out["error"])
     except Exception as exc:
         message = exception_text(exc, 240)
         if not guard_checked and (
@@ -773,6 +847,8 @@ def _run(store, day, phase, do_notify=True, reconcile=False):
             elapsed_ms=audit.elapsed(started),
             **audit_fields,
         )
+        if samples:
+            details["sources_health"] = quote_evidence.statistics(samples)
         for key, value in context.items():
             if value is not None:
                 details[key] = value
@@ -793,7 +869,8 @@ def _run(store, day, phase, do_notify=True, reconcile=False):
             elapsed_ms=details["elapsed_ms"],
             reason=message,
         )
-        _failure_alert(store, day, phase, message, run_id, started, notify=do_notify)
+        _failure_alert(store, day, phase, message, run_id, started, notify=do_notify,
+                       missing_preopen=isinstance(exc, MissingPreopen))
         return {"status": "fail_closed", "phase": phase, "run_id": run_id, "error": message, "orders": []}
     if out["status"] == "ok":
         if phase == "preopen" and result["plan"].get("checkpoint_version"):

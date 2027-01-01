@@ -4,7 +4,7 @@ import json
 from datetime import date
 
 from tools.trading_calendar import previous_session, trading_day
-from . import data, settlement
+from . import data, diagnostics, settlement
 from .scheduler import TIMES
 from .strategy import live
 
@@ -142,6 +142,9 @@ def readiness(conn, day, now):
                 reasons.append("incomplete_auction")
         if "open" in windows and settlement.window(conn, day, "open").get("unverified"):
             reasons.append("incomplete_auction")
+    execution = diagnostics.summary(conn, day)
+    if execution["conflict"]:
+        reasons.append("execution_conflict")
     ready = not reasons and (stage in ("running", "settled") or bool(prefetch and session))
     return dict(
         day=day, service_alive=True, business_ready=ready, ready=ready, stage=stage,
@@ -150,5 +153,5 @@ def readiness(conn, day, now):
         unclosed_plans=list(historical), historical_unsettled=list(historical),
         unsettled_reasons=historical, manual_paused=manual, breaker_active=breaker,
         pending_reconcile=pending, complete_sessions=int(complete), total_sessions=int(total),
-        data_coverage=coverage, risk=risk,
+        data_coverage=coverage, risk=risk, execution=execution,
     )

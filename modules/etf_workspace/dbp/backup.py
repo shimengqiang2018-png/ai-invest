@@ -161,6 +161,18 @@ def verify_files(folder):
 
 def verify(folder):
     manifest = verify_files(folder)
+    # Verify the response itself, not just the compressed file in the manifest.
+    for name in manifest["files"]:
+        if re.fullmatch(r"quote-[a-f0-9]{32}\.json", name):
+            record = json.loads((folder / name).read_text())
+            for body in record.get("bodies", []):
+                raw_sha = body["sha256"]
+                filename = f"quote-{raw_sha}.gz"
+                if not re.fullmatch(r"[0-9a-f]{64}", raw_sha) or filename not in manifest["files"]:
+                    raise ValueError("DBP 行情原始响应缺失")
+                with gzip.open(folder / filename) as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != raw_sha:
+                        raise ValueError("DBP 行情原始响应摘要不一致")
     snapshot = ledger(folder / DB)
     expected = manifest["ledger"]
     if set(manifest["ledger"]) == set(LEGACY_LEDGER) and "format" not in manifest:

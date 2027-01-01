@@ -158,7 +158,10 @@ def opening_prints(day, symbols):
         return {}
     with quote_evidence.request(sorted(symbols), day, "0929", "auction"):
         quote_evidence.station("tencent", "qt.gtimg.cn")
-        result = _opening_prints(day, symbols)
+        if feeds.deadlines.active():
+            result = feeds.parallel({"prints": (feeds.read_transient, _opening_prints, day, symbols)})["prints"]
+        else:
+            result = _opening_prints(day, symbols)
         missing = set(symbols) - result.keys()
         if missing:
             quote_evidence.finish(ValueError("缺少竞价 " + ",".join(sorted(missing))))
@@ -200,3 +203,50 @@ def _opening_prints(day, symbols):
             result[fields[2]] = (price, volume * 100)
             result.timestamps[fields[2]] = at
     return result
+
+
+def merge_prints(day, existing, result, *, concurrent):
+    """Keep the first valid observation. Never combine a new price with an old timestamp."""
+    old = existing["prints"]
+    incoming = result["prints"]
+    conflicts = [s for s in old.keys() & incoming.keys() if tuple(old[s]) != tuple(incoming[s])]
+    if conflicts:
+        return sorted(conflicts)
+    missing = incoming.keys() - old.keys()
+    if concurrent:
+        for s in missing:
+            stamp = result["timestamps"].get(s, "")
+            at = datetime.strptime(stamp, "%Y%m%d%H%M%S")
+            price, volume = incoming[s]
+            if (len(stamp) != 14 or at.date().isoformat() != day or not "0925" <= stamp[8:12] < "0930"
+                    or not feeds.positive(price) or type(volume) is not int or volume <= 0):
+                raise ValueError("并发竞价凭证无效 " + s)
+    result["prints"] = {**incoming, **old}
+    result["timestamps"] = {**{s: t for s, t in result["timestamps"].items() if s in missing},
+                            **existing.get("timestamps", {})}
+    result["attempts"] = int(existing.get("attempts", 0)) + 1
+    result["asof"] = max(existing["asof"], result["asof"])
+    return []
+
+
+def compare_prefix(original, tape):
+    """Describe a change before any existing equivalence rules are applied."""
+    from .minute_review import digest
+
+    source = getattr(tape, "source", None)
+    anchor = getattr(tape, "auction", None)
+    changed = sorted(t for t, v in original["bars"].items() if t not in tape or tuple(tape[t]) != tuple(v))
+    if (source == original.get("source") == "tencent" and original.get("auction")
+            and tuple(original["auction"]) != tuple(anchor or ())):
+        changed.insert(0, "0930")
+    current = dict(source=source, bars={t: tape[t] for t in original["bars"] if t in tape})
+    if anchor is not None:
+        current["auction"] = anchor
+    old_digest = digest(original)
+    intact = original.get("sha256") == old_digest
+    return dict(minutes=changed, first=changed[0] if changed else None, source=source,
+                old_source=original.get("source"), old_sha256=old_digest, sha256=digest(current),
+                same_values=bool(intact and source in feeds.VALID_SOURCES
+                                 and original.get("source") in feeds.VALID_SOURCES
+                                 and source != original["source"] and not changed
+                                 and tuple(original.get("auction") or ()) == tuple(anchor or ())))

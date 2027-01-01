@@ -76,6 +76,33 @@ class SettlementTests(TestCase):
         self.start(D1, {S: .6})
         self.finish()
 
+    def test_valuation_without_plan_replays_marks_checks_prior_decision_and_rejects_path_corruption(self):
+        from .. import backup, close_audit
+
+        self.buy()
+        self.start(D2)
+        self.market.side_effect = TimeoutError("offline")
+        self.stage(0, "fail_closed")
+        self.closing.return_value = feeds.MarketRows({S: 2.}, source={S: "tdx"})
+        self.stage(4)
+        alternate = feeds.MinuteTape(self.minutes(S, D2), source="tencent")
+        restored = dict(decision_day=D1, ledger=backup.ledger(self.store.path))
+        with (patch.object(close_audit.checkpoint, "latest", return_value=None),
+              patch.object(live, "_load_runtime", return_value=None),
+              patch.object(backup, "verify", return_value=restored),
+              patch.object(feeds, "minutes", return_value=alternate) as independent):
+            summary = close_audit.inspect(self.store.runtime, D2, self.store.runtime)
+            independent.assert_called_once_with(S, D2, "1500", halt=None, only="tencent")
+            self.assertEqual(summary["marks"], 240)
+            self.assertEqual(summary["decision_day"], D1)
+            self.assertEqual(summary["backup"], "verified")
+            self.assertFalse(summary["complete"])
+            self.assertTrue(any("无盘前计划" in msg for msg in summary["issues"]))
+            with self.store.tx() as c:
+                c.execute("UPDATE paper_sessions SET minute_nav='[]' WHERE day=?", (D2,))
+            with self.assertRaisesRegex(ValueError, "净值"):
+                close_audit.inspect(self.store.runtime, D2, self.store.runtime)
+
     def test_cash_gap_skips_credit_without_blocking_preopen(self):
         self.start(D1)
         self.market.side_effect = ValueError("upstream unavailable")

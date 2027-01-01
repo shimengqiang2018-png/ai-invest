@@ -10,9 +10,10 @@ from uuid import uuid4
 
 from tools import feishu_notify
 from tools.service_logging import exception_text
-from tools.trading_calendar import trading_day
+from tools.trading_calendar import previous_session, trading_day
 from . import account, backup, data, minute_review, paper, risk, scheduler, settlement
 from .store import default_runtime, now_cn
+from . import diagnostics
 from .strategy import checkpoint, feeds, halts, live, quote_evidence as evidence
 
 ARCHIVE = Path("/var/lib/ai-invest-dbp-audit")
@@ -31,23 +32,41 @@ def _compare(day, symbol, record, auction, halt):
         tape = feeds.minutes(symbol, day, "1500", halt=halt, only=provider)
         _require(tape.source == provider and provider != source, "独立源身份不符")
         bars = {k: tape[k] for k in feeds.SESSION_MINUTES}
-        changes = [k for k, v in bars.items() if tuple(record["bars"][k]) != tuple(v)]
+        other = feeds.MinuteTape(bars, source=provider, auction=tape.get("0930"))
+        comparison = data.compare_prefix(record, other)
+        changes = comparison["minutes"].copy()
         anchor = False
         if "0931" in changes:
             # Tencent separates the auction. TDX includes it in the first minute.
-            other = feeds.MinuteTape(bars, source=provider, auction=tape.get("0930"))
             if data.auction_equivalent(day, symbol, auction, record, other):
                 anchor = True
                 changes.remove("0931")
         return dict(source=provider, bars=bars, auction=tape.get("0930"),
-                    auction_equivalent=anchor, differences=changes)
+                    auction_equivalent=anchor, differences=changes, prefix=comparison)
     except Exception as exc:
         return dict(source=provider, error=exception_text(exc, 2000))
 
 
+def _valuation_basis(c, day, close):
+    """Rebuild only the opening balances and marks. Never infer orders or decisions."""
+    _require(close["valuation_only"] and not close["complete"] and not close["fills"] and not close["orders"]
+             and not c.execute("""SELECT 1 FROM daily_plans WHERE plan_date=?
+                                  UNION ALL SELECT 1 FROM paper_windows WHERE day=? AND phase!='close'
+                                  UNION ALL SELECT 1 FROM paper_fills WHERE trade_date=?
+                                  UNION ALL SELECT 1 FROM orders WHERE plan_date=? LIMIT 1""", (day,) * 4).fetchone(),
+             "无计划结算存在执行记录或样本异常")
+    prior = previous_session(date.fromisoformat(day)).isoformat()
+    prices = (settlement.window(c, prior, "close") or {}).get("prices", {})
+    peak = c.execute("SELECT peak FROM paper_sessions WHERE day<? ORDER BY day DESC LIMIT 1", (day,)).fetchone()
+    return dict(settlement.opening_balance(c, day), prices=prices), peak[0] if peak else account.INITIAL
+
+
 def _verify_close(c, day, rt, close, start, auction, records):
     settlement.verify_window(c, day, "close")
-    plan = start["plan"]
+    if start:
+        plan, opening_peak = start["plan"], start["day_start_peak"]
+    else:
+        plan, opening_peak = _valuation_basis(c, day, close)
     fills = account._rows(c, "paper_fills", day)
     exposed = set(plan["opening"]) | {f["symbol"] for f in fills} | set(close["positions"])
     _require(exposed <= records.keys() and not close.get("minute_fallback"), "缺少完整持仓分钟行情")
@@ -60,7 +79,7 @@ def _verify_close(c, day, rt, close, start, auction, records):
         if halt:
             halts.verify(halt, sym, day)
             _require(halt["previous_close"] == plan["prices"][sym], f"{sym} 停牌前收异常")
-            if sym in close.get("valuation_halts", ()):
+            if not start or sym in close.get("valuation_halts", ()):
                 _require(any(q for t, (_, q) in bars.items() if t > halt["resume"]), f"{sym} 缺复牌成交")
             issuer = halt["evidence"].get("issuer")
             if issuer:
@@ -99,7 +118,7 @@ def _verify_close(c, day, rt, close, start, auction, records):
                  and set(close["valuation_halts"]) <= close["halts"].keys()
                  and close["valuation_only"] and not fills, "只估值停复牌证据异常")
 
-    path, peak, worst = paper.trace(plan, tapes, fills, max(account.INITIAL, D(start["day_start_peak"])))
+    path, peak, worst = paper.trace(plan, tapes, fills, max(account.INITIAL, D(opening_peak)))
     nav = D(close["nav"])
     peak = max(peak, nav)
     dd = risk.drawdown(peak, nav)
@@ -124,10 +143,15 @@ def inspect(rt, day, folder):
         c.execute("PRAGMA query_only=ON")
         c.execute("BEGIN")
         start, auction, close = (settlement.window(c, day, k) or {} for k in ("preopen", "auction", "close"))
-        _require(close and start, "缺少收盘结算或盘前计划")
+        _require(close, "缺少收盘结算")
         records = close["evidence"]
         report = _verify_close(c, day, rt, close, start, auction, records)
-        issues = []
+        report["execution"] = diagnostics.summary(c, day)
+        decision_day = c.execute("SELECT max(plan_date) FROM daily_plans WHERE plan_date<=?", (day,)).fetchone()[0]
+        report["decision_day"] = decision_day
+        issues = [] if start else ["无盘前计划，仅复核估值，执行不可核"]
+        if report["execution"]["conflict"]:
+            issues.append("执行证据冲突")
         try:
             scheduler._available(c, (date.fromisoformat(day) + timedelta(days=1)).isoformat(), "preopen")
             _require(not c.execute("SELECT manual_paused FROM risk_state WHERE id=1").fetchone()[0], "手动暂停")
@@ -167,7 +191,7 @@ def inspect(rt, day, folder):
             issues.append(f"{sym} 量价差异 {len(stamps)} 分钟，首处 {stamps[0]}")
     try:
         restored = backup.verify(rt / "backups" / ("daily-" + day))
-        _require(restored["decision_day"] == day and restored["ledger"] == backup.ledger(rt / backup.DB),
+        _require(restored["decision_day"] == decision_day and restored["ledger"] == backup.ledger(rt / backup.DB),
                  "日备与生产业务表不一致")
         report["backup"] = "verified"
     except Exception as exc:

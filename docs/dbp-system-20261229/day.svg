@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1124" viewBox="0 0 1200 1124" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" role="img"><title>交易日主流程</title><defs>
+<marker id="m132f48" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#132f48" d="M0 0 L8 4 L0 8 Z"/></marker>
+<marker id="m2059a4" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#2059a4" d="M0 0 L8 4 L0 8 Z"/></marker>
+<marker id="m086e64" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#086e64" d="M0 0 L8 4 L0 8 Z"/></marker>
+<marker id="m994315" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#994315" d="M0 0 L8 4 L0 8 Z"/></marker>
+<marker id="m644695" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#644695" d="M0 0 L8 4 L0 8 Z"/></marker>
+</defs>
+<rect x="1" y="1" width="1198" height="1122" rx="16" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+<rect x="23" y="20" width="62" height="43" rx="8" fill="#132f48" stroke="none" stroke-width="1.5"/>
+<text x="54" y="50" font-size="23" font-weight="650" fill="white" text-anchor="middle" data-max="0">02</text>
+<text x="104" y="52" font-size="30" font-weight="650" fill="#132f48" text-anchor="start" data-max="0">交易日主流程</text>
+<text x="1170" y="50" font-size="20" font-weight="500" fill="#314b62" text-anchor="end" data-max="0">北京时间    /    正常路径，省略判重触发</text>
+<g>
+<rect x="127" y="83" width="192" height="73" rx="10" fill="#eef3f7" stroke="none" stroke-width="1.5"/>
+<text x="223.0" y="111.5" font-size="23" font-weight="650" fill="#132f48" text-anchor="middle" data-max="176">systemd</text>
+<text x="223.0" y="141.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="176">定时器</text>
+</g>
+<g>
+<rect x="341" y="83" width="192" height="73" rx="10" fill="#edf4ff" stroke="none" stroke-width="1.5"/>
+<text x="437.0" y="111.5" font-size="23" font-weight="650" fill="#2059a4" text-anchor="middle" data-max="176">业务进程</text>
+<text x="437.0" y="141.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="176">调度 / 观察</text>
+</g>
+<g>
+<rect x="555" y="83" width="192" height="73" rx="10" fill="#f3effc" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="111.5" font-size="23" font-weight="650" fill="#644695" text-anchor="middle" data-max="176">外部数据</text>
+<text x="651.0" y="141.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="176">公告 / 行情</text>
+</g>
+<g>
+<rect x="769" y="83" width="192" height="73" rx="10" fill="#eef3f7" stroke="none" stroke-width="1.5"/>
+<text x="865.0" y="111.5" font-size="23" font-weight="650" fill="#132f48" text-anchor="middle" data-max="176">账本与日备</text>
+<text x="865.0" y="141.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="176">本机持久化</text>
+</g>
+<g>
+<rect x="983" y="83" width="192" height="73" rx="10" fill="#f3effc" stroke="none" stroke-width="1.5"/>
+<text x="1079.0" y="111.5" font-size="23" font-weight="650" fill="#644695" text-anchor="middle" data-max="176">飞书</text>
+<text x="1079.0" y="141.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="176">消息接口</text>
+</g>
+<rect x="12" y="163" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="197" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">08:15</text>
+<text x="73" y="252" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">预取</text>
+<rect x="12" y="273" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="307" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">08:45</text>
+<text x="73" y="362" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">决策</text>
+<rect x="12" y="383" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="417" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">提交</text>
+<text x="73" y="472" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">09:26</text>
+<rect x="12" y="493" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="527" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">合并</text>
+<text x="73" y="582" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">09:33</text>
+<rect x="12" y="603" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="637" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">开盘</text>
+<text x="73" y="692" font-size="19" font-weight="600" fill="#086e64" text-anchor="middle" data-max="118">逐分钟</text>
+<rect x="12" y="713" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="747" font-size="19" font-weight="600" fill="#644695" text-anchor="middle" data-max="118">有事件</text>
+<text x="73" y="802" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">10:33</text>
+<rect x="12" y="823" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="857" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">15:10</text>
+<text x="73" y="912" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">收盘</text>
+<rect x="12" y="933" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="967" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">提交后</text>
+<text x="73" y="1022" font-size="19" font-weight="600" fill="#086e64" text-anchor="middle" data-max="118">15:30</text>
+<path d="M223 157 L223 1046" fill="none" stroke="#a6b9ca" stroke-width="1.6" stroke-dasharray="7 6"/>
+<path d="M437 157 L437 1046" fill="none" stroke="#a6b9ca" stroke-width="1.6" stroke-dasharray="7 6"/>
+<path d="M651 157 L651 1046" fill="none" stroke="#a6b9ca" stroke-width="1.6" stroke-dasharray="7 6"/>
+<path d="M865 157 L865 1046" fill="none" stroke="#a6b9ca" stroke-width="1.6" stroke-dasharray="7 6"/>
+<path d="M1079 157 L1079 1046" fill="none" stroke="#a6b9ca" stroke-width="1.6" stroke-dasharray="7 6"/>
+<path d="M223 199 L437 199" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="223" cy="199" r="4.5" fill="#2059a4"/>
+<text x="330.0" y="189" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="206">预取</text>
+<path d="M437 254 L651 254" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="437" cy="254" r="4.5" fill="#2059a4"/>
+<text x="544.0" y="244" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="206">公告与海外因子</text>
+<path d="M223 309 L437 309" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="223" cy="309" r="4.5" fill="#2059a4"/>
+<text x="330.0" y="299" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="206">盘前计划</text>
+<path d="M437 364 L651 364" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="437" cy="364" r="4.5" fill="#2059a4"/>
+<text x="544.0" y="354" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="206">日线与公告核验</text>
+<path d="M437 419 L865 419" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="437" cy="419" r="4.5" fill="#2059a4"/>
+<rect x="649" y="389" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="409" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="420">计划、检查点、竞价意向同事务提交</text>
+<path d="M437 474 L651 474" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="437" cy="474" r="4.5" fill="#2059a4"/>
+<text x="544.0" y="464" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="206">取竞价量价</text>
+<path d="M437 529 L865 529" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="437" cy="529" r="4.5" fill="#2059a4"/>
+<rect x="649" y="499" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="519" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="420">只补缺项，保存 auction 窗口</text>
+<path d="M437 584 L651 584" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="437" cy="584" r="4.5" fill="#2059a4"/>
+<text x="544.0" y="574" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="206">分时至 09:32</text>
+<path d="M437 639 L865 639" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="437" cy="639" r="4.5" fill="#2059a4"/>
+<rect x="649" y="609" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="629" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="420">open 核验竞价，记已确认的模拟成交</text>
+<path d="M865 694 L437 694" fill="none" stroke="#086e64" stroke-width="2.6" stroke-dasharray="7 6" marker-end="url(#m086e64)"/>
+<circle cx="865" cy="694" r="4.5" fill="#086e64"/>
+<rect x="649" y="664" width="4" height="26" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="684" font-size="20" font-weight="550" fill="#086e64" text-anchor="middle" data-max="420">提醒进程读取已提交窗口</text>
+<path d="M437 749 L1079 749" fill="none" stroke="#644695" stroke-width="2.6" marker-end="url(#m644695)"/>
+<circle cx="437" cy="749" r="4.5" fill="#644695"/>
+<rect x="649" y="719" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<rect x="863" y="719" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="758.0" y="739" font-size="20" font-weight="550" fill="#644695" text-anchor="middle" data-max="634">先登记发送状态，再发纸面消息，最后保存回执</text>
+<path d="M437 804 L865 804" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="437" cy="804" r="4.5" fill="#2059a4"/>
+<rect x="649" y="774" width="4" height="26" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="794" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="420">followup 结算首段，确认卖款</text>
+<path d="M437 859 L651 859" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="437" cy="859" r="4.5" fill="#2059a4"/>
+<text x="544.0" y="849" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="206">全天分时与日线</text>
+<path d="M437 914 L865 914" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="437" cy="914" r="4.5" fill="#2059a4"/>
+<rect x="649" y="884" width="4" height="26" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="904" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="420">close 结算补买、净值、风险与样本</text>
+<path d="M437 969 L865 969" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="437" cy="969" r="4.5" fill="#2059a4"/>
+<rect x="649" y="939" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="959" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="420">日备与临时目录恢复验证</text>
+<path d="M865 1024 L437 1024" fill="none" stroke="#086e64" stroke-width="2.6" stroke-dasharray="7 6" marker-end="url(#m086e64)"/>
+<circle cx="865" cy="1024" r="4.5" fill="#086e64"/>
+<rect x="649" y="994" width="4" height="26" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="1014" font-size="20" font-weight="550" fill="#086e64" text-anchor="middle" data-max="420">独立复核只读账本，另取异源行情</text>
+<rect x="24" y="1060" width="1152" height="46" rx="8" fill="#eff4f8" stroke="none" stroke-width="1.5"/>
+<text x="600" y="1090" font-size="20" font-weight="550" fill="#132f48" text-anchor="middle" data-max="1130">09:33 至 11:30 的逐分钟观察与定时结算并行。仅调度进程落模拟成交，提醒进程不修改成交。</text>
+</svg>

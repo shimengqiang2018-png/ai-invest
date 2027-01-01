@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1058" viewBox="0 0 1200 1058" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" role="img"><title>生产部署架构</title><defs>
+<marker id="m132f48" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#132f48" d="M0 0 L8 4 L0 8 Z"/></marker>
+<marker id="m2059a4" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#2059a4" d="M0 0 L8 4 L0 8 Z"/></marker>
+<marker id="m086e64" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#086e64" d="M0 0 L8 4 L0 8 Z"/></marker>
+<marker id="m994315" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#994315" d="M0 0 L8 4 L0 8 Z"/></marker>
+<marker id="m644695" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#644695" d="M0 0 L8 4 L0 8 Z"/></marker>
+</defs>
+<rect x="1" y="1" width="1198" height="1056" rx="16" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+<rect x="23" y="20" width="62" height="43" rx="8" fill="#132f48" stroke="none" stroke-width="1.5"/>
+<text x="54" y="50" font-size="23" font-weight="650" fill="white" text-anchor="middle" data-max="0">04</text>
+<text x="104" y="52" font-size="30" font-weight="650" fill="#132f48" text-anchor="start" data-max="0">生产部署架构</text>
+<text x="1170" y="50" font-size="20" font-weight="500" fill="#314b62" text-anchor="end" data-max="0">单机   /   8.133.225.219    ·    2026.12.29</text>
+<rect x="225" y="87" width="748" height="889" rx="16" fill="#f6f9fc" stroke="#b7cadb" stroke-width="1.5"/>
+<text x="598" y="121" font-size="22" font-weight="650" fill="#132f48" text-anchor="middle" data-max="0">Linux 主机   /   Nginx + systemd + Python 3.11</text>
+<g>
+<rect x="18" y="145" width="176" height="95" rx="10" fill="#f3effc" stroke="none" stroke-width="1.5"/>
+<text x="106.0" y="184.5" font-size="23" font-weight="650" fill="#644695" text-anchor="middle" data-max="160">浏览器</text>
+<text x="106.0" y="214.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="160">HTTPS</text>
+</g>
+<g>
+<rect x="251" y="144" width="695" height="96" rx="10" fill="#eef3f7" stroke="none" stroke-width="1.5"/>
+<text x="598.5" y="184.0" font-size="23" font-weight="650" fill="#132f48" text-anchor="middle" data-max="679">Nginx    ·    443 终止 TLS</text>
+<text x="598.5" y="214.0" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="679">80 跳转 HTTPS，保留 ACME 验证路径</text>
+</g>
+<path d="M194 192 L248 192" fill="none" stroke="#644695" stroke-width="2.6" marker-end="url(#m644695)"/>
+<path d="M402 240 L402 295" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<path d="M794 240 L794 295" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<text x="375" y="274" font-size="20" font-weight="400" fill="#2059a4" text-anchor="middle" data-max="0">/</text>
+<text x="853" y="274" font-size="20" font-weight="400" fill="#2059a4" text-anchor="middle" data-max="0">/dbp/</text>
+<g>
+<rect x="252" y="299" width="286" height="112" rx="10" fill="#edf4ff" stroke="none" stroke-width="1.5"/>
+<text x="395.0" y="332.0" font-size="23" font-weight="650" fill="#2059a4" text-anchor="middle" data-max="270">共享登录 · web</text>
+<text x="395.0" y="362.0" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="270">127.0.0.1:8766</text>
+<text x="395.0" y="392.0" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="270">工作区 / 会话撤销</text>
+</g>
+<g>
+<rect x="662" y="299" width="284" height="112" rx="10" fill="#edf4ff" stroke="none" stroke-width="1.5"/>
+<text x="804.0" y="332.0" font-size="23" font-weight="650" fill="#2059a4" text-anchor="middle" data-max="268">策略台 · dbp-web</text>
+<text x="804.0" y="362.0" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="268">127.0.0.1:8767</text>
+<text x="804.0" y="392.0" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="268">页面 / API / 风控操作</text>
+</g>
+<path d="M662 370 L542 370" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<text x="600" y="355" font-size="19" font-weight="400" fill="#2059a4" text-anchor="middle" data-max="0">验会话</text>
+<g>
+<rect x="18" y="301" width="176" height="108" rx="10" fill="#eef3f7" stroke="none" stroke-width="1.5"/>
+<text x="106.0" y="347.0" font-size="23" font-weight="650" fill="#132f48" text-anchor="middle" data-max="160">本机登录目录</text>
+<text x="106.0" y="377.0" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="160">auth/revoked</text>
+</g>
+<path d="M252 350 L197 350" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<g>
+<rect x="1005" y="145" width="176" height="95" rx="10" fill="#f3effc" stroke="none" stroke-width="1.5"/>
+<text x="1093.0" y="184.5" font-size="23" font-weight="650" fill="#644695" text-anchor="middle" data-max="160">证书服务</text>
+<text x="1093.0" y="214.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="160">ACME</text>
+</g>
+<path d="M946 195 L1001 195" fill="none" stroke="#644695" stroke-width="2.6" marker-end="url(#m644695)"/>
+<text x="1093" y="273" font-size="19" font-weight="400" fill="#314b62" text-anchor="middle" data-max="0">web-tls.timer</text>
+<g>
+<rect x="251" y="464" width="695" height="113" rx="10" fill="#edf4ff" stroke="none" stroke-width="1.5"/>
+<text x="598.5" y="497.5" font-size="23" font-weight="650" fill="#2059a4" text-anchor="middle" data-max="679">systemd 定时任务   +   常驻提醒进程</text>
+<text x="598.5" y="527.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="679">prefetch  ·  plan  ·  open  ·  followup  ·  close</text>
+<text x="598.5" y="557.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="679">dbp-alerts 每分钟观察，另核对已结算窗口</text>
+</g>
+<g>
+<rect x="18" y="466" width="176" height="108" rx="10" fill="#f3effc" stroke="none" stroke-width="1.5"/>
+<text x="106.0" y="512.0" font-size="23" font-weight="650" fill="#644695" text-anchor="middle" data-max="160">外部数据</text>
+<text x="106.0" y="542.0" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="160">行情 / 公告</text>
+</g>
+<path d="M194 521 L248 521" fill="none" stroke="#644695" stroke-width="2.6" marker-end="url(#m644695)"/>
+<g>
+<rect x="1005" y="466" width="176" height="108" rx="10" fill="#f3effc" stroke="none" stroke-width="1.5"/>
+<text x="1093.0" y="512.0" font-size="23" font-weight="650" fill="#644695" text-anchor="middle" data-max="160">飞书</text>
+<text x="1093.0" y="542.0" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="160">消息接收端</text>
+</g>
+<path d="M946 521 L1001 521" fill="none" stroke="#644695" stroke-width="2.6" marker-end="url(#m644695)"/>
+<g>
+<rect x="251" y="630" width="695" height="91" rx="10" fill="#eef3f7" stroke="none" stroke-width="1.5"/>
+<text x="598.5" y="667.5" font-size="23" font-weight="650" fill="#132f48" text-anchor="middle" data-max="679">/var/lib/ai-invest-dbp</text>
+<text x="598.5" y="697.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="679">dbp.sqlite3   ·   检查点缓存   ·   行情与公告证据   ·   backups/</text>
+</g>
+<path d="M600 577 L600 627" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<path d="M925 411 V435 H959 V676 H947" stroke="#2059a4" stroke-width="2.6" fill="none" marker-end="url(#m2059a4)"/>
+<text x="826" y="445" font-size="19" font-weight="400" fill="#2059a4" text-anchor="middle" data-max="0">账户查询 / 控制</text>
+<g>
+<rect x="251" y="769" width="334" height="89" rx="10" fill="#e7f6f1" stroke="none" stroke-width="1.5"/>
+<text x="418.0" y="805.5" font-size="23" font-weight="650" fill="#086e64" text-anchor="middle" data-max="318">dbp-audit.timer</text>
+<text x="418.0" y="835.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="318">独立复核 · 另取行情</text>
+</g>
+<g>
+<rect x="611" y="769" width="335" height="89" rx="10" fill="#e7f6f1" stroke="none" stroke-width="1.5"/>
+<text x="778.5" y="805.5" font-size="23" font-weight="650" fill="#086e64" text-anchor="middle" data-max="319">production-guard.timer</text>
+<text x="778.5" y="835.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="319">每 60 秒 · 系统和业务巡检</text>
+</g>
+<path d="M413 721 L413 766" fill="none" stroke="#086e64" stroke-width="2.6" stroke-dasharray="7 6" marker-end="url(#m086e64)"/>
+<path d="M781 721 L781 766" fill="none" stroke="#086e64" stroke-width="2.6" stroke-dasharray="7 6" marker-end="url(#m086e64)"/>
+<g>
+<rect x="18" y="762" width="176" height="102" rx="10" fill="#e7f6f1" stroke="none" stroke-width="1.5"/>
+<text x="106.0" y="805.0" font-size="23" font-weight="650" fill="#086e64" text-anchor="middle" data-max="160">本机复核目录</text>
+<text x="106.0" y="835.0" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="160">dbp-audit</text>
+</g>
+<g>
+<rect x="1005" y="762" width="176" height="102" rx="10" fill="#e7f6f1" stroke="none" stroke-width="1.5"/>
+<text x="1093.0" y="805.0" font-size="23" font-weight="650" fill="#086e64" text-anchor="middle" data-max="160">本机运维目录</text>
+<text x="1093.0" y="835.0" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="160">ai-invest-ops</text>
+</g>
+<path d="M251 814 L197 814" fill="none" stroke="#086e64" stroke-width="2.6" marker-end="url(#m086e64)"/>
+<path d="M946 814 L1001 814" fill="none" stroke="#086e64" stroke-width="2.6" marker-end="url(#m086e64)"/>
+<text x="1092" y="621" font-size="19" font-weight="400" fill="#644695" text-anchor="middle" data-max="0">复核与巡检</text>
+<text x="1092" y="650" font-size="19" font-weight="400" fill="#644695" text-anchor="middle" data-max="0">也可发通知</text>
+<path d="M1092 595 L1092 577" fill="none" stroke="#644695" stroke-width="2.6" marker-end="url(#m644695)"/>
+<g>
+<rect x="18" y="887" width="176" height="78" rx="10" fill="#f3effc" stroke="none" stroke-width="1.5"/>
+<text x="106.0" y="918.0" font-size="23" font-weight="650" fill="#644695" text-anchor="middle" data-max="160">GitHub</text>
+<text x="106.0" y="948.0" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="160">main 指定提交</text>
+</g>
+<g>
+<rect x="251" y="886" width="695" height="80" rx="10" fill="#eef3f7" stroke="none" stroke-width="1.5"/>
+<text x="598.5" y="918.0" font-size="23" font-weight="650" fill="#132f48" text-anchor="middle" data-max="679">deploy-production.py   /   独立发布目录</text>
+<text x="598.5" y="948.0" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="679">隔离回归 → 发布备份 → 切换 current → 健康检查</text>
+</g>
+<path d="M194 926 L248 926" fill="none" stroke="#644695" stroke-width="2.6" marker-end="url(#m644695)"/>
+<rect x="24" y="994" width="1152" height="46" rx="8" fill="#eff4f8" stroke="none" stroke-width="1.5"/>
+<text x="600" y="1024" font-size="20" font-weight="550" fill="#132f48" text-anchor="middle" data-max="1130">虚线表示只读业务目录。应用从 /opt/ai-invest-intraday/current 启动，巡检脚本位于独立 ops 目录。</text>
+</svg>

@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1069" viewBox="0 0 1200 1069" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" role="img"><title>异常与重试时序</title><defs>
+<marker id="m132f48" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#132f48" d="M0 0 L8 4 L0 8 Z"/></marker>
+<marker id="m2059a4" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#2059a4" d="M0 0 L8 4 L0 8 Z"/></marker>
+<marker id="m086e64" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#086e64" d="M0 0 L8 4 L0 8 Z"/></marker>
+<marker id="m994315" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#994315" d="M0 0 L8 4 L0 8 Z"/></marker>
+<marker id="m644695" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path fill="#644695" d="M0 0 L8 4 L0 8 Z"/></marker>
+</defs>
+<rect x="1" y="1" width="1198" height="1067" rx="16" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+<rect x="23" y="20" width="62" height="43" rx="8" fill="#132f48" stroke="none" stroke-width="1.5"/>
+<text x="54" y="50" font-size="23" font-weight="650" fill="white" text-anchor="middle" data-max="0">03</text>
+<text x="104" y="52" font-size="30" font-weight="650" fill="#132f48" text-anchor="start" data-max="0">异常与重试时序</text>
+<text x="1170" y="50" font-size="20" font-weight="500" fill="#314b62" text-anchor="end" data-max="0">698554c    /    条件分支，非当天实录</text>
+<g>
+<rect x="127" y="83" width="192" height="73" rx="10" fill="#eef3f7" stroke="none" stroke-width="1.5"/>
+<text x="223.0" y="111.5" font-size="23" font-weight="650" fill="#132f48" text-anchor="middle" data-max="176">定时器</text>
+<text x="223.0" y="141.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="176">systemd</text>
+</g>
+<g>
+<rect x="341" y="83" width="192" height="73" rx="10" fill="#edf4ff" stroke="none" stroke-width="1.5"/>
+<text x="437.0" y="111.5" font-size="23" font-weight="650" fill="#2059a4" text-anchor="middle" data-max="176">调度 / 复核</text>
+<text x="437.0" y="141.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="176">分进程执行</text>
+</g>
+<g>
+<rect x="555" y="83" width="192" height="73" rx="10" fill="#f3effc" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="111.5" font-size="23" font-weight="650" fill="#644695" text-anchor="middle" data-max="176">外部行情</text>
+<text x="651.0" y="141.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="176">公告 / 分钟</text>
+</g>
+<g>
+<rect x="769" y="83" width="192" height="73" rx="10" fill="#eef3f7" stroke="none" stroke-width="1.5"/>
+<text x="865.0" y="111.5" font-size="23" font-weight="650" fill="#132f48" text-anchor="middle" data-max="176">本机存储</text>
+<text x="865.0" y="141.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="176">账本 / 证据</text>
+</g>
+<g>
+<rect x="983" y="83" width="192" height="73" rx="10" fill="#f3effc" stroke="none" stroke-width="1.5"/>
+<text x="1079.0" y="111.5" font-size="23" font-weight="650" fill="#644695" text-anchor="middle" data-max="176">飞书</text>
+<text x="1079.0" y="141.5" font-size="20" font-weight="400" fill="#314b62" text-anchor="middle" data-max="176">告警 / 恢复</text>
+</g>
+<rect x="12" y="163" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="197" font-size="19" font-weight="600" fill="#994315" text-anchor="middle" data-max="118">盘前失败</text>
+<text x="73" y="252" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">08:55</text>
+<rect x="12" y="273" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="307" font-size="19" font-weight="600" fill="#994315" text-anchor="middle" data-max="118">漏窗</text>
+<text x="73" y="362" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">15:10</text>
+<rect x="12" y="383" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="417" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">证据充分</text>
+<text x="73" y="472" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">15:25</text>
+<rect x="12" y="493" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="527" font-size="19" font-weight="600" fill="#086e64" text-anchor="middle" data-max="118">15:30</text>
+<text x="73" y="582" font-size="19" font-weight="600" fill="#086e64" text-anchor="middle" data-max="118">独立核对</text>
+<rect x="12" y="603" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="637" font-size="19" font-weight="600" fill="#994315" text-anchor="middle" data-max="118">缺口</text>
+<text x="73" y="692" font-size="19" font-weight="600" fill="#644695" text-anchor="middle" data-max="118">首次异常</text>
+<rect x="12" y="713" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="747" font-size="19" font-weight="600" fill="#2059a4" text-anchor="middle" data-max="118">后续时点</text>
+<text x="73" y="802" font-size="19" font-weight="600" fill="#644695" text-anchor="middle" data-max="118">复核通过</text>
+<rect x="12" y="823" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="857" font-size="19" font-weight="600" fill="#994315" text-anchor="middle" data-max="118">明确拒收</text>
+<text x="73" y="912" font-size="19" font-weight="600" fill="#994315" text-anchor="middle" data-max="118">送达不明</text>
+<rect x="12" y="933" width="1176" height="53" rx="5" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="73" y="967" font-size="19" font-weight="600" fill="#086e64" text-anchor="middle" data-max="118">成功</text>
+<path d="M223 157 L223 991" fill="none" stroke="#a6b9ca" stroke-width="1.6" stroke-dasharray="7 6"/>
+<path d="M437 157 L437 991" fill="none" stroke="#a6b9ca" stroke-width="1.6" stroke-dasharray="7 6"/>
+<path d="M651 157 L651 991" fill="none" stroke="#a6b9ca" stroke-width="1.6" stroke-dasharray="7 6"/>
+<path d="M865 157 L865 991" fill="none" stroke="#a6b9ca" stroke-width="1.6" stroke-dasharray="7 6"/>
+<path d="M1079 157 L1079 991" fill="none" stroke="#a6b9ca" stroke-width="1.6" stroke-dasharray="7 6"/>
+<path d="M437 199 L865 199" fill="none" stroke="#994315" stroke-width="2.6" marker-end="url(#m994315)"/>
+<circle cx="437" cy="199" r="4.5" fill="#994315"/>
+<rect x="649" y="169" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="189" font-size="20" font-weight="550" fill="#994315" text-anchor="middle" data-max="420">公告核验失败，记事件，不提交计划</text>
+<path d="M223 254 L437 254" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="223" cy="254" r="4.5" fill="#2059a4"/>
+<text x="330.0" y="244" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="206">重试计划</text>
+<path d="M437 309 L865 309" fill="none" stroke="#994315" stroke-width="2.6" marker-end="url(#m994315)"/>
+<circle cx="437" cy="309" r="4.5" fill="#994315"/>
+<rect x="649" y="279" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="299" font-size="20" font-weight="550" fill="#994315" text-anchor="middle" data-max="420">有敞口时登记未结，禁止追补申报</text>
+<path d="M437 364 L651 364" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="437" cy="364" r="4.5" fill="#2059a4"/>
+<text x="544.0" y="354" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="206">符合条件才补验</text>
+<path d="M437 419 L865 419" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="437" cy="419" r="4.5" fill="#2059a4"/>
+<rect x="649" y="389" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="409" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="420">只估值，关闭该项未结，完整日不增加</text>
+<path d="M223 474 L437 474" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="223" cy="474" r="4.5" fill="#2059a4"/>
+<text x="330.0" y="464" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="206">重试或判重</text>
+<path d="M865 529 L437 529" fill="none" stroke="#086e64" stroke-width="2.6" stroke-dasharray="7 6" marker-end="url(#m086e64)"/>
+<circle cx="865" cy="529" r="4.5" fill="#086e64"/>
+<rect x="649" y="499" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="519" font-size="20" font-weight="550" fill="#086e64" text-anchor="middle" data-max="420">只读账本、原始证据及日备</text>
+<path d="M437 584 L651 584" fill="none" stroke="#086e64" stroke-width="2.6" stroke-dasharray="7 6" marker-end="url(#m086e64)"/>
+<circle cx="437" cy="584" r="4.5" fill="#086e64"/>
+<text x="544.0" y="574" font-size="20" font-weight="550" fill="#086e64" text-anchor="middle" data-max="206">指定另一来源</text>
+<path d="M437 639 L865 639" fill="none" stroke="#994315" stroke-width="2.6" marker-end="url(#m994315)"/>
+<circle cx="437" cy="639" r="4.5" fill="#994315"/>
+<rect x="649" y="609" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="629" font-size="20" font-weight="550" fill="#994315" text-anchor="middle" data-max="420">写入独立目录，保留本轮结果</text>
+<path d="M437 694 L1079 694" fill="none" stroke="#644695" stroke-width="2.6" marker-end="url(#m644695)"/>
+<circle cx="437" cy="694" r="4.5" fill="#644695"/>
+<rect x="649" y="664" width="4" height="26" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<rect x="863" y="664" width="4" height="26" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="758.0" y="684" font-size="20" font-weight="550" fill="#644695" text-anchor="middle" data-max="634">发送告警，已受理后不重复告警</text>
+<path d="M223 749 L437 749" fill="none" stroke="#2059a4" stroke-width="2.6" marker-end="url(#m2059a4)"/>
+<circle cx="223" cy="749" r="4.5" fill="#2059a4"/>
+<text x="330.0" y="739" font-size="20" font-weight="550" fill="#2059a4" text-anchor="middle" data-max="206">未完成则重验</text>
+<path d="M437 804 L1079 804" fill="none" stroke="#644695" stroke-width="2.6" marker-end="url(#m644695)"/>
+<circle cx="437" cy="804" r="4.5" fill="#644695"/>
+<rect x="649" y="774" width="4" height="26" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<rect x="863" y="774" width="4" height="26" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="758.0" y="794" font-size="20" font-weight="550" fill="#644695" text-anchor="middle" data-max="634">仅先前告警已受理时发送恢复</text>
+<path d="M437 859 L1079 859" fill="none" stroke="#994315" stroke-width="2.6" marker-end="url(#m994315)"/>
+<circle cx="437" cy="859" r="4.5" fill="#994315"/>
+<rect x="649" y="829" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<rect x="863" y="829" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="758.0" y="849" font-size="20" font-weight="550" fill="#994315" text-anchor="middle" data-max="634">等 8 秒再发，仍拒收再等 20 秒重发</text>
+<path d="M437 914 L865 914" fill="none" stroke="#994315" stroke-width="2.6" marker-end="url(#m994315)"/>
+<circle cx="437" cy="914" r="4.5" fill="#994315"/>
+<rect x="649" y="884" width="4" height="26" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="904" font-size="20" font-weight="550" fill="#994315" text-anchor="middle" data-max="420">保留 sending 或 unknown，停止盲发</text>
+<path d="M437 969 L865 969" fill="none" stroke="#086e64" stroke-width="2.6" marker-end="url(#m086e64)"/>
+<circle cx="437" cy="969" r="4.5" fill="#086e64"/>
+<rect x="649" y="939" width="4" height="26" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5"/>
+<text x="651.0" y="959" font-size="20" font-weight="550" fill="#086e64" text-anchor="middle" data-max="420">独立状态 done，当日后续触发跳过</text>
+<rect x="24" y="1005" width="1152" height="46" rx="8" fill="#eff4f8" stroke="none" stroke-width="1.5"/>
+<text x="600" y="1035" font-size="20" font-weight="550" fill="#132f48" text-anchor="middle" data-max="1130">15:45 及 16:00 至 22:00 每小时重验。复核进程只写独立目录，不能重跑收盘、补记观察或解除风控。</text>
+</svg>
