@@ -8,6 +8,7 @@
 | `ai-invest-dbp-web.service` | DBP 策略台页面与 API（127.0.0.1:8767） |
 | `ai-invest-dbp-alerts.service` | DBP 纸面事件提醒 |
 | `ai-invest-dbp-prefetch/plan/open/followup/close.timer` | DBP 盘前、开盘、跟进与收盘任务 |
+| `ai-invest-dbp-audit.timer`、`ai-invest-dbp-shadow.timer` | 收盘独立复核、阶段 B 只读影子差异报告 |
 | `ai-invest-production-guard.timer`、nginx、`ai-invest-web-tls.timer` | DBP 巡检、反向代理与 HTTPS 证书 |
 
 原 ETF 交易台、股票数据页、主板行情采集服务和 ETF 动量轮动模块已于 2026-12-26 下线；登录入口与只含 DBP 的策略总览保留。旧的已安装 unit 在发布时停止并禁用。
@@ -18,6 +19,7 @@
 
 - ETF 交易台、股票数据采集、ETF 动量轮动模块及网格交易已于 2026-12-26 下线；历史研究、报告、旧运行库和旧缓存保留不删，不再由新代码写入。
 - DBP 纸面账户独立存放在 `/var/lib/ai-invest-dbp/dbp.sqlite3`，行情由 DBP 自行获取。收盘任务保留 `ETF_DBP_DAILY_BACKUP=1`，按日归档并验证恢复。
+- 只读影子报告写入独立的 `/var/lib/ai-invest-dbp-shadow/YYYY-MM-DD/report.json`（由 `ai-invest-dbp-shadow.timer` 每交易日 15:45 触发），只以 `mode=ro` 读取账本，不写账本、不报单、不发业务通知；报告含失败原因、未解释差异与执行诊断。
 - 两个入口共用 `/etc/ai-invest-web.env`。DBP 通过本机 8766 端口完成登录、校验和退出。共享模式只接受根路径的 `intraday_session`。升级前只有 `dbp_session` 的用户需重新登录一次。独立开发模式仍可使用局部会话。
 - 保留 `/var/lib/ai-invest-intraday/auth/revoked/` 或登录服务原 `--runtime` 下的撤销记录。旧环境文件仍可能提供飞书配置，勿随旧任务删除。巡检输出和通知配置见[生产巡检](production-log-monitor.md)。
 - 公共原始行情 `data/market-history/`、生产 `/var/lib/ai-invest-market-history/`，以及既有 `research/` 与日期化研究输入作为历史证据保留，不重算、不删除。

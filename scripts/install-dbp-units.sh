@@ -15,7 +15,7 @@ fi
 for unit in ai-invest-dbp-web.service ai-invest-dbp-plan.service ai-invest-dbp-plan.timer \
             ai-invest-dbp-open.service ai-invest-dbp-open.timer \
             ai-invest-dbp-followup.service ai-invest-dbp-followup.timer \
-            ai-invest-dbp-close.service ai-invest-dbp-close.timer ai-invest-dbp-audit.service ai-invest-dbp-audit.timer ai-invest-dbp-alerts.service ai-invest-dbp-prefetch.service ai-invest-dbp-prefetch.timer; do
+            ai-invest-dbp-close.service ai-invest-dbp-close.timer ai-invest-dbp-audit.service ai-invest-dbp-audit.timer ai-invest-dbp-alerts.service ai-invest-dbp-prefetch.service ai-invest-dbp-prefetch.timer ai-invest-dbp-shadow.service ai-invest-dbp-shadow.timer; do
   if [ -f "/etc/systemd/system/$unit" ]; then cp -a "/etc/systemd/system/$unit" "$BACKUP/"; fi
   install -m 644 "$UNIT_SRC/$unit" "/etc/systemd/system/$unit"
   # Retire the old DBP-only release path override; all units now follow the unified main release.
@@ -28,7 +28,8 @@ done
 systemctl daemon-reload
 systemctl enable --now ai-invest-dbp-web.service ai-invest-dbp-alerts.service
 systemctl enable --now ai-invest-dbp-plan.timer ai-invest-dbp-open.timer \
-  ai-invest-dbp-followup.timer ai-invest-dbp-close.timer ai-invest-dbp-audit.timer ai-invest-dbp-prefetch.timer
+  ai-invest-dbp-followup.timer ai-invest-dbp-close.timer ai-invest-dbp-audit.timer ai-invest-dbp-prefetch.timer \
+  ai-invest-dbp-shadow.timer
 if [ -f /etc/nginx/conf.d/ai-invest-web.conf ]; then
   cp -a /etc/nginx/conf.d/ai-invest-web.conf "$BACKUP/ai-invest-web.conf"
   install -m 644 "$RELEASE/config/intraday_web_nginx.conf" /etc/nginx/conf.d/ai-invest-web.conf

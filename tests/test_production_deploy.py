@@ -52,6 +52,22 @@ class DbpDeploymentTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'Conflicting DBP timer'):
                     deploy.check_dbp_units(templates)
 
+    def test_shadow_units_follow_release_only_when_installed(self):
+        timer = self.templates / 'ai-invest-dbp-shadow.timer'
+        service = self.templates / 'ai-invest-dbp-shadow.service'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(deploy.dbp_templates_for(self.release, root, {}), {})
+            (root / timer.name).write_text(timer.read_text())
+            templates = deploy.dbp_templates_for(self.release, root, {})
+            self.assertEqual(set(templates), {timer.name, service.name})
+            with patch.object(deploy, 'run') as run:
+                run.side_effect = lambda *args, **kw: subprocess.CompletedProcess(
+                    args, 0, stdout=templates[args[-1]].read_text())
+                deploy.check_dbp_units(templates)
+            self.assertEqual(deploy.dbp_unit_text(root / timer.name, timer.read_text(), templates[timer.name]),
+                             timer.read_text())
+
     def test_legacy_dbp_service_dropin_follows_shared_release(self):
         template = self.templates / 'ai-invest-dbp-plan.service'
         settings = ('[Service]\nWorkingDirectory=/opt/ai-invest-dbp/current\n'
@@ -118,7 +134,7 @@ class DeploymentGuardsTests(unittest.TestCase):
                 deploy.require_idle_jobs()
 
     def test_each_running_dbp_job_blocks_switch(self):
-        for job in ('plan', 'open', 'followup', 'close', 'prefetch'):
+        for job in ('plan', 'open', 'followup', 'close', 'prefetch', 'shadow'):
             unit = f'ai-invest-dbp-{job}.service'
             def state(name):
                 return 'activating' if name == unit else 'inactive'
@@ -144,7 +160,7 @@ class DeploymentGuardsTests(unittest.TestCase):
         self.assertEqual(set(deploy.TIMERS), {
             'ai-invest-web-tls.timer', 'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer', 'ai-invest-dbp-open.timer',
             'ai-invest-dbp-followup.timer', 'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer',
-            'ai-invest-dbp-audit.timer',
+            'ai-invest-dbp-audit.timer', 'ai-invest-dbp-shadow.timer',
         })
         self.assertNotIn('ai-invest-web.service', deploy.RETIRED_UNITS)
         for name in ('ai-invest-intraday.service', 'ai-invest-analysis.timer', 'ai-invest-review.timer',

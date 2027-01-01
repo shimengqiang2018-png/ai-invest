@@ -1,0 +1,22 @@
+[Unit]
+Description=DBP read-only daily shadow comparison (stage B, no ledger writes)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=120
+User=ai-invest-monitor
+Group=ai-invest-monitor
+WorkingDirectory=/opt/ai-invest-intraday/current
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=-/etc/ai-invest-dbp.env
+ExecStart=/usr/bin/python3.11 -B -m modules.etf_workspace.dbp.shadow
+StateDirectory=ai-invest-dbp-shadow
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadOnlyPaths=/var/lib/ai-invest-dbp
+ProtectHome=true

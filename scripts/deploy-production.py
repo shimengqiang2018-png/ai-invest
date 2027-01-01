@@ -37,7 +37,8 @@ TLS_TIMER = 'ai-invest-web-tls.timer'
 AUDIT_TIMER = 'ai-invest-dbp-audit.timer'
 TIMERS = (TLS_TIMER, AUDIT_TIMER, 'ai-invest-production-guard.timer', 'ai-invest-dbp-plan.timer',
           'ai-invest-dbp-open.timer', 'ai-invest-dbp-followup.timer',
-          'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer')
+          'ai-invest-dbp-close.timer', 'ai-invest-dbp-prefetch.timer',
+          'ai-invest-dbp-shadow.timer')
 # The DBP station is the only remaining application. Retire the former trading
 # desk, shared workspace, overnight and stock-data units before switching.
 RETIRED_UNITS = (
@@ -75,7 +76,7 @@ def is_enabled(unit):
 
 def require_idle_jobs():
     for name in ('production-guard', 'web-tls', 'dbp-plan', 'dbp-open', 'dbp-followup',
-                 'dbp-close', 'dbp-prefetch', 'dbp-audit'):
+                 'dbp-close', 'dbp-prefetch', 'dbp-audit', 'dbp-shadow'):
         unit = 'ai-invest-' + name + '.service'
         state = unit_state(unit)
         # The one-minute health scan may have started just before timer stop.
