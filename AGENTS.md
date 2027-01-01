@@ -58,6 +58,12 @@ validation tools. Keep compatibility with both Claude Code and Codex users.
 - Clearly label low-confidence conclusions, incomplete data, and source gaps.
 - This project is for learning and research, not investment advice.
 
+## 生产环境行情数据约束
+
+- 生产主机无 VPN，境外数据源（CBOE / Yahoo / CNBC / FRED / 新浪美股 / VIXTerm / ECB 等）存在不可达、403、超时或返回口径变化的风险。开发机经 VPN 的探测结果只用于排查，不能证明生产可用。
+- 新增数据源、变更解析或调整切源顺序时，必须在生产服务器以 DBP 服务用户、服务环境和目标版本逐项验证主备来源；自动切源成功不等于原来源可用。验收步骤见 `docs/dbp-source-probe.md`。
+- 预取与盘前实现必须保留可验证的备用源、来源标记和原始响应证据，禁止跨接口或跨源拼接分钟及海外序列。休市日能访问不能证明交易日 08:15 已更新。
+
 ## Editing Rules
 
 - Preserve existing report files unless the task specifically asks to change
