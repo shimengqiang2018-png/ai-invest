@@ -94,13 +94,13 @@ def timestamps(bars, day, cutoff, session):
     ctx["times"] = dict(stamps=seen, missing=sorted(t for t in set(session) - set(seen) if not cutoff or t <= cutoff))
 
 
-def finish(error=None):
+def finish(error=None, *, retain=False):
     ctx = _request.get()
     if ctx is None or not ctx.get("started"):
         return
     record = {k: ctx[k] for k in ("symbol", "day", "kind", "cutoff", "source", "host", "started")}
     ctx["started"] = None
-    if error is None and _archive.get() is None:
+    if not retain and error is None and _archive.get() is None:
         return
     folder = ctx["folder"]
     record.update(**ctx["times"], at=now_cn().isoformat(),

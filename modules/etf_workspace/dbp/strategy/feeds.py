@@ -18,6 +18,7 @@ from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import Lock
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
@@ -147,7 +148,9 @@ def _delay(attempt):
 
 def _fetch_once(url):
     request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    quote_evidence.station("sina" if "sina.cn" in _host(url) else "tencent", _host(url))
+    host = _host(url)
+    source = "sina" if "sina.cn" in host else "tencent" if "gtimg" in host or "qq.com" in host else host
+    quote_evidence.station(source, host)
     try:
         with urlopen(request, timeout=remaining(TIMEOUT)) as response:
             raw = response.read()
@@ -194,12 +197,17 @@ def read_first(urls, parse):
         try:
             value = parse(_fetch_single(url))
             if value:
+                if errors:
+                    from .. import audit
+                    audit.log("market_host_fallback", source=_host(url), failures=errors)
                 return value
             quote_evidence.finish(ValueError("empty"))
             errors.append(f"{_host(url)} empty")
         except TRANSIENT_ERRORS as error:
             quote_evidence.finish(error)
             errors.append(_describe(url, error))
+            if isinstance(error, HTTPError) and error.code in (401, 403, 429):
+                break
             if attempt + 1 < MAX_ATTEMPTS:
                 time.sleep(_delay(attempt))
         except (ValueError, KeyError, IndexError, TypeError, RuntimeError) as error:
@@ -279,6 +287,10 @@ def _adjust_bar(day, close, high, factors):
             positive(round(high / split - dividend, 4)))
 
 
+_SINA_GATE = Lock()
+_SINA_BATCH = contextvars.ContextVar("sina_daily_batch", default=None)
+
+
 def sina_daily(s, adjusted=False):
     if s.startswith("us"):
         raise RuntimeError("新浪日线不支持该代码")
@@ -286,9 +298,26 @@ def sina_daily(s, adjusted=False):
         "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData"
         f"?symbol={code(s)}&scale=240&ma=no&datalen=200"
     )
-    rows = json.loads(fetch(url))
-    if not isinstance(rows, list) or len(rows) < 21:
-        raise RuntimeError("新浪日线数据不足")
+    # One request per symbol for both views, never shared across batches.
+    cache = _SINA_BATCH.get()
+    if cache is None:
+        cache = {}
+    if not _SINA_GATE.acquire(timeout=remaining(TIMEOUT)):
+        raise TimeoutError("新浪日线排队超时")
+    try:
+        remaining()
+        if s not in cache:
+            rows = json.loads(_fetch_single(url))
+            if rows == []:
+                _rejected(s, "sina", ValueError("新浪日线为空"))
+                time.sleep(_delay(0))
+                rows = json.loads(_fetch_single(url))
+            if not isinstance(rows, list) or len(rows) < 21:
+                raise RuntimeError("新浪日线数据不足")
+            cache[s] = rows
+        rows = cache[s]
+    finally:
+        _SINA_GATE.release()
     factors = _sina_factors(s) if adjusted else None
     out = {}
     for row in rows:
@@ -417,7 +446,8 @@ def _tencent_daily(s, adj):
                 bars[r[0]] = (close, high, float(r[5]) * 100)
         return bars if factors is None else MarketRows(bars, source="tencent+sina_qfq")
 
-    return read_first(urls, parse)
+    with time_budget(TIMEOUT):
+        return read_first(urls, parse)
 
 
 def tencent(s, adj="qfq", required_days=()):
@@ -475,13 +505,32 @@ def _us_continuous(values):
     return True
 
 
-def etf(s, expected=None):
+def _rejected(symbol, source, error):
+    from .. import audit
+    quote_evidence.finish(error)
+    reason = _source_error(error, 140)
+    audit.log("market_source_rejected", request=symbol, source=source, reason=reason)
+    return f"{source}: {reason}"
+
+
+def _accepted(symbol, source, errors):
+    from .. import audit
+    if errors:
+        quote_evidence.finish(retain=True)
+        audit.log("market_fallback", request=symbol, source=source, failures=errors)
+
+
+_FEED_ERRORS = (*TRANSIENT_ERRORS, RuntimeError, ValueError, KeyError, TypeError, IndexError,
+                AttributeError, OverflowError, ArithmeticError, csv.Error)
+
+
+def etf(s, expected=None, history=None):
+    from . import alternates
     ticker = {"QQQ": "usQQQ.OQ", "SPY": "usSPY.AM"}[s]
-    # The configurable A-share fallback chain cannot serve US tickers.
-    providers = (
-        ("Tencent", lambda: {d: r[0] for d, r in _tencent_daily(ticker, "qfq").items()}),
-        ("Yahoo", lambda: yahoo(s)),
-    )
+    providers = [("Tencent", lambda: {d: r[0] for d, r in _tencent_daily(ticker, "qfq").items()})]
+    if history:
+        providers.append(("Sina post-action", lambda: alternates.sina_etf(s, expected, history)))
+    providers.append(("Yahoo", lambda: yahoo(s)))
     errors = []
     for name, load in providers:
         try:
@@ -490,11 +539,15 @@ def etf(s, expected=None):
                           if not expected or d <= expected}
                 if expected and expected not in values:
                     raise ValueError(f"缺少 {expected}")
-                if len(values) < 21 or not _us_continuous(values):
+                if history and max(history) not in values:
+                    raise ValueError("缺少美股历史锚点")
+                # Sina validated the full window before excluding pre-action rows.
+                if (name != "Sina post-action" and len(values) < 21) or not _us_continuous(values):
                     raise ValueError("美股交易日序列不足或断档")
+            _accepted(s, name, errors)
             return values, name
-        except (*TRANSIENT_ERRORS, RuntimeError, ValueError, KeyError, TypeError, IndexError) as exc:
-            errors.append(f"{name}: {_source_error(exc, 90)}")
+        except _FEED_ERRORS as exc:
+            errors.append(_rejected(s, name, exc))
     raise RuntimeError(f"行情缺失 {s} ({'; '.join(errors)})")
 
 
@@ -621,10 +674,11 @@ def currency(s, day=None):
                     _fx_window(day, s, rows)
                 elif len(rows) < 21:
                     raise ValueError("汇率历史长度不足 21")
+            _accepted(s, source, errors)
             return rows, source
         except (*TRANSIENT_ERRORS, RuntimeError, ValueError, KeyError, TypeError, IndexError,
                 ElementTree.ParseError, csv.Error) as exc:
-            errors.append(f"{source}: {_source_error(exc, 90)}")
+            errors.append(_rejected(s, source, exc))
     raise RuntimeError(f"行情缺失 {s} ({'; '.join(errors)})")
 
 
@@ -665,9 +719,13 @@ def vix_close(rows, expected, *, read=None, symbol="VIX"):
     return positive(q["last"])
 
 
-def cboe_history(s, expected, *, read=None):
-    url = f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{s}_History.csv"
-    raw = (read or fetch)(url)
+CBOE_HOSTS = ("cdn.cboe.com", "cdn-api.cboe.com")
+
+
+def official_index(s, expected, host, read):
+    if host not in CBOE_HOSTS or s not in ("VIX", "VIX3M", "VIX9D", "VXN"):
+        raise ValueError("未知指数或来源")
+    raw = read(f"https://{host}/api/global/us_indices/daily_prices/{s}_History.csv")
     rows = {}
     for r in csv.DictReader(io.StringIO(raw)):
         if not r["CLOSE"]:
@@ -677,36 +735,95 @@ def cboe_history(s, expected, *, read=None):
             if stamp.isoformat() in rows:
                 raise ValueError(f"{s} 日期重复")
             rows[stamp.isoformat()] = positive(r["CLOSE"])
-    if expected in rows:
-        return rows, "CBOE"
-    if s != "VIX":
-        raise ValueError(f"{s} 缺少收盘记录 {expected}")
-    rows[expected] = vix_close(rows, expected, read=read)
-    return rows, "CBOE + CNBC"
+    return rows
 
 
-def cboe(s, expected):
-    try:
-        return cboe_history(s, expected)
-    except (ValueError, KeyError, OSError, TypeError, RuntimeError) as primary:
-        cause = _source_error(primary, 100)
-    # A previous verified Cboe history can anchor ONE new close, never stand
-    # in for today's value. Do not chain provisional closes over several days.
-    cached = _read_overseas_cache(expected)
-    if cached and cached[1].get(s) == "CBOE":
-        rows = cached[0][s]
+class _OfficialConflict(ValueError):
+    pass
+
+
+class _MissingClose(ValueError):
+    def __init__(self, errors, prior):
+        super().__init__("; ".join(errors))
+        self.prior = prior
+
+
+def cboe_history(s, expected, *, read=None, anchor=None):
+    """Two publication hosts, one official provider. Compare overlapping partial files."""
+    errors, prior = [], {}
+    for host in CBOE_HOSTS:
         try:
-            close = vix_close(rows, expected, symbol=s)
-            return {**rows, expected: close}, "CBOE cache + CNBC"
-        except (ValueError, KeyError, OSError, TypeError, RuntimeError) as bridge:
-            cause += " / " + _source_error(bridge, 100)
+            with time_budget(TIMEOUT):
+                rows = official_index(s, expected, host, read or _fetch_single)
+                if anchor:
+                    required = {d: v for d, v in rows.items() if d >= anchor}
+                    if anchor not in required or not _us_continuous(required):
+                        raise ValueError(f"{s} 官方历史断档")
+        except _FEED_ERRORS as exc:
+            errors.append(_rejected(s, host, exc))
+            continue
+        if any(rows[d] != prior[d] for d in prior.keys() & rows.keys()):
+            raise _OfficialConflict(f"{s} 官方历史冲突")
+        if expected in rows:
+            _accepted(s, host, errors)
+            return rows, "CBOE"
+        if rows and max(rows) == prior_us_session(expected):
+            prior = rows
+        errors.append(_rejected(s, host, ValueError(f"缺少 {expected}")))
+    raise _MissingClose(errors, prior)
+
+
+def _bridge(s, expected, rows, origin, errors):
+    from . import alternates
+    providers = []
+    if s in alternates.TENORS:
+        providers.append(("VIXTerm (Yahoo)", lambda: alternates.term_close(
+            s, expected, rows[max(rows)], _fetch_single(alternates.VIXTERM))))
+    providers.append(("CNBC", lambda: vix_close(rows, expected, read=_fetch_single, symbol=s)))
+    for source, get in providers:
+        try:
+            with time_budget(TIMEOUT):
+                close = get()
+        except _FEED_ERRORS as exc:
+            errors.append(_rejected(s, source, exc))
+            continue
+        label = f"{origin} + {source}"
+        _accepted(s, label, errors)
+        return {**rows, expected: close}, label
+    return None
+
+
+def cboe(s, expected, anchor=None):
+    errors, rows, origin = [], {}, "CBOE"
     try:
-        rows = _us_sessions(yahoo("^" + s))
-        if expected not in rows:
-            raise ValueError(f"缺少 {expected}")
+        return cboe_history(s, expected, anchor=anchor)
+    except _OfficialConflict as exc:
+        _rejected(s, "CBOE", exc)
+        raise
+    except _FEED_ERRORS as primary:
+        errors.append(_rejected(s, "CBOE", primary))
+        if isinstance(primary, _MissingClose):
+            rows = primary.prior
+    # Never roll a bridge forward. Only the immediately preceding official close is eligible.
+    if not rows:
+        cached = _read_overseas_cache(expected)
+        if cached and cached[1].get(s) == "CBOE":
+            rows, origin = cached[0][s], "CBOE cache"
+    if rows and max(rows) == prior_us_session(expected) and (
+            not anchor or anchor in rows and _us_continuous({d for d in rows if d >= anchor})):
+        result = _bridge(s, expected, rows, origin, errors)
+        if result:
+            return result
+    try:
+        with time_budget(TIMEOUT):
+            rows = {d: v for d, v in _us_sessions(yahoo("^" + s)).items() if d <= expected}
+            if expected not in rows or (anchor and anchor not in rows) or not _us_continuous(rows):
+                raise ValueError(f"缺少 {expected} 或断档")
+        _accepted(s, "Yahoo", errors)
         return rows, "Yahoo"
-    except (ValueError, KeyError, OSError, TypeError, RuntimeError) as exc:
-        raise RuntimeError(f"{s} 收盘缺失 CBOE: {cause} / Yahoo: {_source_error(exc, 90)}") from exc
+    except _FEED_ERRORS as exc:
+        errors.append(_rejected(s, "Yahoo", exc))
+        raise RuntimeError(f"{s} 收盘缺失 {' / '.join(errors)}") from exc
 
 
 def prior_weekday(day):
@@ -929,7 +1046,7 @@ def _read_overseas_cache(day, anchors=None, *, path=None):
         validate_overseas(day, values, anchors)
         fx_provenance(day, values, sources)
         fetched = datetime.fromisoformat(payload["fetched_at"])
-        if fetched.tzinfo is None or fetched > datetime.now(timezone.utc):
+        if fetched.tzinfo is None or not us_session_available(prior_us_session(day)) < fetched <= datetime.now(timezone.utc):
             return None
         return values, OverseasSources(sources, payload["fetched_at"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
@@ -983,15 +1100,22 @@ def _write_overseas_cache(day, values, sources):
         pass
 
 
-def overseas(day, *, anchors=None):
+def _overseas_read(day, symbol, read, *args):
+    with time_budget(40), quote_evidence.request(symbol, day, prior_us_session(day), "overseas"):
+        return read(*args)
+
+
+def overseas(day, *, anchors=None, history=None):
+    expected = prior_us_session(day)
+    if datetime.now(timezone.utc) <= us_session_available(expected):
+        raise ValueError("海外收盘尚不可用 " + expected)
     cached = _read_overseas_cache(day, anchors)
     if cached is not None:
         return cached
-    expected = prior_us_session(day)
-    jobs = {s: (cboe, s, expected) for s in ("VIX", "VIX3M", "VIX9D", "VXN")}
-    jobs.update({s: (etf, s, expected) for s in ("QQQ", "SPY")})
+    jobs = {s: (cboe, s, expected, (anchors or {}).get(s)) for s in ("VIX", "VIX3M", "VIX9D", "VXN")}
+    jobs.update({s: (etf, s, expected, (history or {}).get(s)) for s in ("QQQ", "SPY")})
     jobs.update({s: (currency, s, day) for s in FX_LAGS})
-    results = parallel(jobs)
+    results = parallel({s: (_overseas_read, day, s, *args) for s, args in jobs.items()})
     values = {s: {d: v for d, v in x.items() if d < day} for s, (x, _) in results.items()}
     sources = OverseasSources({s: y for s, (_, y) in results.items()})
     validate_overseas(day, values, anchors)
@@ -1003,7 +1127,11 @@ def overseas(day, *, anchors=None):
 
 def domestic(required_days=()):
     required_days = tuple(required_days)
-    rows = parallel({(s, kind): (tencent, s, kind, required_days) for s in POOL for kind in ("", "qfq")})
+    token = _SINA_BATCH.set({})
+    try:
+        rows = parallel({(s, kind): (tencent, s, kind, required_days) for s in POOL for kind in ("", "qfq")})
+    finally:
+        _SINA_BATCH.reset(token)
     if required_days:
         day = max(required_days)
         # Tencent sometimes rounds only the latest qfq quote to two decimals.
@@ -1150,7 +1278,8 @@ def _tencent_minutes(symbol, day, cutoff=None, *, halt=None):
             require_minutes(bars, cutoff, halt=halt)
         return bars
 
-    return read_first(urls, parse)
+    with time_budget(TIMEOUT):
+        return read_first(urls, parse)
 
 
 def minutes(symbol, day, cutoff=None, *, preferred=None, halt=None, only=None):

@@ -17,8 +17,8 @@ from .store import Store, now_cn
 
 
 def fetch(store, day):
-    anchors = live._anchors(live.seed(store.runtime, ledger_only=True))
-    values, sources = feeds.overseas(day, anchors=anchors)
+    doc = live.seed(store.runtime, ledger_only=True)
+    values, sources = feeds.overseas(day, anchors=live._anchors(doc), history=doc["series"])
     fx = feeds.fx_provenance(day, values, sources)
     coverage = {
         name: {"latest": max(rows), "count": len(rows), "source": sources[name]}

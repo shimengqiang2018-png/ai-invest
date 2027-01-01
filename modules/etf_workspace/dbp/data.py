@@ -195,6 +195,8 @@ def _opening_prints(day, symbols):
         if stamp.date().isoformat() != day or not "0925" <= at[8:12] < "0930":
             continue
         if price == opening and volume > 0:
+            if fields[2] in result and result[fields[2]] != (price, volume * 100):
+                raise ValueError(f"{fields[2]} 同一响应内竞价成交冲突")
             result[fields[2]] = (price, volume * 100)
             result.timestamps[fields[2]] = at
     return result

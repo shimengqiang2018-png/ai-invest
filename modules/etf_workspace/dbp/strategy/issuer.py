@@ -8,12 +8,16 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 import unicodedata
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 if __name__ != "__main__":
     from . import feeds
 
 BASE = "https://www.gffunds.com.cn/jjgg/zdsj/"
+CNINFO_QUERY = "https://www.cninfo.com.cn/new/hisAnnouncement/query"
+CNINFO_FILES = "https://static.cninfo.com.cn/finalpage/"
+GF_ORG = "jjjl0000065"
 TITLES = {
     "159941": "广发纳斯达克100交易型开放式指数证券投资基金二级市场交易价格溢价风险提示及停复牌公告",
     "513100": "国泰基金管理有限公司关于纳斯达克100交易型开放式指数证券投资基金二级市场交易价格溢价风险提示及临时停牌公告",
@@ -28,11 +32,14 @@ WHEEL = Path("/opt/ai-invest-dbp-deps/pypdf-7.4.2-py3-none-any.whl")
 WHEEL_SHA256 = "50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7"
 
 
-def _read(url):
+def _read(url, *, form=None):
     headers = {"User-Agent": "Mozilla/5.0"}
     if "sse.com.cn/" in url:
         headers["Referer"] = SSE + "/"
-    with urlopen(Request(url, headers=headers), timeout=feeds.remaining(2)) as response:
+    if url == CNINFO_QUERY or url.startswith(CNINFO_FILES):
+        headers["Referer"] = "https://www.cninfo.com.cn/"
+    data = urlencode(form).encode() if form else None
+    with urlopen(Request(url, headers=headers, data=data), timeout=feeds.remaining(2)) as response:
         if response.geturl() != url:
             raise ValueError("issuer_redirect")
         raw = response.read(2_000_001)
@@ -48,14 +55,59 @@ def _normalize(text):
 def _url_pattern(symbol, day):
     stamp = day.replace("-", "")
     if symbol == "159941":
-        return re.escape(BASE + stamp[:6]) + r"/P\d{21}\.pdf"
+        primary = re.escape(BASE + stamp[:6]) + r"/P\d{21}\.pdf"
+        alternate = re.escape(CNINFO_FILES + day) + r"/[0-9]{10,15}\.PDF"
+        return f"(?:{primary}|{alternate})"
     prefix = f"{SSE}/disclosure/fund/announcement/c/new/{day}/{symbol}_{stamp}_"
     return re.escape(prefix) + r"[a-zA-Z0-9]+\.pdf"
 
 
-def _pdf_url(symbol, day):
+def _listing(url, symbol, day, archive, **kwargs):
+    """Keep the response even when a dated entry is missing or invalid."""
+    from . import quote_evidence
+    from ..store import now_cn
+
+    raw = _read(url, **kwargs)
+    if archive:
+        digest = hashlib.sha256(raw).hexdigest()
+        stamp = now_cn().isoformat()
+        target = archive / f"issuer-{symbol}-{digest}.raw"
+        if not target.exists():
+            quote_evidence.write(target, raw)
+        quote_evidence.save(archive / f"issuer-{symbol}-{stamp.replace(':', '')}-{digest}.meta",
+                            dict(at=stamp, day=day, url=url, form=kwargs.get("form"), sha256=digest))
+    return raw
+
+
+def _cninfo_url(day, archive=None):
+    """Only the dated GF fund disclosure. The PDF must still match the entire vendor text."""
+    form = dict(column="fund", tabName="fulltext", stock=f"159941,{GF_ORG}", pageNum=1,
+                pageSize=30, seDate=f"{day}~{day}", isHLtitle="false")
+    result = json.loads(_listing(CNINFO_QUERY, "159941", day, archive, form=form))
+    rows = result.get("announcements")
+    if (not rows or result.get("hasMore") is not False or result.get("totalAnnouncement") != len(rows)
+            or any(r["secCode"] != "159941" or r["orgId"] != GF_ORG for r in rows)):
+        raise ValueError("cninfo_listing_unverified")
+    candidates = [r for r in rows if re.search(r"停牌|复牌|停复|临时交易", _normalize(r["announcementTitle"]))]
+    if len(candidates) != 1 or _normalize(candidates[0]["announcementTitle"]) != TITLES["159941"]:
+        raise ValueError("cninfo_notice_missing_or_ambiguous")
+    row = candidates[0]
+    identifier = row["announcementId"]
+    if (not re.fullmatch(r"[0-9]{10,15}", identifier) or row["adjunctType"] != "PDF"
+            or row["adjunctUrl"] != f"finalpage/{day}/{identifier}.PDF"):
+        raise ValueError("cninfo_attachment_mismatch")
+    return f"{CNINFO_FILES}{day}/{identifier}.PDF"
+
+
+def _pdf_url(symbol, day, archive=None):
     if symbol.startswith("5"):
-        rows = json.loads(_read(SSE_QUERY.format(symbol=symbol, day=day)))["pageHelp"]["data"]
+        url = SSE_QUERY.format(symbol=symbol, day=day)
+        rows = json.loads(_listing(url, symbol, day, archive))["pageHelp"]["data"]
+        for row in rows:
+            title = _normalize(row["TITLE"])
+            if (row["SECURITY_CODE"] == symbol and row["SSEDATE"] == day
+                    and re.search(r"停牌|复牌|停复|临时交易", title) and title != TITLES[symbol]):
+                raise ValueError("exchange_notice_conflict")
         urls = [SSE + r["URL"] for r in rows if r["SECURITY_CODE"] == symbol and r["SSEDATE"] == day
                 and _normalize(r["TITLE"]) == TITLES[symbol]]
         if len(urls) != 1 or not re.fullmatch(_url_pattern(symbol, day), urls[0]):
@@ -64,17 +116,29 @@ def _pdf_url(symbol, day):
 
     # The issuer publishes its dated list in reverse order, 18 entries per page.
     for index in range(4):
-        html = _read(BASE + (f"index_{index}.shtml" if index else "")).decode()
+        url = BASE + (f"index_{index}.shtml" if index else "")
+        html = _listing(url, symbol, day, archive).decode()
         rows = re.findall(r'<span>(\d{4}-\d\d-\d\d)</span>\s*<a href="\./' + PDF_PATH +
                           r'"[^>]*?title="([^"]+)"', html)
         if not rows:
             raise ValueError("issuer_list_invalid")
+        matches = []
         for stamp, path, title in rows:
-            if stamp == day and path.startswith(day[:7].replace("-", "") + "/") and _normalize(title) == TITLES[symbol]:
-                return BASE + path
+            title = _normalize(title)
+            if stamp != day or "广发纳斯达克100" not in title or not re.search(r"停牌|复牌|停复", title):
+                continue
+            if title != TITLES[symbol] or not path.startswith(day[:7].replace("-", "") + "/"):
+                raise ValueError("issuer_notice_conflict")
+            matches.append(path)
+        if len(matches) > 1:
+            raise ValueError("issuer_notice_conflict")
+        if matches:
+            return BASE + matches[0]
         if rows[-1][0] < day:
             break
-    raise ValueError("issuer_notice_missing")
+    # The issuer index can lag behind the disclosure platform in the morning.
+    # A contradictory PDF or malformed index must never trigger another interpretation.
+    return _cninfo_url(day, archive)
 
 
 def _extract(raw):
@@ -99,7 +163,7 @@ def confirm(symbol, target, body, text, *, archive=None):
             or _normalize(body.get("notice_title", "")) != TITLES[code]
             or str(body.get("notice_date"))[:10] != day or not _normalize(text).startswith(TITLES[code])):
         raise ValueError("issuer_identity_unsupported")
-    url = _pdf_url(code, day)
+    url = _pdf_url(code, day, archive)
     raw = _read(url)
     digest = hashlib.sha256(raw).hexdigest()
     if archive:

@@ -281,7 +281,7 @@ def market(day, runtime=None, *, staged=None):
     else:
         domestic = feeds.domestic()
     if feeds.accepts_keyword(feeds.overseas, "anchors"):
-        updates, source = feeds.overseas(day, anchors=_anchors(doc))
+        updates, source = feeds.overseas(day, anchors=_anchors(doc), history=doc["series"])
     else:
         updates, source = feeds.overseas(day)
     work = {

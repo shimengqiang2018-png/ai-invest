@@ -9,7 +9,7 @@ from unittest.mock import patch
 from modules.etf_workspace import etf_session_notices as notices
 from modules.etf_workspace.dbp import data, scheduler
 from modules.etf_workspace.dbp.store import CN
-from modules.etf_workspace.dbp.strategy import feeds, halts
+from modules.etf_workspace.dbp.strategy import feeds, halts, issuer
 from modules.etf_workspace.dbp.tests import test_dbp_settlement as scenario
 
 S = "513100"
@@ -175,8 +175,6 @@ class HaltTests(TestCase):
             self.assertTrue(case.store.get_risk()["pending_reconcile"])
 
     def test_empty_identity_needs_exact_independent_text_and_never_overrides_conflict(self):
-        from modules.etf_workspace.dbp.strategy import issuer
-
         runtime = Path(self.enterContext(TemporaryDirectory()))
         title = issuer.TITLES[S]
         text = title + "。交易代码：513100。本基金将于2026年12月16日开市起至当日10:30停牌。"
@@ -211,6 +209,45 @@ class HaltTests(TestCase):
         records = [json.loads(p.read_text()) for p in (runtime / "notice-evidence" / DAY).glob("*.json")]
         self.assertTrue(all(r["sha256"] == notices.content_hash(r["record"]) for r in records))
         self.assertIn("issuer_content_mismatch", [r["record"].get("reason") for r in records])
+
+    def test_lagging_issuer_index_requires_unique_dated_cninfo_pdf_and_full_text(self):
+        symbol = "159941"
+        title = issuer.TITLES[symbol]
+        text = title + "。交易代码：159941。本基金将于2026年12月16日开市起至当日10:30停牌。"
+        body = dict(notice("body")["data"], security=[], notice_date=DAY, notice_title=title, notice_content=text)
+        listing = {"Data": [dict(FUNDCODE=symbol, TITLE=title, ID=ID, PUBLISHDATE=DAY)]}
+        self.read.side_effect = lambda url, **kw: listing if "JJGG" in url else {"data": body}
+        row = dict(secCode=symbol, orgId=issuer.GF_ORG, announcementId="1225758557", announcementTitle=title,
+                   adjunctType="PDF", adjunctUrl=f"finalpage/{DAY}/1225758557.PDF")
+        result = dict(totalAnnouncement=1, hasMore=False, announcements=[row])
+        pdf = issuer.CNINFO_FILES + DAY + "/1225758557.PDF"
+
+        def read(url, *, form=None):
+            if url == issuer.BASE:
+                return b'<span>2026-12-15</span><a href="./202612/P020261215333942998572.pdf" title="old">'
+            if url == issuer.CNINFO_QUERY:
+                self.assertEqual(form["seDate"], DAY + "~" + DAY)
+                self.assertEqual(form["stock"], "159941," + issuer.GF_ORG)
+                return json.dumps(result).encode()
+            self.assertEqual(url, pdf)
+            return b"%PDF-test"
+
+        def lookup():
+            return halts.opening_halts(DAY, [symbol], {symbol: 2.}, strict=True)[symbol]
+
+        with patch.object(issuer, "_read", side_effect=read), patch.object(issuer, "_extract", return_value=text) as extract:
+            proof = lookup()
+            self.assertEqual(proof["evidence"]["issuer"]["url"], pdf)
+            feeds.require_minutes(self.bars, "1032", halt=proof)
+            for change in (dict(hasMore=True), dict(totalAnnouncement=2, announcements=[row, row]),
+                           dict(announcements=[dict(row, secCode=S)]),
+                           dict(announcements=[dict(row, adjunctUrl=row["adjunctUrl"].replace(DAY, scenario.D2))])):
+                with patch.dict(result, change), self.assertRaisesRegex(ValueError, "cninfo_"):
+                    lookup()
+            extract.return_value = text.replace("10:30", "11:30")
+            with self.assertRaisesRegex(ValueError, "issuer_content_mismatch"):
+                lookup()
+            self.assertEqual(extract.call_count, 2)
 
     def test_unavailable_notice_does_not_freeze_decision_before_retry(self):
         case = scenario.SettlementTests()
